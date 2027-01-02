@@ -4117,6 +4117,8 @@ func (s *runState) resumeParked(ctx context.Context) (bool, loopExit) {
 				heldSince = time.Now()
 			}
 			s.messages, s.lastCtxTokens, outcome = parkForReview(ctx, s.opts, s.messages, h.SinceTurn, h.Round, s.lastCtxTokens, s.preambleTokens, time.Time{}, heldSince, h.HeldBy, s.emit)
+		} else {
+			emitVerdict(s.emit, providers.VerdictReleased, h.Round, steer.Message{})
 		}
 		switch outcome {
 		case reviewExpired:

@@ -529,13 +529,17 @@ the order they ended, while it runs and after it has ended:
 - `members` are the runs the walk started for that visit, oldest first, not the runs those
   started. At most 100 are listed, then `members_truncated` is set. States such as `vars`,
   `channel` and `decision` start none; a `decision` step has its answer as `decision`.
+- `verdicts`, on a member that was held for review, are the rulings on its answers, oldest
+  first: `{"verdict": "sent_back", "round": 1, "at": "…", "by": "maria", "feedback": "…"}`.
+  See [How a hold ended](#how-a-hold-ended).
 - `recorded` is `full`, `partial` (a step is `unfinished`), or `none`: the walk ran on a
   server that kept no steps.
-- An answer is cut at 16 KiB. The whole text is in the member's run.
+- An answer and a feedback are each cut at 16 KiB. The whole text is in the member's run.
 - `limit=` is 1 to 200 steps, 50 by default. A page ends earlier when its texts reach 1 MiB.
   Pass `next_cursor` as `cursor=` for the next one.
 - Who may read it is who may read the walk. A colleague whom a rule shows the walk gets the
-  steps and their labels, marked `content: "withheld"`, without answers and error texts.
+  steps and their labels, marked `content: "withheld"`, without answers and error texts. They see each verdict, its
+  round and its time, but not the feedback and not who ruled: `by_withheld: true`.
 
 Each step is also a `team_step` event on the walk's run, for a client that follows its
 stream. The event has the same fields, without members and answers.
@@ -686,6 +690,33 @@ both client libraries.
 A plain message (`POST /v1/runs/{run_id}/input`) to a held member counts as
 feedback: the member takes another turn on it and its new answer is held at the
 next round, so an approval naming the earlier round is refused.
+
+#### How a hold ended
+
+When a held run acts on a verdict it writes a `review_verdict` event,
+`{"verdict": "sent_back", "round": 2, "at": "…"}`, on its own stream and
+transcript:
+
+| `verdict` | Meaning |
+|---|---|
+| `approved` | the answer was approved |
+| `sent_back` | rejected with feedback, or a message was sent to the held run. The feedback is the user turn that follows |
+| `rejected` | rejected without feedback: the run ends |
+| `expired` | nobody ruled before `expires_at` |
+| `released` | review was turned off while the run was held. The run goes on as after an approval, but nobody approved the answer |
+
+A run that is cancelled while held has no verdict, and a verdict that came too
+late or for another round leaves none. If the server stops between a verdict and
+the end of the run, the run is held again when it resumes: the round then has two
+verdicts, and the later one counts.
+
+The event does not say who ruled. That is stored apart, from the sign-in and never
+from the request, and is `by` in the walk's steps, for the person who started the
+walk and for operators. `by_tenant` is added when the reviewer is of another
+tenant. A verdict without `by` was given by nobody, or by a caller with no
+sign-in, a no-trace token, an agent, or through a server too old to pass the name
+on. Erasing a person clears their name from the verdicts they gave in that tenant and
+keeps the verdicts; deleting a run deletes its verdicts.
 
 Every run a walk state starts — an agent and its consolidator, each parallel
 member, a standalone consolidator, a starter's wave — carries `walk_id` plus

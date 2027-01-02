@@ -189,13 +189,14 @@ func TestSteerCoordinator_CarriesTheMessageKind(t *testing.T) {
 	go a.RunSteerAckSubscriber(ctx)
 	time.Sleep(30 * time.Millisecond)
 
-	sent := steer.Message{Kind: steer.KindCompact, Text: "summary", KeepN: 3, KeepFirst: true, Round: 2, Source: "api"}
+	sent := steer.Message{Kind: steer.KindCompact, Text: "summary", KeepN: 3, KeepFirst: true, Round: 2, Source: "api", SentBy: "alice", SentByTenant: "acme"}
 	if delivered, found, err := a.PushRemote(context.Background(), "run-1", sent); err != nil || !found || !delivered {
 		t.Fatalf("PushRemote = (%v, %v, %v)", delivered, found, err)
 	}
 	select {
 	case m := <-q:
-		if m.Kind != sent.Kind || m.Text != sent.Text || m.KeepN != sent.KeepN || m.KeepFirst != sent.KeepFirst || m.Round != sent.Round || m.Source != sent.Source {
+		if m.Kind != sent.Kind || m.Text != sent.Text || m.KeepN != sent.KeepN || m.KeepFirst != sent.KeepFirst || m.Round != sent.Round || m.Source != sent.Source ||
+			m.SentBy != sent.SentBy || m.SentByTenant != sent.SentByTenant {
 			t.Errorf("owner got %+v, want %+v", m, sent)
 		}
 	case <-time.After(time.Second):

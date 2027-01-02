@@ -117,6 +117,15 @@ describe("team_step rows", () => {
   });
 });
 
+describe("review_verdict rows", () => {
+  it("says how the hold ended", () => {
+    const line = (verdict: string) =>
+      formatLine({ seq: 5, run_id: "r-1", ts_ns: 0, type: "review_verdict", event: { type: "review_verdict", review_verdict: { verdict, round: 2, at: "" } } as never });
+    expect(line("sent_back").payload).toBe("sent back with feedback (round 2)");
+    expect(line("released").payload).toBe("released, review was turned off (round 2)");
+  });
+});
+
 describe("admission rows", () => {
   const adm = (type: string, admission: { reason?: string; position?: number; wait_ms?: number }) =>
     formatLine({ seq: 1, run_id: "run-1", ts_ns: 0, type, event: { type, admission } });

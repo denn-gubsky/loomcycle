@@ -36,6 +36,9 @@ type WalkSteps struct {
 	NextCursor string     `json:"next_cursor"`
 	// Content is "withheld" when the answers and error texts were left out.
 	Content string `json:"content,omitempty"`
+	// ByWithheld: this reader is not told who gave the verdicts. Without it a
+	// verdict with no By is one whose author is not known.
+	ByWithheld bool `json:"by_withheld,omitempty"`
 }
 
 // WalkStep is one step: its record, and the runs it started.
@@ -59,4 +62,21 @@ type WalkStepMember struct {
 	// Answer is the run's final text, cut to a size when AnswerTruncated.
 	Answer          string `json:"answer,omitempty"`
 	AnswerTruncated bool   `json:"answer_truncated"`
+	// Verdicts are the rulings on the run's answers, oldest first. An answer
+	// that was sent back is not Answer: that is the last one.
+	Verdicts []WalkStepVerdict `json:"verdicts,omitempty"`
+}
+
+// WalkStepVerdict is how one hold of a member for review ended.
+type WalkStepVerdict struct {
+	Verdict string `json:"verdict"`
+	Round   int    `json:"round"`
+	At      string `json:"at"`
+	// By is the subject of the person who ruled. ByTenant is their tenant when
+	// it is not the walk's.
+	By       string `json:"by,omitempty"`
+	ByTenant string `json:"by_tenant,omitempty"`
+	// Feedback is what a sent_back verdict asked for, cut as an answer is.
+	Feedback          string `json:"feedback,omitempty"`
+	FeedbackTruncated bool   `json:"feedback_truncated,omitempty"`
 }

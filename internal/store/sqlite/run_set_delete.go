@@ -237,6 +237,7 @@ func deleteRunRows(ctx context.Context, tx execer, aged bool, runs string, out *
 		{dst: &out.Interrupts, query: `DELETE FROM interrupts WHERE run_id IN ` + inJSON},
 		{dst: &out.Evaluations, query: `DELETE FROM evaluations WHERE run_id IN ` + inJSON},
 		{dst: &out.MemoryPending, query: `DELETE FROM memory_pending WHERE source_run_id IN ` + inJSON, agedOnly: sqlshared.AgedPendingOfRun},
+		{dst: &out.ReviewVerdicts, query: `DELETE FROM run_verdicts WHERE run_id IN ` + inJSON},
 		{dst: &out.Runs, query: `DELETE FROM runs WHERE id IN ` + inJSON},
 	})
 }

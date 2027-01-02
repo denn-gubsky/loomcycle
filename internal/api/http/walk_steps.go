@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -100,7 +102,7 @@ func (s *Server) walkSteps(ctx context.Context, walkID string, limit int, cursor
 			return none, err
 		}
 	} else {
-		out.Content = walkaccess.Withheld
+		out.Content, out.ByWithheld = walkaccess.Withheld, true
 		for i := range page {
 			page[i].step.Error = ""
 		}
@@ -114,7 +116,11 @@ func (s *Server) walkSteps(ctx context.Context, walkID string, limit int, cursor
 		}
 		return view
 	}
-	if err := s.addStepMembers(ctx, walk, page, readable); err != nil {
+	members, err := s.addStepMembers(ctx, walk, page, readable)
+	if err != nil {
+		return none, err
+	}
+	if err := s.addStepVerdicts(ctx, walk, page, members); err != nil {
 		return none, err
 	}
 
@@ -123,8 +129,15 @@ func (s *Server) walkSteps(ctx context.Context, walkID string, limit int, cursor
 		st := &page[i].step
 		st.Error, _ = cutStepText(st.Error)
 		texts += len(st.Error) + len(st.Decision)
-		for _, m := range st.Members {
+		for j := range st.Members {
+			m := &st.Members[j]
+			if err := s.addVerdictFeedback(ctx, m, members[m.RunID]); err != nil {
+				return none, err
+			}
 			texts += len(m.Answer)
+			for _, v := range m.Verdicts {
+				texts += len(v.Feedback)
+			}
 		}
 		out.Steps = append(out.Steps, *st)
 		if at := first + i; at+1 < len(entries) && (i+1 == len(page) || texts >= maxStepsPageText) {
@@ -237,7 +250,10 @@ func (s *Server) addStepDecisions(ctx context.Context, walk store.Run, page []wa
 // A walk works one state at a time, so its children come in the order of their
 // visits and the page's are one stretch of them. It stops early once the texts
 // fill a page: the steps after that one are not on it.
-func (s *Server) addStepMembers(ctx context.Context, walk store.Run, page []walkStepEntry, view func(store.Run) walkaccess.View) error {
+//
+// It returns what the caller may see of each run it listed.
+func (s *Server) addStepMembers(ctx context.Context, walk store.Run, page []walkStepEntry, view func(store.Run) walkaccess.View) (map[string]stepMember, error) {
+	listed := map[string]stepMember{}
 	at := map[int]*connector.WalkStep{}
 	var from time.Time
 	last := 0
@@ -252,13 +268,13 @@ func (s *Server) addStepMembers(ctx context.Context, walk store.Run, page []walk
 		last = max(last, st.Visit)
 	}
 	if last == 0 {
-		return nil
+		return listed, nil
 	}
 	cursor := store.EncodeRunCursor(from.Add(-stepClockSlack), "0")
 	for texts := 0; ; {
 		runs, next, err := s.store.ListChildRuns(ctx, walk.TenantID, walk.ID, stepMembersBatch, cursor)
 		if err != nil {
-			return fmt.Errorf("read the walk's members: %w", err)
+			return nil, fmt.Errorf("read the walk's members: %w", err)
 		}
 		for _, r := range runs {
 			if r.ParentContext == nil || r.ParentContext.StateVisit == 0 {
@@ -266,7 +282,7 @@ func (s *Server) addStepMembers(ctx context.Context, walk store.Run, page []walk
 			}
 			visit := r.ParentContext.StateVisit
 			if visit > last {
-				return nil
+				return listed, nil
 			}
 			st, sees := at[visit], view(r)
 			if st == nil || sees == walkaccess.Hidden {
@@ -281,15 +297,91 @@ func (s *Server) addStepMembers(ctx context.Context, walk store.Run, page []walk
 				m.Answer, m.AnswerTruncated = cutStepText(runFinalText(r.Result))
 			}
 			st.Members = append(st.Members, m)
+			listed[r.ID] = stepMember{session: r.SessionID, view: sees}
 			if texts += len(m.Answer); texts >= maxStepsPageText {
 				last = min(last, visit)
 			}
 		}
 		if next == "" {
-			return nil
+			return listed, nil
 		}
 		cursor = next
 	}
+}
+
+// stepMember is a run on a page: the session its transcript is in, and how much
+// of it the caller may see.
+type stepMember struct {
+	session string
+	view    walkaccess.View
+}
+
+// addStepVerdicts lists the rulings on each member's answers. Who ruled is for
+// the walk's own user and the operators only. A colleague is not told, and that
+// does not follow from what else a rule shows them: this asks for Full, never
+// for whether the content is shown.
+func (s *Server) addStepVerdicts(ctx context.Context, walk store.Run, page []walkStepEntry, members map[string]stepMember) error {
+	if len(members) == 0 {
+		return nil
+	}
+	verdicts, err := s.store.RunVerdictsOf(ctx, slices.Sorted(maps.Keys(members)))
+	if err != nil {
+		return err
+	}
+	for i := range page {
+		for j := range page[i].step.Members {
+			m := &page[i].step.Members[j]
+			for _, v := range verdicts[m.RunID] {
+				out := connector.WalkStepVerdict{Verdict: v.Verdict, Round: v.Round, At: v.At.Format(time.RFC3339Nano)}
+				if members[m.RunID].view == walkaccess.Full {
+					if out.By = v.RuledBy; out.By != "" && v.RuledByTenant != walk.TenantID {
+						out.ByTenant = v.RuledByTenant
+					}
+				}
+				m.Verdicts = append(m.Verdicts, out)
+			}
+		}
+	}
+	return nil
+}
+
+// addVerdictFeedback gives each sent_back verdict of m what the reviewer wrote:
+// the user turn that follows the verdict in the run's transcript.
+func (s *Server) addVerdictFeedback(ctx context.Context, m *connector.WalkStepMember, of stepMember) error {
+	sentBack := func(v connector.WalkStepVerdict) bool { return v.Verdict == providers.VerdictSentBack }
+	if of.view != walkaccess.Full || !slices.ContainsFunc(m.Verdicts, sentBack) {
+		return nil
+	}
+	rows, err := s.store.TranscriptRows(ctx, of.session, store.TranscriptQuery{
+		Types: []string{string(providers.EventReviewVerdict), "user_input"}})
+	if err != nil {
+		return err
+	}
+	var at *connector.WalkStepVerdict // the verdict whose turn comes next
+	for _, r := range rows {
+		if r.RunID != m.RunID {
+			continue
+		}
+		if r.Type == "user_input" {
+			if at != nil {
+				at.Feedback, at.FeedbackTruncated = cutStepText(userInputText(r))
+				at = nil
+			}
+			continue
+		}
+		at = nil
+		var ev providers.Event
+		if json.Unmarshal(r.Payload, &ev) != nil || ev.ReviewVerdict == nil {
+			continue
+		}
+		round, when := ev.ReviewVerdict.Round, ev.ReviewVerdict.At.UTC().Format(time.RFC3339Nano)
+		if i := slices.IndexFunc(m.Verdicts, func(v connector.WalkStepVerdict) bool {
+			return sentBack(v) && v.Round == round && v.At == when
+		}); i >= 0 {
+			at = &m.Verdicts[i]
+		}
+	}
+	return nil
 }
 
 func runFinalText(result json.RawMessage) string {

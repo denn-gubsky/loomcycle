@@ -30,11 +30,15 @@ func TestDecisionEvents_EveryTransportCarriesEveryField(t *testing.T) {
 		{"HookDecision", providers.HookDecisionInfo{}, 9, "hd = HookDecision(", "h"},
 		{"TeamDecision", providers.TeamDecisionInfo{}, 5, "td = TeamDecision(", "d"},
 		{"TeamStep", providers.TeamStepInfo{}, 12, "ts = TeamStep(", "s"},
+		{"ReviewVerdict", providers.ReviewVerdictInfo{}, 3, "rv = ReviewVerdict(", "v"},
 	} {
 		var fields []string
 		rt := reflect.TypeOf(ev.payload)
 		for i := range rt.NumField() {
 			name, _, _ := strings.Cut(rt.Field(i).Tag.Get("json"), ",")
+			if name == "-" {
+				continue // kept off every wire
+			}
 			fields = append(fields, name)
 		}
 		if len(fields) < ev.minFields {

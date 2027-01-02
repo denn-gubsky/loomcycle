@@ -892,6 +892,7 @@ export type {
   TeamDecisionInfo,
   TeamProgressInfo,
   TeamStepInfo,
+  ReviewVerdictInfo,
   TeamRunLimits,
   TeamTakes,
   // The remaining AgentEvent payloads — each types the field one event kind

@@ -130,6 +130,8 @@ export type EventType =
   // On a team walk's own run: how one step ended, with the transition taken
   // and where it led (`AgentEvent.team_step`).
   | "team_step"
+  // How a hold for review ended (`AgentEvent.review_verdict`).
+  | "review_verdict"
   // RFC BH: the operator stopped THIS turn (the run itself continues, and an
   // interactive run parks).
   | "turn_cancelled"
@@ -791,6 +793,19 @@ export interface TeamStepInfo {
   /** RFC 3339, UTC. */
   started_at: string;
   ended_at: string;
+}
+
+/** How a hold for review ended (the `review_verdict` payload), written when the
+ *  run acts on the verdict. Who ruled is not in it. */
+export interface ReviewVerdictInfo {
+  /** `sent_back`: rejected with feedback, which is the user turn that follows.
+   *  `expired`: nobody ruled in time. `released`: review was turned off while
+   *  the run was held, so nobody approved the answer. */
+  verdict: "approved" | "sent_back" | "rejected" | "expired" | "released";
+  /** The round of the answer ruled on, as on `awaiting_review`. */
+  round: number;
+  /** RFC 3339, UTC. */
+  at: string;
 }
 
 /** One visit of a team walk to a `decision` state (the `team_decision`
@@ -1594,6 +1609,8 @@ export interface AgentEvent {
   team_progress?: TeamProgressInfo;
   /** Payload on `event: team_step`, on the WALK's run. */
   team_step?: TeamStepInfo;
+  /** Payload on `event: review_verdict`. */
+  review_verdict?: ReviewVerdictInfo;
   /** Set on `event: override` frames — what the operator changed, and from
    *  what to what. */
   override?: OverrideInfo;

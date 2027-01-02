@@ -903,10 +903,24 @@ func TestRestore_PausedRunTranscriptLandsWholeOnATargetWithHistory(t *testing.T)
 		t.Fatal(err)
 	}
 	const captured = 4
+	payload := func(i int) string {
+		if i == 2 {
+			return `{"type":"review_verdict","review_verdict":{"verdict":"sent_back","round":1,"at":"2027-01-02T03:04:05.000006Z"}}`
+		}
+		return fmt.Sprintf(`{"turn":%d}`, i)
+	}
 	for i := 0; i < captured; i++ {
-		if err := src.AppendEvent(ctx, run.ID, "text", []byte(fmt.Sprintf(`{"turn":%d}`, i))); err != nil {
+		typ := "text"
+		if i == 2 {
+			typ = "review_verdict"
+		}
+		if err := src.AppendEvent(ctx, run.ID, typ, []byte(payload(i))); err != nil {
 			t.Fatal(err)
 		}
+	}
+	verdict := store.RunVerdict{RunID: run.ID, Round: 1, Verdict: "sent_back", At: time.Date(2027, 1, 2, 3, 4, 5, 6000, time.UTC), RuledBy: "carol", RuledByTenant: "acme"}
+	if err := src.RunVerdictPut(ctx, verdict); err != nil {
+		t.Fatal(err)
 	}
 	if err := src.SetRunPauseState(ctx, run.ID, store.PauseStatePaused); err != nil {
 		t.Fatal(err)
@@ -914,6 +928,9 @@ func TestRestore_PausedRunTranscriptLandsWholeOnATargetWithHistory(t *testing.T)
 	_, raw, err := Capture(ctx, src, CaptureOptions{})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "carol") {
+		t.Error("the snapshot names who ruled")
 	}
 
 	// The target has been running: its own events hold the low seqs the
@@ -944,9 +961,14 @@ func TestRestore_PausedRunTranscriptLandsWholeOnATargetWithHistory(t *testing.T)
 		t.Fatalf("the restored run has %d events on the target, want %d", len(evs), captured)
 	}
 	for i, e := range evs {
-		if want := fmt.Sprintf(`{"turn":%d}`, i); string(e.Payload) != want {
+		if want := payload(i); string(e.Payload) != want {
 			t.Errorf("restored event %d = %s, want %s", i, e.Payload, want)
 		}
+	}
+	// Its verdicts come back too, without who gave them.
+	verdict.RuledBy, verdict.RuledByTenant = "", ""
+	if got, err := dst.RunVerdictsOf(ctx, []string{run.ID}); err != nil || !reflect.DeepEqual(got[run.ID], []store.RunVerdict{verdict}) {
+		t.Errorf("restored verdicts = %+v, %v, want %+v", got, err, verdict)
 	}
 	if others, _ := dst.GetRunEventsSince(ctx, other.ID, 0, 100); len(others) != 6 {
 		t.Errorf("the target's own run has %d events after the restore, want 6", len(others))

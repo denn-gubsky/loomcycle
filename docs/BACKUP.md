@@ -323,7 +323,7 @@ Set `LOOMCYCLE_VERSION` in `env.local` back to the old release, and do the [rest
 
 `loomcycle snapshot` writes running state into one JSON file. Use it to **move definitions, memory and documents to a new, empty deployment**, or to another version. It leaves out, among others:
 
-- chats: the `include_history` option adds an empty section today, and a restore writes no chats back. Only the transcripts of paused and queued runs travel;
+- chats: the `include_history` option adds an empty section today, and a restore writes no chats back. Only the transcripts of paused and queued runs travel, with the verdicts on a run held for review but not who gave them;
 - stored credentials (an OAuth credential travels without its tokens and must be connected again), operator tokens, passwords and other sign-in data, and sessions;
 - the files of volumes: a restored volume is an empty directory;
 - app client definitions, guest memberships, open questions to a person (interrupts), uploaded fonts, egress routes, workspace files, the usage ledger and the audit trail.

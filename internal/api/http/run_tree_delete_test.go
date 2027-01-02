@@ -212,7 +212,7 @@ func TestDeleteRunTree_RemovesTheRunItsDescendantsAndTheirSessions(t *testing.T)
 	}
 	want := map[string]int{
 		"runs": 3, "events": 6, "sessions": 3, "session_embeddings": 0,
-		"interrupts": 1, "evaluations": 1, "memory_pending": 0, "trace_index": 1,
+		"interrupts": 1, "evaluations": 1, "memory_pending": 0, "review_verdicts": 0, "trace_index": 1,
 	}
 	if body.DeletedRuns != 3 || fmt.Sprint(body.Counts) != fmt.Sprint(want) {
 		t.Errorf("deleted_runs %d counts %v, want 3 and %v", body.DeletedRuns, body.Counts, want)

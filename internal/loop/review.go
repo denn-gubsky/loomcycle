@@ -166,6 +166,15 @@ const (
 	reviewExpired
 )
 
+// emitVerdict records how a hold ended. m is the message that ended it, or the
+// zero Message when none did. The time is cut to what every store keeps.
+func emitVerdict(emit func(providers.Event), verdict string, round int, m steer.Message) {
+	emit(providers.Event{Type: providers.EventReviewVerdict, ReviewVerdict: &providers.ReviewVerdictInfo{
+		Verdict: verdict, Round: round, At: time.Now().UTC().Truncate(time.Microsecond),
+		RuledBy: m.SentBy, RuledByTenant: m.SentByTenant,
+	}})
+}
+
 // parkForReview holds a run whose model has finished until an operator's
 // verdict arrives on the steer queue.
 //
@@ -246,14 +255,22 @@ func parkForReview(ctx context.Context, opts *RunOptions, messages []providers.M
 			announce()
 			return 0, false
 		case m.Kind == steer.KindApprove:
+			verdict := providers.VerdictApproved
+			if m.Source == steer.SourceRetune {
+				verdict = providers.VerdictReleased
+			}
+			emitVerdict(emit, verdict, round, m)
 			return reviewApproved, true
 		case strings.TrimSpace(m.Text) == "":
 			if m.Kind == steer.KindReject {
+				emitVerdict(emit, providers.VerdictRejected, round, m)
 				return reviewRejected, true
 			}
 			return 0, false // an empty operator message says nothing
 		}
-		// Feedback: a reject with text, or a plain operator message.
+		// Feedback: a reject with text, or a plain operator message. The
+		// verdict goes first: its feedback is the user turn after it.
+		emitVerdict(emit, providers.VerdictSentBack, round, m)
 		messages = append(messages, providers.Message{
 			Role:    "user",
 			Content: []providers.ContentBlock{{Type: "text", Text: m.Text}},
@@ -295,6 +312,7 @@ func parkForReview(ctx context.Context, opts *RunOptions, messages []providers.M
 							return messages, lastCtxTokens, outcome
 						}
 					default:
+						emitVerdict(emit, providers.VerdictExpired, round, steer.Message{})
 						return messages, lastCtxTokens, reviewExpired
 					}
 				}
@@ -305,6 +323,7 @@ func parkForReview(ctx context.Context, opts *RunOptions, messages []providers.M
 				expiredWhilePaused = true
 				continue
 			}
+			emitVerdict(emit, providers.VerdictExpired, round, steer.Message{})
 			return messages, lastCtxTokens, reviewExpired
 		case m, ok := <-queue:
 			if !ok {
@@ -321,6 +340,7 @@ func parkForReview(ctx context.Context, opts *RunOptions, messages []providers.M
 			lendRetry = lendSlotToPark(ctx, opts) // what kept the slot in use may have ended
 			// A disarm is an approval, held back while paused like any other.
 			if heldBy == "" && !pp.recording() && !opts.reviewAtBoundary(ctx) {
+				emitVerdict(emit, providers.VerdictReleased, round, steer.Message{})
 				return messages, lastCtxTokens, reviewApproved
 			}
 		case <-ctx.Done():

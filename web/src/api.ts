@@ -735,6 +735,8 @@ export interface EventPayload {
     limit?: "state" | "transition";
     error?: string;
   };
+  // "review_verdict" sidecar — how a hold for review ended.
+  review_verdict?: { verdict: "approved" | "sent_back" | "rejected" | "expired" | "released"; round: number; at: string };
   // "team_progress" sidecar — on a team walk's own run, the state it enters.
   team_progress?: {
     state: string;

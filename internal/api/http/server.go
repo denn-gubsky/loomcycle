@@ -6780,6 +6780,9 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 			}
 			return
 		}
+		if v := ev.ReviewVerdict; v != nil {
+			ev.ReviewVerdict = s.recordVerdict(ctx, runID, *v)
+		}
 		// RFC AW: a budget `limit` event (soft-at-admission emitted at the run
 		// site via this same callback) routes through the dedup + persist +
 		// forward helper, so it lands once as a "limit" transcript row.
