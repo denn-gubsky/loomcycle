@@ -55,13 +55,24 @@ func (m *Memory) checkSetQuota(ctx context.Context, scope store.MemoryScope, sco
 		return err
 	}
 	tenant := tools.RunIdentity(ctx).TenantID
-	if existing, gerr := m.Store.MemoryGet(ctx, tenant, scope, scopeID, key); gerr == nil && !bytes.Equal(existing.Value, value) {
+	if existing, gerr := m.Store.MemoryGet(ctx, tenant, scope, scopeID, key); gerr == nil && !m.sameStoredValue(ctx, existing.Value, value) {
 		used += len(key) + len(existing.Value)
 		if prev, perr := m.Store.MemoryPreviousGet(ctx, tenant, scope, scopeID, key); perr == nil {
 			used -= len(key) + len(prev.Value)
 		}
 	}
 	return quotaCheck("set", scope, quota, used, key, len(value))
+}
+
+// sameStoredValue reports whether the store takes value for the one it holds,
+// and so keeps no previous value when it is set. A comparison that fails counts
+// as a different value: the write is charged, and reports the fault itself.
+func (m *Memory) sameStoredValue(ctx context.Context, stored, value json.RawMessage) bool {
+	if bytes.Equal(stored, value) {
+		return true
+	}
+	same, err := m.Store.MemorySameValue(ctx, stored, value)
+	return err == nil && same
 }
 
 // execGetPrevious answers get with previous:true: a read, needing no grant.

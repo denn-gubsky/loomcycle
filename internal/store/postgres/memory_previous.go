@@ -138,6 +138,17 @@ func (s *Store) MemoryPreviousGet(ctx context.Context, tenantID string, scope st
 	return memoryPreviousRead(ctx, s.pool, "", tenantID, scope, scopeID, key)
 }
 
+// MemorySameValue compares as movePreviousPG does — see the interface. The
+// database decides, because jsonb equality also covers number forms (1e2 is
+// 100) that a comparison of the text here would have to imitate.
+func (s *Store) MemorySameValue(ctx context.Context, a, b json.RawMessage) (bool, error) {
+	var same bool
+	if err := s.pool.QueryRow(ctx, `SELECT $1::text::jsonb = $2::text::jsonb`, string(a), string(b)).Scan(&same); err != nil {
+		return false, fmt.Errorf("memory same value: %w", err)
+	}
+	return same, nil
+}
+
 // MemoryRestorePrevious swaps a key's previous value back in — see the interface.
 func (s *Store) MemoryRestorePrevious(ctx context.Context, tenantID string, scope store.MemoryScope, scopeID, key string) (store.MemoryEntry, error) {
 	var out store.MemoryEntry
