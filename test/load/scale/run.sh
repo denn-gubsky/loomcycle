@@ -30,6 +30,11 @@ export LOOMCYCLE_AUTH_TOKEN LOOMCYCLE_PG_DSN LOOMCYCLE_SQLMEM_PG_DSN
 # The pool follows docs/MULTI-REPLICA.md: 1.5 connections for each run.
 export LOOMCYCLE_SCALE_RUNS="$RUNS_CAP" LOOMCYCLE_SCALE_POOL="${POOL:-$((RUNS_CAP * 3 / 2))}"
 export LOOMCYCLE_MOCK_ENABLED=1 LOOMCYCLE_PG_AUTOMIGRATE=1
+# A server with more than one principal (--sign-in) requires the stored audit
+# trail, which is signed. The key stays the same from run to run, as the
+# database does; it protects nothing but this test's data.
+LOOMCYCLE_SECRET_KEY="${LOOMCYCLE_SECRET_KEY:-$(printf 'loomcycle scale test' | openssl dgst -sha256 -binary | openssl base64)}"
+export LOOMCYCLE_AUDIT_STORE=1 LOOMCYCLE_SECRET_KEY
 export LOOMCYCLE_MOCK_STREAM_TOKENS="${LOOMCYCLE_MOCK_STREAM_TOKENS:-500}"
 export LOOMCYCLE_MOCK_STREAM_RATE="${LOOMCYCLE_MOCK_STREAM_RATE:-20}"
 export HOME="$OUT/home" # no config of the person running it

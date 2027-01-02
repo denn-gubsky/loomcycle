@@ -70,9 +70,10 @@ func streamScript(req providers.Request) []providers.Event {
 	case "mock-docwrite":
 		return []providers.Event{
 			toolEvent("Document", map[string]any{
-				"op": "create_document", "scope": "user",
-				// The tool-use id is unique, so the path is too.
-				"title": "load " + mintToolUseID(), "body": "written by the load test",
+				// Not create_document, which takes no text. The tool-use id is
+				// unique, so the title, and the path made from it, is too.
+				"op": "import_md", "scope": "user",
+				"markdown": "# load " + mintToolUseID() + "\n\nWritten by the load test.",
 			}),
 			{Type: providers.EventDone, StopReason: "tool_use"},
 		}

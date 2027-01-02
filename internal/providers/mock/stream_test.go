@@ -106,3 +106,20 @@ func TestMockStream_CallsItsToolOnEachTurn(t *testing.T) {
 		}
 	}
 }
+
+// The write must be one the Document tool takes: create_document refuses a
+// text, and a refused write left the load test measuring none.
+func TestMockStream_WritesADocumentWithItsText(t *testing.T) {
+	d := streamDriver(t, "2", "0")
+	evs := callAll(t, d, "mock-docwrite", userTurn(providers.ContentBlock{Type: "text", Text: "go"}))
+	if evs[0].ToolUse == nil {
+		t.Fatal("no tool call")
+	}
+	var in map[string]string
+	if err := json.Unmarshal(evs[0].ToolUse.Input, &in); err != nil {
+		t.Fatal(err)
+	}
+	if in["op"] != "import_md" || in["scope"] != "user" || in["markdown"] == "" || len(in) != 3 {
+		t.Errorf("the document write is %v, want import_md with a scope and its markdown", in)
+	}
+}
