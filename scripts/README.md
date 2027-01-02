@@ -167,6 +167,23 @@ scripts/ci/test-procs.sh 6 ./internal/tools/builtin 1/1          # all of it, 6 
 scripts/ci/test-procs.sh 3 ./internal/api/http 1/3 -race         # a third of it, 3 processes
 ```
 
+`TEST_RUN='TestA|TestB'` keeps only the tests whose name matches.
+
+## `ci/with-pg-servers.sh` — a Postgres server for each of those processes
+
+Starts N throwaway Postgres servers (pgvector, data in memory), runs a command
+and removes them. Process P of `test-procs.sh` gets the address of server P in
+the variables you name. It needs Docker. CI's Postgres jobs use it:
+
+```sh
+scripts/ci/with-pg-servers.sh 4 LOOMCYCLE_TEST_PG_DSN \
+  scripts/ci/test-procs.sh 4 ./internal/store/postgres 1/1       # the store contract
+scripts/ci/with-pg-servers.sh 4 LOOMCYCLE_TEST_PG_DSN,LOOMCYCLE_TEST_SQLMEM_PG_DSN \
+  scripts/ci/test-procs.sh 4 ./internal/sqlmem 1/1 -race         # SQL Memory
+```
+
+The script's header says what each variable turns on.
+
 ## `ci/changes.sh` — which CI jobs a pull request needs
 
 The `changes` job runs this first and every other job is skipped when its part

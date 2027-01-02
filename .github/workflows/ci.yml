@@ -910,20 +910,22 @@ jobs:
     runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","cloud-home"]') || github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","cloud-home-main"]')) || 'ubuntu-latest' }}
     # Three legs in parallel, each with its own Postgres container, so the
     # job takes as long as its longest leg rather than the sum of its steps.
-    # Run as one, it was ~8.9 min and the slowest job in CI: store contract
-    # 214s, snapshot 107s, SQL Memory 52s, coordination 44s, canary 34s,
-    # replicas 28s. Each step below runs in exactly one leg (its
-    # matrix.group condition); the setup steps run in every leg.
+    # Each step below runs in exactly one leg (its matrix.group condition);
+    # the setup steps run in every leg. The steps that test one package sit
+    # in one leg, so it is built once.
+    #
+    # The long suites mostly wait for the database, so they run in several
+    # processes, each with a Postgres server of its own (with-pg-servers.sh).
     strategy:
       fail-fast: false
       matrix:
         include:
           - group: store
-            title: store contract
+            title: store contract, coordination
           - group: snapshot
             title: snapshot, canary, replicas
           - group: tiers
-            title: coordination, SQL Memory
+            title: SQL Memory, knowledge base
     # Runs the shared storetest contract against a REAL Postgres so
     # backend-parity bugs are caught in CI, not only on SQLite. The contract
     # skips the PG path unless LOOMCYCLE_TEST_PG_DSN is set, so before this job
@@ -1004,8 +1006,8 @@ jobs:
       # because of that. The service image needs the extension CREATEd once; the
       # per-test schemas keep `public` on their search_path so the unqualified
       # `vector` type in migration 0017 resolves.
-      # Every leg: the store contract enables pgvector with it, and the tiers
-      # leg provisions its coordination and SQL Memory databases with it.
+      # Every leg: the store contract enables pgvector with it, and its leg
+      # provisions the coordination database with it.
       # psql comes from the service container, not apt: the runner's Ubuntu
       # mirrors can be unreachable for hours (2026-11-11: every Postgres job
       # red on "Temporary failure resolving archive.ubuntu.com"), and the
@@ -1069,16 +1071,35 @@ jobs:
         # same names and dies on "schema already exists" — a timeout does not just
         # fail, it poisons the database for the following run in a way that looks
         # like an unrelated bug.
-        run: scripts/ci/in-modules.sh go test -count=1 -timeout 3600s -- $PKGS
+        #
+        # internal/store/sqlite is left out: it reads no Postgres address, and the
+        # race job runs it.
+        run: |
+          status=0 rest=() postgres=
+          for pkg in $PKGS; do
+            case "$pkg" in
+              */internal/store/sqlite) ;;
+              */internal/store/postgres) postgres=$pkg ;;
+              *) rest+=("$pkg") ;;
+            esac
+          done
+          scripts/ci/in-modules.sh go test -count=1 -timeout 3600s -- ${rest[@]+"${rest[@]}"} || status=1
+          if [ -n "$postgres" ]; then
+            scripts/ci/with-pg-servers.sh 4 LOOMCYCLE_TEST_PG_DSN \
+              scripts/ci/test-procs.sh 4 "$postgres" 1/1 || status=1
+          fi
+          exit "$status"
 
       # The same suite with every store behind PgBouncer in transaction mode
       # (RFC JM). Nightly only: it takes as long as the step above again.
       - name: Postgres store contract through PgBouncer
         if: ${{ !cancelled() && matrix.group == 'store' && github.event_name != 'pull_request' && steps.sel.outputs.store != '' }}
         env:
-          LOOMCYCLE_TEST_PG_DSN: postgres://loomcycle:loomcycle@127.0.0.1:5432/loomcycle_test?sslmode=disable
           LOOMCYCLE_TEST_PG_VECTOR: "1"
-        run: scripts/ci/with-pgbouncer.sh go test -count=1 -timeout 3600s ./internal/store/postgres
+        run: |
+          TEST_PROC_WRAP="$PWD/scripts/ci/with-pgbouncer.sh" \
+            scripts/ci/with-pg-servers.sh 4 LOOMCYCLE_TEST_PG_DSN \
+            scripts/ci/test-procs.sh 4 ./internal/store/postgres 1/1
 
       # SNAPSHOT COVERAGE, postgres half. The snapshot guards read the table set
       # from a freshly migrated schema on EACH backend (every table classified,
@@ -1096,9 +1117,11 @@ jobs:
       - name: Snapshot coverage guard (Postgres)
         if: ${{ !cancelled() && matrix.group == 'snapshot' && steps.sel.outputs.snapshot != '' }}
         env:
-          LOOMCYCLE_TEST_PG_DSN: postgres://loomcycle:loomcycle@127.0.0.1:5432/loomcycle_test?sslmode=disable
           PKGS: ${{ steps.sel.outputs.snapshot }}
-        run: scripts/ci/in-modules.sh go test -count=1 -timeout 600s -- $PKGS
+        run: |
+          for pkg in $PKGS; do
+            scripts/ci/with-pg-servers.sh 4 LOOMCYCLE_TEST_PG_DSN scripts/ci/test-procs.sh 4 "$pkg" 1/1
+          done
 
       # NO-TRACE CANARY (Postgres). A no-trace run must leave its content in no
       # table. The canary suite runs on both store backends, and without a DSN
@@ -1115,21 +1138,6 @@ jobs:
         env:
           LOOMCYCLE_TEST_PG_DSN: postgres://loomcycle:loomcycle@127.0.0.1:5432/loomcycle_test?sslmode=disable
         run: go test -count=1 -timeout 600s -run 'TestNoTraceCanary|TestWalkQueueCluster' ./internal/api/http/
-
-      # DOCUMENT SEARCH ON POSTGRES + PGVECTOR, from the Document tool (and from
-      # Memory's documents_scope leg). Document op=search runs both its legs
-      # (vector and full text) only on this tier, so
-      # a test of what it returns needs the store DSN with pgvector — which the
-      # SQL Memory step below does not set. A -run filter: the rest of the package
-      # runs in the `Go` job and the SQL Memory step.
-      - name: Document search on Postgres + pgvector
-        if: ${{ !cancelled() && matrix.group == 'snapshot' && steps.sel.outputs.builtin != '' }}
-        env:
-          LOOMCYCLE_TEST_PG_DSN: postgres://loomcycle:loomcycle@127.0.0.1:5432/loomcycle_test?sslmode=disable
-          LOOMCYCLE_TEST_PG_VECTOR: "1"
-        # Package before -run, so the SQL Memory step stays the one filter
-        # TestCIFilter_CoversEveryPostgresTierTest reads.
-        run: go test -count=1 -timeout 600s ./internal/tools/builtin/ -run 'TestDocumentSearch_TenantResultsUnchangedByTheMigration|TestMemorySearch_DocumentsScopeOnPostgres|TestMemorySearch_DeletedChunksAreNeverReturnedOnPostgres'
 
       # SHUTDOWN PAUSE ACROSS REPLICAS (RFC ES F1). Boots two replicas on one
       # database, parks a run on the first by SIGTERM, and requires the second —
@@ -1189,7 +1197,7 @@ jobs:
       # The two surfaces share only the service container, so coord's result is
       # independent and worth having even when the contract is red.
       - name: Provision the coordination-tier DB
-        if: ${{ !cancelled() && matrix.group == 'tiers' && steps.sel.outputs.coord != '' }}
+        if: ${{ !cancelled() && matrix.group == 'store' && steps.sel.outputs.coord != '' }}
         env:
           PGPASSWORD: loomcycle
         run: |
@@ -1205,7 +1213,7 @@ jobs:
       # live replicas); a data race here is the bug class that matters, and the
       # suite is fast enough (~3s locally) to afford the detector.
       - name: Coordination tier (Postgres)
-        if: ${{ !cancelled() && matrix.group == 'tiers' && steps.sel.outputs.coord != '' }}
+        if: ${{ !cancelled() && matrix.group == 'store' && steps.sel.outputs.coord != '' }}
         env:
           LOOMCYCLE_TEST_PG_DSN: postgres://loomcycle:loomcycle@127.0.0.1:5432/coord_test?sslmode=disable
           PKGS: ${{ steps.sel.outputs.coord }}
@@ -1215,37 +1223,24 @@ jobs:
       # mode (RFC JM): a statement that needs the connection of the one before
       # it works on a plain Postgres and fails here.
       - name: Coordination tier through PgBouncer
-        if: ${{ !cancelled() && matrix.group == 'tiers' && steps.sel.outputs.coord != '' }}
+        if: ${{ !cancelled() && matrix.group == 'store' && steps.sel.outputs.coord != '' }}
         env:
           LOOMCYCLE_TEST_PG_DSN: postgres://loomcycle:loomcycle@127.0.0.1:5432/coord_test?sslmode=disable
           PKGS: ${{ steps.sel.outputs.coord }}
         run: scripts/ci/with-pgbouncer.sh scripts/ci/in-modules.sh go test -count=1 -timeout 600s -- $PKGS
 
-      # RFC AA SQL Memory postgres tier: provision a SEPARATE aux DB reached by a
-      # NON-superuser CREATEROLE admin (exactly the production provisioning), so
-      # CI exercises the per-scope-login-role isolation tests (incl. the
-      # cross-scope SET-role pivot regression) — not only SQLite. Without this
-      # the postgres sqlmem tests skip. CREATEDB is beyond the production recipe:
-      # the CONNECT-probe tests revoke PUBLIC CONNECT on a scratch database of
-      # their own rather than on sqlmem_aux, and skip without it.
-      - name: Provision sqlmem aux DB + admin role
-        if: matrix.group == 'tiers'
-        env:
-          PGPASSWORD: loomcycle
-        run: |
-          psql -h 127.0.0.1 -U loomcycle -d loomcycle_test -v ON_ERROR_STOP=1 \
-            -c "CREATE ROLE sqlmem_admin LOGIN PASSWORD 'auxpw' CREATEROLE CREATEDB;" \
-            -c "CREATE DATABASE sqlmem_aux OWNER sqlmem_admin;"
-          # Phase 3c vector columns: install pgvector into a dedicated read-only
-          # sqlmem_ext schema (the operator step) so the vector tests exercise it.
-          psql -h 127.0.0.1 -U loomcycle -d sqlmem_aux -v ON_ERROR_STOP=1 \
-            -c "CREATE SCHEMA sqlmem_ext;" \
-            -c "CREATE EXTENSION vector SCHEMA sqlmem_ext;" \
-            -c "GRANT USAGE ON SCHEMA sqlmem_ext TO PUBLIC;"
+      # RFC AA SQL Memory postgres tier, on a SEPARATE aux DB reached by a
+      # NON-superuser CREATEROLE admin (exactly the production provisioning,
+      # which with-pg-servers.sh makes on each server), so CI exercises the
+      # per-scope-login-role isolation tests (incl. the cross-scope SET-role
+      # pivot regression) — not only SQLite. Without this the postgres sqlmem
+      # tests skip. CREATEDB is beyond the production recipe: the CONNECT-probe
+      # tests revoke PUBLIC CONNECT on a scratch database of their own rather
+      # than on sqlmem_aux, and skip without it. pgvector is in a read-only
+      # sqlmem_ext schema (the operator step) for the vector-column tests.
       - name: SQL Memory postgres tier
         if: ${{ matrix.group == 'tiers' && (steps.sel.outputs.sqlmem != '' || steps.sel.outputs.builtin != '') }}
         env:
-          LOOMCYCLE_TEST_SQLMEM_PG_DSN: postgres://sqlmem_admin:auxpw@127.0.0.1:5432/sqlmem_aux?sslmode=disable
           SQLMEM_PKGS: ${{ steps.sel.outputs.sqlmem }}
           BUILTIN_PKGS: ${{ steps.sel.outputs.builtin }}
         run: |
@@ -1253,8 +1248,10 @@ jobs:
             # The superuser DSN is for this package only: its tests of what a
             # superuser must do on the aux DB (the shared-functions revoke) skip
             # without it. Each works in a scratch database of its own.
-            LOOMCYCLE_TEST_PG_DSN='postgres://loomcycle:loomcycle@127.0.0.1:5432/loomcycle_test?sslmode=disable' \
-              scripts/ci/in-modules.sh go test -count=1 -race -- $SQLMEM_PKGS
+            for pkg in $SQLMEM_PKGS; do
+              scripts/ci/with-pg-servers.sh 4 LOOMCYCLE_TEST_PG_DSN,LOOMCYCLE_TEST_SQLMEM_PG_DSN \
+                scripts/ci/test-procs.sh 4 "$pkg" 1/1 -race
+            done
           fi
           # BUILTIN_PKGS only gates this line; the path stays literal because
           # ci_pgtier_filter_test reads the filter off it.
@@ -1265,15 +1262,28 @@ jobs:
           # vector tests there too (they skip without the aux DSN).
           #
           # This filter is NOT optional bookkeeping: a postgres-tier test absent
-          # from it never runs in CI at all, because the step above owns the aux DB
-          # and `go test ./...` cannot run both packages against it concurrently.
+          # from it never runs on Postgres in CI at all, because no other step sets
+          # the aux DSN for this package.
           # Add every new postgres-tier test in this package here, or it is
           # decoration rather than a gate. That includes a test that reaches the
           # aux DB only through a helper (pgDocumentOrSkip, statementsBothTiers,
           # ...); TestCIFilter_CoversEveryPostgresTierTest follows those calls.
-          # -timeout: 20 min was reached on 2026-12-08 (19 min on main that
-          # morning); the list only grows.
-          go test -count=1 -timeout 2400s -run 'TestEmbedDirective|TestHeldRun_BindsNoDocument|TestDocSchemaStamp_|TestDocumentAbsentScope_|TestDropUneditedProfile_|TestDocumentRelease_|TestDocumentSyncBinding_|TestDocumentSyncGrant_|TestDocumentSyncGit_BothTiers|TestDocumentSyncGitImages_ColumnMigratesOnAnOldScopeOnBothTiers|TestCluster_DraftRoundTripsOnBothTiers|TestClusterEdit_MergeOnBothTiers|TestDocumentSyncBase_|TestDocumentReleaseErasure_|TestDocumentReleaseRead_|TestDocumentReleaseDiff_|TestDocumentReleaseCopy_|TestDeleteDocument_PurgeReleases|TestDocumentDeleted_|TestDocumentSoftDelete_|TestPurgeDeleted_|TestRestoreDocument_|TestListDeleted_|TestSchemeTree_CountsAreDescribeOntologysAndDocumentsAreDirect|TestOntologyPlacements_|TestNodeAnnotation_RequestLeavesOutRestrictedMembers|TestOntologyDiff_|TestClassRename_|TestConceptMove_|TestNodeAnnotation_EveryReaderSeesTheRecord|TestEncodePgvector|TestResolveEmbedArgs|TestMemorySQL_EmbedDirective|TestDocument_Postgres|TestDocument_SetAssetFromFileCarriesTheRecord|TestDocumentTags_CoreBothTiers|TestDocumentNameLinks_CoreBothTiers|TestDocumentHistory_|TestDocumentBacklinks_|TestDocumentUnlinkedMentions_|TestDocumentCanvas_|TestSidecar_PostgresTierParity|TestUpsert_ReObservation|TestConfidence_|TestVerdict_PostgresTier|TestVerificationStats_|TestHomeFactsUnderSubjects_PostgresTierParity|TestDeadLink_LiveChunksBeyondTheRowCapKeepTheirBodies_Postgres|TestChunkIndexText_PostgresTier|TestDocumentSearchFilter_CoreBothTiers|TestDocumentChunkValidity_CoreBothTiers|TestDocumentSchema_MigrateChunkValidity|TestMemoryDocumentFilter_CoreBothTiers|TestGraphRecall_AsOfHonoursTheChunksOwnInterval|TestOntologyIdentity_|TestOntologyRelations_|TestOntologySchemes_|TestOntologyInstances_|TestListStatements_ReviewFilters|TestListStatements_Summarize|TestRuleStatements_|TestBulkDemote_|TestRevertRuling_|TestGraphSnapshot_MemberSeesOnlyReadableDocuments|TestGraphSnapshot_ChunkIdsResolveToDocuments|TestGraphSnapshot_PagesAskOnlyTheirOwnNames|TestProjection_StableAcrossTwoPassesOnUnchangedData|TestGraphSnapshot_ProjectionBlockServesOnlyTheCurrentBasis|TestMemorySQL_ResultBytesAreCapped|TestMemorySQL_DefineDeniedCoversPostgresSelectInto|TestDocumentQueryChunksSQL_ResultBytesAreCapped|TestAboutReaders_|TestAnnotation_|TestAnnotationOps_|TestAnnotations_|TestApplyRuling_|TestDocumentConceptFilter_|TestDocumentPlane_|TestEvidence_|TestFactRelation_|TestJudgeAgreement_|TestJudgeAudit_|TestJudgeRuling_|TestListAnnotations_|TestMemorySQLGuard_|TestMigrateAnchors_|TestMigrateEdgeStatements_|TestMigrateEvidencePart_|TestNameLinks_|TestResyncStatement_|TestReviewQueue_|TestStatementAttributes_|TestStatementVisibility_|TestSyncPull_|TestWithSummary_|TestPathListing_|TestAcceptStatement_AcceptedStatementIsVisible|TestAcceptStatement_RefusedWhenAFunctionalKindWouldGainASecondTarget|TestAcceptStatement_RefusedWhenAnAsymmetricKindHasItsOppositeLive|TestAcceptStatement_RevisionOfAFunctionalStatementIsAccepted|TestAcceptStatement_RevisionOfAnExpiredOriginalStillAccepts|TestAcceptStatement_RevisionRetiresTheOriginal|TestAnnotationInputs_SectionCarriesItsDocumentTitleAndCode|TestAnnotationInputs_SectionHashChangesWithTheDocumentTitle|TestApplyReviewPolicy_DryRunRuleAndRevertAgainstTheStore|TestCopyDocuments_AnOldScopesStructuralEdgesTravelAsTheyAre|TestCopyDocuments_ARunsCopyKeepsOnlyTheRuntimesEdgesAsserted|TestCopyDocuments_ARunsStatementsArriveInTheTenantAsProposals|TestCopyDocuments_OnPostgres|TestDeleteDocument_FactKeepsItsQuoteWhenTheSourceGoes|TestDescribeOntology_ConceptCountEqualsConceptSearch|TestDocument_ImageOverResultByteCapStillServes|TestDocument_RenameRootChunkRenamesDocument|TestDocument_SchemaOpenBackfillsDriftedTitle|TestDocumentLease_ConcurrentAcquireHasOneWinner|TestDocumentLease_ExpiredLeaseIsTakenOver|TestDocumentLease_ForgedFarFutureExpiryIsTakenOver|TestDocumentLease_NamesAreIndependent|TestDocumentLease_OnlyTheHolderReleasesIt|TestDocumentLease_SecondOwnerFindsItHeld|TestDocumentLineage_NestedSectionReachesTheRootWithBriefs|TestDocumentListings_UnrestrictedCallerAnswerUnchanged|TestDocumentSearch_ExpandCountsIgnoreHiddenHits|TestDocumentSearch_HiddenHitsNeverShortenAFilterFreeAnswer|TestDocumentSearch_UnrestrictedCallerAnswerUnchanged|TestDocumentSearchFacets_ConceptsByStatementAndByTag|TestDocumentSearchFacets_ConceptsCountOnlyLiveStatementsOnLiveChunks|TestDocumentSearchFacets_CountDocumentsNotChunks|TestDocumentSearchFacets_CountOnlyReadableDocuments|TestDocumentsSummary_HiddenDocumentsNeverSpendTheBound|TestDocumentSync_CarriesATitleEvidenceRowsPart|TestDocumentSyncPull_CarriesTheStatementEnvelope|TestDocumentSyncPull_KeepsTheEnvelopeOfAStatementAnOperatorRuledOn|TestDocumentSyncPull_KeepsTheEnvelopeOfAStatementWrittenHere|TestDocumentSyncPull_RecordsThePeerMethodOnlyAsPeerMethod|TestDocumentSyncPull_ReportIsUnchangedForBareStatements|TestDocumentSyncPull_RepullAddsNoStatementOrEvidence|TestDocumentSyncPull_ReverifiesEvidenceAndCountsWhatItDrops|TestDocumentSyncPull_StillSkipsALocallyRejectedRelation|TestDocumentSyncPull_UpdatesASyncedEnvelopeInPlace|TestDocumentSyncPush_CarriesTheEnvelopeAndEvidence|TestFileImport_ReimportReconcilesOntoTheHeldWork|TestFindDuplicates_PrefersTheEarlierSourceUpdatedAt|TestFolderAnnotation_LivesOnAnAnnotationDocument|TestFolderAnnotation_ContextVersionCarriesExemplarsSiblingsAndStatuses|TestFolderAnnotation_RestrictedSiblingIsLeftOut|TestGetEdges_HiddenRowsNeverShapeThePage|TestGetEdges_UnrestrictedCallerPagesEveryRowUnchanged|TestGraphRecall_EveryBranchOnBothTiers|TestGraphRecall_IncludeRefutedNeverWalksARejectedStatement|TestImportMD_ReimportByDocumentIDRefreshesTheProvenance|TestImportMD_ReimportByWorkKeyRefreshesTheProvenance|TestImportMD_ReimportOfTheSameURLMayChangeTheKind|TestImportMD_ReimportWithAnotherSourceIsRefused|TestJudgeFact_OnAStatement|TestJudgeStatements_RecommendWritesNoRuling|TestJudgeStatements_RulesAtTheFloorAndEscalatesBelowIt|TestJudgeStatements_RulesOnlyWhatThePolicyRoutedToIt|TestJudgeStatements_SamplesItsAcceptancesForAudit|TestJudgeStatements_TheGrantIsRequired|TestJudgeStatements_TheRunRevertsAsOneRuling|TestLinkChunks_AMemberAssertsAProposalOnlyWithTheReviewGrant|TestLinkChunks_AnExistingProposalIsAssertedOnlyByAReviewer|TestLinkChunks_AReviewersLinkRulesAsAcceptStatementDoes|TestLinkChunks_ARunIsRecordedAsTheActor|TestLinkChunks_ATenantLinkFromARunIsAProposal|TestLinkChunks_EvidenceIsVerifiedAndAccumulates|TestLinkChunks_PlainLinkKeepsTheOldShape|TestLinkChunks_RefusesARuntimeKind|TestListReviewQueue_EachSummaryGroupsFilterSelectsExactlyItsCount|TestListReviewQueue_ExactSelectorsTellApartWhatPrefixesConflate|TestListReviewQueue_LimitIsBounded|TestListStatements_CombinedFiltersIntersect|TestListStatements_CreatedOrderPagesNewestFirst|TestListStatements_CursorOfOneOrderIsRefusedUnderTheOther|TestListStatements_DocumentIDKeepsEitherEnd|TestListStatements_EmptyJudgeVerdictIsNoVerdict|TestListStatements_EvidenceDocumentIDKeepsCitingStatements|TestListStatements_FilterOnAnUnreadableDocumentFindsNothing|TestListStatements_HiddenRowsNeverShapeThePage|TestListStatements_IncludeRetiredReturnsExpiredAndOutOfForce|TestListStatements_MethodPrefixIsAnExactPrefix|TestListStatements_UnderPathKeepsEitherEndsDocument|TestListStatements_VerifiedOrderPagesNullFirst|TestMaintainStatement_DemoteMovesAssertedToProposed|TestMaintainStatement_ExpireRetiresWithReasonAndMethod|TestMaintainStatement_FlagMarksForReview|TestMaintainStatement_JudgeFactCannotLiftAnOperatorRuling|TestMaintainStatement_LostRaceNamesStatementChanged|TestMaintainStatement_ManualStatementTakesOnlyVerifyAndFlag|TestMaintainStatement_MergeMovesEvidenceToTheSurvivor|TestMaintainStatement_MergeRefusesAMismatchedSurvivor|TestMaintainStatement_MergeRefusesASurvivorOfAnotherStatus|TestMaintainStatement_OperatorRulingTakesOnlyVerifyAndFlagFromARun|TestMaintainStatement_RefusedWithoutAGrant|TestMaintainStatement_RelocateEvidenceRepointsTheRow|TestMaintainStatement_RelocateRefusesAQuoteAbsentFromTheChunk|TestMaintainStatement_StaleEvidenceMarksTheRow|TestMaintainStatement_SyncedMachineStatementIsMaintainable|TestMaintainStatement_SyncedPersonsStatementTakesOnlyVerifyAndFlag|TestMaintainStatement_TheJudgeGrantAloneMaintainsNothing|TestMaintainStatement_VerifyStampsOnlyVerifiedAt|TestMarkSource_SetsTheStatusAndTheRemovedTag|TestMemorySQL_DbstatAndPragmaFunctionsAreRefused|TestMemorySQL_EngineTableRefusalHasItsOwnHint|TestMemorySQL_PlantedCatalogViewBlocksUntilDropped|TestMemorySQL_PlantedEngineVirtualTableBlocksUntilDropped|TestMemorySQL_SqliteDbpageIsRefused|TestMoveDocuments_OnPostgres|TestCopyMove_UpdateWhileRunningOnPostgres|TestNodeStats_RestrictedMemberIsLeftOutOfStatistics|TestNodeStats_EveryReaderSeesTheSameStatistics|TestMeasure_SeriesCountOnlyUnrestrictedMembers|TestMeasure_PointsFromBeforeTheRuleAreNotServed|TestNodeStats_DocumentRestrictedAfterAPassIsNotServed|TestNodeStats_SetPathIntoDeniedFolderAfterAPass|TestNodeAnnotation_RecordWrittenFromANowRestrictedMemberIsNotServed|TestNodeAnnotation_NewPeriodMarksNothingStale|TestMeasure_PointsOverANowRestrictedMemberAreNotServed|TestMeasure_StoresExplainsAndReadsAsStoredOnBothTiers|TestNodeStats_RollUpCountsADocumentOncePerNode|TestNodeStats_StoredStatisticsMatchNodestats|TestOntology_APlantedRolesTableIsNotTrusted|TestOntology_ARolesTablePlantedBeforeAnyDocumentIsNotTrusted|TestOntology_ATenantWithNoRecordAdoptsTheDocumentAtTheName|TestOntology_BootPassDoesNotProvisionADocumentPlane|TestOntologyPlan_|TestOntologySignals_|TestOntologyDelete_RefusedOnPostgres|TestOntologyLocked_RefusedOnPostgres|TestOntologyEdit_FingerprintRefusedOnPostgres|TestProposeChange_OnPostgres|TestAcceptChange_OnPostgres|TestProposeEntry_OnPostgres|TestProposalShapes_OnPostgres|TestProjection_ConcurrentPassesPlacingTheSameChunksAllSucceed|TestProjection_ConcurrentRefitsOfOneScopeAllSucceed|TestProjection_MethodColumnMigratesAnOldBasisTable|TestProjection_RefitThatLosesTheRaceReportsRacedAndPlacesOnTheWinner|TestProjection_SaveOfAPrunedVersionIsRefused|TestProjection_WriteNeverMovesARowBackToAnOlderBasis|TestProposeStatement_ARunIsRecordedAsTheActor|TestProposeStatement_CannotRefileARejectedRelation|TestProposeStatement_DoesNotAddEvidenceToAnAssertedStatement|TestProposeStatement_RefusesAMethodNotGranted|TestProposeStatement_ReviewLifecycle|TestProposeStatement_StampsTheGrantedMethod|TestQueryDocuments_CreatedBoundsAreExclusiveAndCombineWithUnderPath|TestQueryDocuments_HiddenDocumentsNeverShortenTheAnswer|TestQueryDocuments_ReadsPastABatchOfHiddenDocuments|TestQueryDocuments_TitleContainsFindsNonASCIITitles|TestQueryDocuments_TitleContainsIgnoresCaseAndCombinesWithType|TestQueryDocuments_TitleContainsMatchesWildcardCharactersLiterally|TestReimport_AmendsTheVocabularyRefusesIsCountedNotFatal|TestReimport_BackdatedEditionIsRefused|TestReimport_ConcurrentReimportsOfOneWorkSerialise|TestReimport_CopyWithoutARulingMatchesItsSourceRow|TestReimport_EditionRootIsReconciled|TestReimport_InsertedPartRenumbersTheRestAsMoves|TestReimport_OperatorAcceptedStatementIsCopiedNotDemoted|TestReimport_OperatorRejectedStatementStaysRejected|TestReimport_RenumberingWritesOneAmendsPerMovedPart|TestReimport_RerunCompletesAnInterruptedSupersession|TestReimport_RunCannotLaunderARulingByReimporting|TestReimport_StatementBetweenTwoChangedPartsIsCopiedOnce|TestReimport_SyncedPersonsStatementIsCopiedNotDemoted|TestReimport_TitleEvidenceHoldsAgainstTheNewVersionsTitle|TestReimport_TwoEditionsOfOneAct|TestReimport_WikilinkTheEditionDroppedDoesNotSurvive|TestRemember_ARunNeedsTheGrant|TestReviewPolicy_AcceptAtFilingIsARevertableRuling|TestReviewPolicy_AnOperatorRejectionIsStillATombstone|TestReviewPolicy_ARejectionIsAVerdictNotATombstone|TestReviewPolicy_AutoAssertRulesExactlyAsBefore|TestReviewPolicy_JudgeRoutesAndHumanLeavesIt|TestReviewStatement_RulesOnlyOnAProposalOrARejection|TestSearchAnnotations_NoneIsUnchanged|TestSetAnnotation_CodelessDocumentKeepsACodeItsInputsCarry|TestSetAnnotation_CodelessDocumentLosesACopiedCodeAndKeepsACitedOne|TestSetAnnotation_KeepsTheOwnCodeAndACitedOne|TestSetAnnotation_LeavesTheContentUntouched|TestSetAnnotation_ManualRecordIsKeptFromTheWalk|TestSetAnnotation_RewritesAnotherDocumentsCodeToTheDocumentsOwn|TestSetAnnotation_WritesWithTheCurrentHashAndRefusesAMovedOne|TestSourceSpansFor_TheNewestSourceGivesChunkAndDocumentTogether|TestSyncPush_NeverWritesOutsideThePeerDocument|TestUMAPProjection_ALosingRefitPlacesOnTheWinnersBasis|TestUMAPProjection_FitsServesAndKeepsDocumentsTogether|TestUMAPProjection_RefitKeepsTheArrangement|TestUpsertChunk_ACorrectedFactRetiresItsOldRelationAndAbout|TestUpsertChunk_AFactLinksOnlyEndpointsTheCallerMayLink|TestUpsertChunk_ARederivedFactKeepsOnlyItsCurrentSource|TestUpsertChunk_ARelationAnOperatorAcceptedOutlivesItsFacts|TestUpsertChunk_ARelationEndsWithTheLastFactThatStatesIt|TestUpsertChunk_ARunCannotForgeARememberedFact|TestUpsertChunk_KeepsSourceGoneUntilANewSource|TestUpsertChunk_RelationBecomesAStatement|TestUpsertChunk_RelationCarriesTheStampedMethod|TestUpsertChunk_SourceChunkRecordsWhereTheFactCameFrom|TestSetAnnotation_DoneDocumentBriefLosesTheProposalFraming|TestSetAnnotation_DoneDocumentAbstractSelfReferenceIsReworded|TestSetAnnotation_ConfirmedDocumentKeepsTheProposalFraming|TestSetAnnotation_DoneDocumentKeepsACitedProposal|TestDocumentSearchFacets_BaselineSharesOverTheReadableCorpus|TestDocumentSearchFacets_BaselineCountsConceptsByTheFacetsRule|TestOntology_TypeFilterFindsRowsUnderTheFormerClassNameOnPostgres|TestOntologyContentVersion_IsTheSameOnBothTiers|TestContentVersion_MigrationAddsTheColumnToAnExistingScope|TestContentVersion_StatementCopiesCarryTheStoredValue|TestOntologyRelease_|TestRollback_|TestSchemeMove_|TestReleaseErasure_|TestWithheldQuestions_|TestRunQuestions_|TestPlanOntology_|TestRunOntologyQuestions_|TestOntologyQuestionsAfter_|TestContentVersion_UpsertOfAnExistingFactKeepsTheColumn|TestContentVersion_RowsFromBeforeReadAsUnknown|TestOntologyEdit_SchemeDocumentConceptInUseNeedsAPlanOnPostgres|TestAcceptChange_SchemeDocumentRetireNeedsThePlanAndGoesStaleOnPostgres|TestClassMerge_|TestConceptMerge_|TestConceptUnmerge_|TestPlanOntology_MergeOf|TestUpdateChunk_ASecondWriterOnTheNewRevisionNeverLosesItsBodyPostgres|TestUpdateChunk_AFailedBodyWriteRollsBackTheRevisionClaimPostgres|TestUpdateChunk_AFailedBodyWriteRestoresTheTagsPostgres|TestUpdateChunk_AFailedBodyWriteLeavesTheSubtreeUnretiredPostgres|TestChunkBodyWriters_NeverOverwriteAConcurrentUpdatePostgres|TestAcceptSchemeImport_PutsEveryConceptInForceAtOnceOnPostgres|TestLensMap_RoundTripsOnBothTiers|TestSchemePlacementsJob_FilesOnBothTiers' ./internal/tools/builtin/...
+          TEST_RUN='TestEmbedDirective|TestHeldRun_BindsNoDocument|TestDocSchemaStamp_|TestDocumentAbsentScope_|TestDropUneditedProfile_|TestDocumentRelease_|TestDocumentSyncBinding_|TestDocumentSyncGrant_|TestDocumentSyncGit_BothTiers|TestDocumentSyncGitImages_ColumnMigratesOnAnOldScopeOnBothTiers|TestCluster_DraftRoundTripsOnBothTiers|TestClusterEdit_MergeOnBothTiers|TestDocumentSyncBase_|TestDocumentReleaseErasure_|TestDocumentReleaseRead_|TestDocumentReleaseDiff_|TestDocumentReleaseCopy_|TestDeleteDocument_PurgeReleases|TestDocumentDeleted_|TestDocumentSoftDelete_|TestPurgeDeleted_|TestRestoreDocument_|TestListDeleted_|TestSchemeTree_CountsAreDescribeOntologysAndDocumentsAreDirect|TestOntologyPlacements_|TestNodeAnnotation_RequestLeavesOutRestrictedMembers|TestOntologyDiff_|TestClassRename_|TestConceptMove_|TestNodeAnnotation_EveryReaderSeesTheRecord|TestEncodePgvector|TestResolveEmbedArgs|TestMemorySQL_EmbedDirective|TestDocument_Postgres|TestDocument_SetAssetFromFileCarriesTheRecord|TestDocumentTags_CoreBothTiers|TestDocumentNameLinks_CoreBothTiers|TestDocumentHistory_|TestDocumentBacklinks_|TestDocumentUnlinkedMentions_|TestDocumentCanvas_|TestSidecar_PostgresTierParity|TestUpsert_ReObservation|TestConfidence_|TestVerdict_PostgresTier|TestVerificationStats_|TestHomeFactsUnderSubjects_PostgresTierParity|TestDeadLink_LiveChunksBeyondTheRowCapKeepTheirBodies_Postgres|TestChunkIndexText_PostgresTier|TestDocumentSearchFilter_CoreBothTiers|TestDocumentChunkValidity_CoreBothTiers|TestDocumentSchema_MigrateChunkValidity|TestMemoryDocumentFilter_CoreBothTiers|TestGraphRecall_AsOfHonoursTheChunksOwnInterval|TestOntologyIdentity_|TestOntologyRelations_|TestOntologySchemes_|TestOntologyInstances_|TestListStatements_ReviewFilters|TestListStatements_Summarize|TestRuleStatements_|TestBulkDemote_|TestRevertRuling_|TestGraphSnapshot_MemberSeesOnlyReadableDocuments|TestGraphSnapshot_ChunkIdsResolveToDocuments|TestGraphSnapshot_PagesAskOnlyTheirOwnNames|TestProjection_StableAcrossTwoPassesOnUnchangedData|TestGraphSnapshot_ProjectionBlockServesOnlyTheCurrentBasis|TestMemorySQL_ResultBytesAreCapped|TestMemorySQL_DefineDeniedCoversPostgresSelectInto|TestDocumentQueryChunksSQL_ResultBytesAreCapped|TestAboutReaders_|TestAnnotation_|TestAnnotationOps_|TestAnnotations_|TestApplyRuling_|TestDocumentConceptFilter_|TestDocumentPlane_|TestEvidence_|TestFactRelation_|TestJudgeAgreement_|TestJudgeAudit_|TestJudgeRuling_|TestListAnnotations_|TestMemorySQLGuard_|TestMigrateAnchors_|TestMigrateEdgeStatements_|TestMigrateEvidencePart_|TestNameLinks_|TestResyncStatement_|TestReviewQueue_|TestStatementAttributes_|TestStatementVisibility_|TestSyncPull_|TestWithSummary_|TestPathListing_|TestAcceptStatement_AcceptedStatementIsVisible|TestAcceptStatement_RefusedWhenAFunctionalKindWouldGainASecondTarget|TestAcceptStatement_RefusedWhenAnAsymmetricKindHasItsOppositeLive|TestAcceptStatement_RevisionOfAFunctionalStatementIsAccepted|TestAcceptStatement_RevisionOfAnExpiredOriginalStillAccepts|TestAcceptStatement_RevisionRetiresTheOriginal|TestAnnotationInputs_SectionCarriesItsDocumentTitleAndCode|TestAnnotationInputs_SectionHashChangesWithTheDocumentTitle|TestApplyReviewPolicy_DryRunRuleAndRevertAgainstTheStore|TestCopyDocuments_AnOldScopesStructuralEdgesTravelAsTheyAre|TestCopyDocuments_ARunsCopyKeepsOnlyTheRuntimesEdgesAsserted|TestCopyDocuments_ARunsStatementsArriveInTheTenantAsProposals|TestCopyDocuments_OnPostgres|TestDeleteDocument_FactKeepsItsQuoteWhenTheSourceGoes|TestDescribeOntology_ConceptCountEqualsConceptSearch|TestDocument_ImageOverResultByteCapStillServes|TestDocument_RenameRootChunkRenamesDocument|TestDocument_SchemaOpenBackfillsDriftedTitle|TestDocumentLease_ConcurrentAcquireHasOneWinner|TestDocumentLease_ExpiredLeaseIsTakenOver|TestDocumentLease_ForgedFarFutureExpiryIsTakenOver|TestDocumentLease_NamesAreIndependent|TestDocumentLease_OnlyTheHolderReleasesIt|TestDocumentLease_SecondOwnerFindsItHeld|TestDocumentLineage_NestedSectionReachesTheRootWithBriefs|TestDocumentListings_UnrestrictedCallerAnswerUnchanged|TestDocumentSearch_ExpandCountsIgnoreHiddenHits|TestDocumentSearch_HiddenHitsNeverShortenAFilterFreeAnswer|TestDocumentSearch_UnrestrictedCallerAnswerUnchanged|TestDocumentSearchFacets_ConceptsByStatementAndByTag|TestDocumentSearchFacets_ConceptsCountOnlyLiveStatementsOnLiveChunks|TestDocumentSearchFacets_CountDocumentsNotChunks|TestDocumentSearchFacets_CountOnlyReadableDocuments|TestDocumentsSummary_HiddenDocumentsNeverSpendTheBound|TestDocumentSync_CarriesATitleEvidenceRowsPart|TestDocumentSyncPull_CarriesTheStatementEnvelope|TestDocumentSyncPull_KeepsTheEnvelopeOfAStatementAnOperatorRuledOn|TestDocumentSyncPull_KeepsTheEnvelopeOfAStatementWrittenHere|TestDocumentSyncPull_RecordsThePeerMethodOnlyAsPeerMethod|TestDocumentSyncPull_ReportIsUnchangedForBareStatements|TestDocumentSyncPull_RepullAddsNoStatementOrEvidence|TestDocumentSyncPull_ReverifiesEvidenceAndCountsWhatItDrops|TestDocumentSyncPull_StillSkipsALocallyRejectedRelation|TestDocumentSyncPull_UpdatesASyncedEnvelopeInPlace|TestDocumentSyncPush_CarriesTheEnvelopeAndEvidence|TestFileImport_ReimportReconcilesOntoTheHeldWork|TestFindDuplicates_PrefersTheEarlierSourceUpdatedAt|TestFolderAnnotation_LivesOnAnAnnotationDocument|TestFolderAnnotation_ContextVersionCarriesExemplarsSiblingsAndStatuses|TestFolderAnnotation_RestrictedSiblingIsLeftOut|TestGetEdges_HiddenRowsNeverShapeThePage|TestGetEdges_UnrestrictedCallerPagesEveryRowUnchanged|TestGraphRecall_EveryBranchOnBothTiers|TestGraphRecall_IncludeRefutedNeverWalksARejectedStatement|TestImportMD_ReimportByDocumentIDRefreshesTheProvenance|TestImportMD_ReimportByWorkKeyRefreshesTheProvenance|TestImportMD_ReimportOfTheSameURLMayChangeTheKind|TestImportMD_ReimportWithAnotherSourceIsRefused|TestJudgeFact_OnAStatement|TestJudgeStatements_RecommendWritesNoRuling|TestJudgeStatements_RulesAtTheFloorAndEscalatesBelowIt|TestJudgeStatements_RulesOnlyWhatThePolicyRoutedToIt|TestJudgeStatements_SamplesItsAcceptancesForAudit|TestJudgeStatements_TheGrantIsRequired|TestJudgeStatements_TheRunRevertsAsOneRuling|TestLinkChunks_AMemberAssertsAProposalOnlyWithTheReviewGrant|TestLinkChunks_AnExistingProposalIsAssertedOnlyByAReviewer|TestLinkChunks_AReviewersLinkRulesAsAcceptStatementDoes|TestLinkChunks_ARunIsRecordedAsTheActor|TestLinkChunks_ATenantLinkFromARunIsAProposal|TestLinkChunks_EvidenceIsVerifiedAndAccumulates|TestLinkChunks_PlainLinkKeepsTheOldShape|TestLinkChunks_RefusesARuntimeKind|TestListReviewQueue_EachSummaryGroupsFilterSelectsExactlyItsCount|TestListReviewQueue_ExactSelectorsTellApartWhatPrefixesConflate|TestListReviewQueue_LimitIsBounded|TestListStatements_CombinedFiltersIntersect|TestListStatements_CreatedOrderPagesNewestFirst|TestListStatements_CursorOfOneOrderIsRefusedUnderTheOther|TestListStatements_DocumentIDKeepsEitherEnd|TestListStatements_EmptyJudgeVerdictIsNoVerdict|TestListStatements_EvidenceDocumentIDKeepsCitingStatements|TestListStatements_FilterOnAnUnreadableDocumentFindsNothing|TestListStatements_HiddenRowsNeverShapeThePage|TestListStatements_IncludeRetiredReturnsExpiredAndOutOfForce|TestListStatements_MethodPrefixIsAnExactPrefix|TestListStatements_UnderPathKeepsEitherEndsDocument|TestListStatements_VerifiedOrderPagesNullFirst|TestMaintainStatement_DemoteMovesAssertedToProposed|TestMaintainStatement_ExpireRetiresWithReasonAndMethod|TestMaintainStatement_FlagMarksForReview|TestMaintainStatement_JudgeFactCannotLiftAnOperatorRuling|TestMaintainStatement_LostRaceNamesStatementChanged|TestMaintainStatement_ManualStatementTakesOnlyVerifyAndFlag|TestMaintainStatement_MergeMovesEvidenceToTheSurvivor|TestMaintainStatement_MergeRefusesAMismatchedSurvivor|TestMaintainStatement_MergeRefusesASurvivorOfAnotherStatus|TestMaintainStatement_OperatorRulingTakesOnlyVerifyAndFlagFromARun|TestMaintainStatement_RefusedWithoutAGrant|TestMaintainStatement_RelocateEvidenceRepointsTheRow|TestMaintainStatement_RelocateRefusesAQuoteAbsentFromTheChunk|TestMaintainStatement_StaleEvidenceMarksTheRow|TestMaintainStatement_SyncedMachineStatementIsMaintainable|TestMaintainStatement_SyncedPersonsStatementTakesOnlyVerifyAndFlag|TestMaintainStatement_TheJudgeGrantAloneMaintainsNothing|TestMaintainStatement_VerifyStampsOnlyVerifiedAt|TestMarkSource_SetsTheStatusAndTheRemovedTag|TestMemorySQL_DbstatAndPragmaFunctionsAreRefused|TestMemorySQL_EngineTableRefusalHasItsOwnHint|TestMemorySQL_PlantedCatalogViewBlocksUntilDropped|TestMemorySQL_PlantedEngineVirtualTableBlocksUntilDropped|TestMemorySQL_SqliteDbpageIsRefused|TestMoveDocuments_OnPostgres|TestCopyMove_UpdateWhileRunningOnPostgres|TestNodeStats_RestrictedMemberIsLeftOutOfStatistics|TestNodeStats_EveryReaderSeesTheSameStatistics|TestMeasure_SeriesCountOnlyUnrestrictedMembers|TestMeasure_PointsFromBeforeTheRuleAreNotServed|TestNodeStats_DocumentRestrictedAfterAPassIsNotServed|TestNodeStats_SetPathIntoDeniedFolderAfterAPass|TestNodeAnnotation_RecordWrittenFromANowRestrictedMemberIsNotServed|TestNodeAnnotation_NewPeriodMarksNothingStale|TestMeasure_PointsOverANowRestrictedMemberAreNotServed|TestMeasure_StoresExplainsAndReadsAsStoredOnBothTiers|TestNodeStats_RollUpCountsADocumentOncePerNode|TestNodeStats_StoredStatisticsMatchNodestats|TestOntology_APlantedRolesTableIsNotTrusted|TestOntology_ARolesTablePlantedBeforeAnyDocumentIsNotTrusted|TestOntology_ATenantWithNoRecordAdoptsTheDocumentAtTheName|TestOntology_BootPassDoesNotProvisionADocumentPlane|TestOntologyPlan_|TestOntologySignals_|TestOntologyDelete_RefusedOnPostgres|TestOntologyLocked_RefusedOnPostgres|TestOntologyEdit_FingerprintRefusedOnPostgres|TestProposeChange_OnPostgres|TestAcceptChange_OnPostgres|TestProposeEntry_OnPostgres|TestProposalShapes_OnPostgres|TestProjection_ConcurrentPassesPlacingTheSameChunksAllSucceed|TestProjection_ConcurrentRefitsOfOneScopeAllSucceed|TestProjection_MethodColumnMigratesAnOldBasisTable|TestProjection_RefitThatLosesTheRaceReportsRacedAndPlacesOnTheWinner|TestProjection_SaveOfAPrunedVersionIsRefused|TestProjection_WriteNeverMovesARowBackToAnOlderBasis|TestProposeStatement_ARunIsRecordedAsTheActor|TestProposeStatement_CannotRefileARejectedRelation|TestProposeStatement_DoesNotAddEvidenceToAnAssertedStatement|TestProposeStatement_RefusesAMethodNotGranted|TestProposeStatement_ReviewLifecycle|TestProposeStatement_StampsTheGrantedMethod|TestQueryDocuments_CreatedBoundsAreExclusiveAndCombineWithUnderPath|TestQueryDocuments_HiddenDocumentsNeverShortenTheAnswer|TestQueryDocuments_ReadsPastABatchOfHiddenDocuments|TestQueryDocuments_TitleContainsFindsNonASCIITitles|TestQueryDocuments_TitleContainsIgnoresCaseAndCombinesWithType|TestQueryDocuments_TitleContainsMatchesWildcardCharactersLiterally|TestReimport_AmendsTheVocabularyRefusesIsCountedNotFatal|TestReimport_BackdatedEditionIsRefused|TestReimport_ConcurrentReimportsOfOneWorkSerialise|TestReimport_CopyWithoutARulingMatchesItsSourceRow|TestReimport_EditionRootIsReconciled|TestReimport_InsertedPartRenumbersTheRestAsMoves|TestReimport_OperatorAcceptedStatementIsCopiedNotDemoted|TestReimport_OperatorRejectedStatementStaysRejected|TestReimport_RenumberingWritesOneAmendsPerMovedPart|TestReimport_RerunCompletesAnInterruptedSupersession|TestReimport_RunCannotLaunderARulingByReimporting|TestReimport_StatementBetweenTwoChangedPartsIsCopiedOnce|TestReimport_SyncedPersonsStatementIsCopiedNotDemoted|TestReimport_TitleEvidenceHoldsAgainstTheNewVersionsTitle|TestReimport_TwoEditionsOfOneAct|TestReimport_WikilinkTheEditionDroppedDoesNotSurvive|TestRemember_ARunNeedsTheGrant|TestReviewPolicy_AcceptAtFilingIsARevertableRuling|TestReviewPolicy_AnOperatorRejectionIsStillATombstone|TestReviewPolicy_ARejectionIsAVerdictNotATombstone|TestReviewPolicy_AutoAssertRulesExactlyAsBefore|TestReviewPolicy_JudgeRoutesAndHumanLeavesIt|TestReviewStatement_RulesOnlyOnAProposalOrARejection|TestSearchAnnotations_NoneIsUnchanged|TestSetAnnotation_CodelessDocumentKeepsACodeItsInputsCarry|TestSetAnnotation_CodelessDocumentLosesACopiedCodeAndKeepsACitedOne|TestSetAnnotation_KeepsTheOwnCodeAndACitedOne|TestSetAnnotation_LeavesTheContentUntouched|TestSetAnnotation_ManualRecordIsKeptFromTheWalk|TestSetAnnotation_RewritesAnotherDocumentsCodeToTheDocumentsOwn|TestSetAnnotation_WritesWithTheCurrentHashAndRefusesAMovedOne|TestSourceSpansFor_TheNewestSourceGivesChunkAndDocumentTogether|TestSyncPush_NeverWritesOutsideThePeerDocument|TestUMAPProjection_ALosingRefitPlacesOnTheWinnersBasis|TestUMAPProjection_FitsServesAndKeepsDocumentsTogether|TestUMAPProjection_RefitKeepsTheArrangement|TestUpsertChunk_ACorrectedFactRetiresItsOldRelationAndAbout|TestUpsertChunk_AFactLinksOnlyEndpointsTheCallerMayLink|TestUpsertChunk_ARederivedFactKeepsOnlyItsCurrentSource|TestUpsertChunk_ARelationAnOperatorAcceptedOutlivesItsFacts|TestUpsertChunk_ARelationEndsWithTheLastFactThatStatesIt|TestUpsertChunk_ARunCannotForgeARememberedFact|TestUpsertChunk_KeepsSourceGoneUntilANewSource|TestUpsertChunk_RelationBecomesAStatement|TestUpsertChunk_RelationCarriesTheStampedMethod|TestUpsertChunk_SourceChunkRecordsWhereTheFactCameFrom|TestSetAnnotation_DoneDocumentBriefLosesTheProposalFraming|TestSetAnnotation_DoneDocumentAbstractSelfReferenceIsReworded|TestSetAnnotation_ConfirmedDocumentKeepsTheProposalFraming|TestSetAnnotation_DoneDocumentKeepsACitedProposal|TestDocumentSearchFacets_BaselineSharesOverTheReadableCorpus|TestDocumentSearchFacets_BaselineCountsConceptsByTheFacetsRule|TestOntology_TypeFilterFindsRowsUnderTheFormerClassNameOnPostgres|TestOntologyContentVersion_IsTheSameOnBothTiers|TestContentVersion_MigrationAddsTheColumnToAnExistingScope|TestContentVersion_StatementCopiesCarryTheStoredValue|TestOntologyRelease_|TestRollback_|TestSchemeMove_|TestReleaseErasure_|TestWithheldQuestions_|TestRunQuestions_|TestPlanOntology_|TestRunOntologyQuestions_|TestOntologyQuestionsAfter_|TestContentVersion_UpsertOfAnExistingFactKeepsTheColumn|TestContentVersion_RowsFromBeforeReadAsUnknown|TestOntologyEdit_SchemeDocumentConceptInUseNeedsAPlanOnPostgres|TestAcceptChange_SchemeDocumentRetireNeedsThePlanAndGoesStaleOnPostgres|TestClassMerge_|TestConceptMerge_|TestConceptUnmerge_|TestPlanOntology_MergeOf|TestUpdateChunk_ASecondWriterOnTheNewRevisionNeverLosesItsBodyPostgres|TestUpdateChunk_AFailedBodyWriteRollsBackTheRevisionClaimPostgres|TestUpdateChunk_AFailedBodyWriteRestoresTheTagsPostgres|TestUpdateChunk_AFailedBodyWriteLeavesTheSubtreeUnretiredPostgres|TestChunkBodyWriters_NeverOverwriteAConcurrentUpdatePostgres|TestAcceptSchemeImport_PutsEveryConceptInForceAtOnceOnPostgres|TestLensMap_RoundTripsOnBothTiers|TestSchemePlacementsJob_FilesOnBothTiers' \
+            scripts/ci/with-pg-servers.sh 6 LOOMCYCLE_TEST_SQLMEM_PG_DSN \
+            scripts/ci/test-procs.sh 6 ./internal/tools/builtin 1/1
+
+      # DOCUMENT SEARCH ON POSTGRES + PGVECTOR, from the Document tool (and from
+      # Memory's documents_scope leg). Document op=search runs both its legs
+      # (vector and full text) only on this tier, so
+      # a test of what it returns needs the store DSN with pgvector — which the
+      # SQL Memory step above does not set. A -run filter: the rest of the package
+      # runs in the `Go` job and the SQL Memory step.
+      - name: Document search on Postgres + pgvector
+        if: ${{ !cancelled() && matrix.group == 'tiers' && steps.sel.outputs.builtin != '' }}
+        env:
+          LOOMCYCLE_TEST_PG_DSN: postgres://loomcycle:loomcycle@127.0.0.1:5432/loomcycle_test?sslmode=disable
+          LOOMCYCLE_TEST_PG_VECTOR: "1"
+        run: go test -count=1 -timeout 600s ./internal/tools/builtin/ -run 'TestDocumentSearch_TenantResultsUnchangedByTheMigration|TestMemorySearch_DocumentsScopeOnPostgres|TestMemorySearch_DeletedChunksAreNeverReturnedOnPostgres'
 
   # The two packages that hold most of the product's store-backed tests, run
   # whole on Postgres, which is what ships: pull requests run them on SQLite.
@@ -1287,24 +1297,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pkg: [./internal/tools/builtin, ./internal/api/http]
-    services:
-      postgres:
-        # The image of go-postgres.
-        image: pgvector/pgvector:pg16@sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f
-        env:
-          POSTGRES_USER: loomcycle
-          POSTGRES_PASSWORD: loomcycle
-          POSTGRES_DB: loomcycle_test
-        ports:
-          - 5432:5432
-        # Data in memory, as in go-postgres; each test has a database of its own here.
-        options: >-
-          --health-cmd "pg_isready -U loomcycle -d loomcycle_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-          --tmpfs /var/lib/postgresql/data:rw,size=4g
+        include:
+          # builtin: six processes with a server each took longer (412 s
+          # against 371 s, one run each) than four sharing one.
+          - { pkg: ./internal/tools/builtin, servers: 1, procs: 4 }
+          - { pkg: ./internal/api/http, servers: 6, procs: 6 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -1319,9 +1316,12 @@ jobs:
 
       - name: Tests on Postgres stores
         env:
-          LOOMCYCLE_TEST_STORE_PG_DSN: postgres://loomcycle:loomcycle@127.0.0.1:5432/loomcycle_test?sslmode=disable
           PKG: ${{ matrix.pkg }}
-        run: scripts/ci/test-procs.sh "$(nproc)" "$PKG" 1/1
+          SERVERS: ${{ matrix.servers }}
+          PROCS: ${{ matrix.procs }}
+        run: |
+          scripts/ci/with-pg-servers.sh "$SERVERS" LOOMCYCLE_TEST_STORE_PG_DSN \
+            scripts/ci/test-procs.sh "$PROCS" "$PKG" 1/1
 
   runtime-codejs:
     name: Runtime suites (code-js)

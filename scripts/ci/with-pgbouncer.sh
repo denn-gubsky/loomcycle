@@ -4,6 +4,10 @@
 # LOOMCYCLE_TEST_PG_POOLER_DSN. Any database of that server is reachable
 # through it, as any role with a password: the DSN's user, a superuser, looks
 # the passwords up.
+#
+# LOOMCYCLE_TEST_PG_CONTAINER_ADDR, host:port, is where a container reaches that
+# server, for one published on the loopback only (with-pg-servers.sh): on Linux
+# a container cannot reach the host's loopback.
 set -euo pipefail
 [ $# -gt 0 ] || { echo "usage: with-pgbouncer.sh CMD..." >&2; exit 2; }
 : "${LOOMCYCLE_TEST_PG_DSN:?}"
@@ -12,6 +16,9 @@ re='^postgres(ql)?://([^:@/]+):([^@/]*)@([^:/]+):([0-9]+)/([^?]+)(\?.*)?$'
 [[ $LOOMCYCLE_TEST_PG_DSN =~ $re ]] || { echo "with-pgbouncer.sh: want postgres://user:password@host:port/db" >&2; exit 2; }
 user=${BASH_REMATCH[2]} password=${BASH_REMATCH[3]} host=${BASH_REMATCH[4]} port=${BASH_REMATCH[5]} db=${BASH_REMATCH[6]}
 case $host in 127.0.0.1 | localhost) host=host.docker.internal ;; esac
+if [ -n "${LOOMCYCLE_TEST_PG_CONTAINER_ADDR:-}" ]; then
+  host=${LOOMCYCLE_TEST_PG_CONTAINER_ADDR%:*} port=${LOOMCYCLE_TEST_PG_CONTAINER_ADDR##*:}
+fi
 
 name="lc-pgbouncer-$$"
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
@@ -30,7 +37,7 @@ max_client_conn = 2000
 server_idle_timeout = 5
 max_prepared_statements = 200" \
   alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f \
-  sh -c 'apk add -q --no-cache pgbouncer && printf "%s\n" "$INI" > /tmp/b.ini && printf "%s\n" "$USERS" > /tmp/users && exec su -s /bin/sh nobody -c "exec pgbouncer /tmp/b.ini"' >/dev/null
+  sh -c 'for _ in 1 2 3; do apk add -q --no-cache pgbouncer && break; sleep 2; done; command -v pgbouncer >/dev/null && printf "%s\n" "$INI" > /tmp/b.ini && printf "%s\n" "$USERS" > /tmp/users && exec su -s /bin/sh nobody -c "exec pgbouncer /tmp/b.ini"' >/dev/null
 
 for _ in $(seq 1 60); do
   docker logs "$name" 2>&1 | grep -q 'process up' && break
