@@ -105,12 +105,12 @@ func TestDiskWatch_ACellPastTheQuotaIsStopped(t *testing.T) {
 	wantStoppedShort(t, big)
 }
 
-// The refusal of a stopped command ends with the last of what it printed,
-// within the 1024 bytes the core keeps of a detail.
+// The refusal of a stopped command ends with the last lines it printed, within
+// the 1024 bytes the core keeps of a detail.
 func TestDiskWatch_AStoppedCommandsOutputEndIsReturned(t *testing.T) {
 	w, _ := quotaWorker(t, 500<<10)
-	a := runOp(t, w, workspace.OpExec, workspace.ExecArgs{Command: "head -c 5000 /dev/zero | tr '\\0' x; echo step-two; " + slowWriter, TimeoutMS: 60000})
-	if a.class != workspace.ClassOverQuota || !strings.HasSuffix(a.detail, "xxx"+"step-two\n") {
+	a := runOp(t, w, workspace.OpExec, workspace.ExecArgs{Command: "head -c 5000 /dev/zero | tr '\\0' x; echo; echo step-two; " + slowWriter, TimeoutMS: 60000})
+	if a.class != workspace.ClassOverQuota || !strings.HasSuffix(a.detail, "its output ended:\nstep-two\n") {
 		t.Errorf("the writer = %q %q, want its output's end", a.class, a.detail)
 	}
 	if len(a.detail) > 1024 {
@@ -185,6 +185,27 @@ func TestDiskWatch_OneFalseCountAfterACommandEndsNoSession(t *testing.T) {
 	}
 	if w.usageOf("ws1").full.Load() {
 		t.Error("the workspace is marked full")
+	}
+}
+
+// The core masks a secret it finds whole or by its start, so the output a
+// refusal carries never starts inside a line when a later line starts in it.
+func TestStoppedForQuota_TheOutputStartsAtALine(t *testing.T) {
+	line := strings.Repeat("s", maxStoppedOutput)
+	for _, c := range []struct{ name, out, want string }{
+		{"short output is whole", "one\ntwo\n", "one\ntwo\n"},
+		{"the cut line is left out", "TOKEN=" + line[:100] + "\n" + line[:600] + "\n", line[:600] + "\n"},
+		{"a tail that starts a line is whole", "first\n" + line, line},
+		{"one long line that ended", "TOKEN=" + line + "\n", ""},
+		{"no line break", "TOKEN=" + line, line},
+		{"no line break, cut inside a character", "é" + line[1:], line[1:]},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, got, _ := strings.Cut(stoppedForQuota(workspace.Usage{}, []byte(c.out)).detail, "; its output ended:\n")
+			if got != c.want {
+				t.Errorf("output = %q, want %q", got, c.want)
+			}
+		})
 	}
 }
 
