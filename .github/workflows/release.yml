@@ -37,12 +37,12 @@ name: Release (goreleaser)
 # explicit. Docker credentials themselves remain secrets.
 #
 # The `release` environment. Every publishing job in this repository (the
-# ones here, the npm, PyPI and bridge publish workflows) runs in it, and
+# ones here, the npm, PyPI, bridge and Web UI publish workflows) runs in it, and
 # scripts/ci/workflowcheck fails a job that reads a publish secret or asks for
-# id-token: write without it. The owner configures it once: Settings ->
+# id-token, contents or packages: write without it. The owner configures it once: Settings ->
 # Environments -> `release`, the owner as required reviewer, deployment tags
 # limited to this repository's release tag patterns (v*, python-v*,
-# bridge-*-v*, and each package's <name>-v*), and DOCKER_USERNAME,
+# bridge-*-v*, webui-v*, and each package's <name>-v*), and DOCKER_USERNAME,
 # DOCKER_PASSWORD and HOMEBREW_TAP_TOKEN as environment secrets, deleted from
 # the repository secrets. Until then GitHub creates the environment on first
 # use with no rules, and the repository secrets still reach it. With a

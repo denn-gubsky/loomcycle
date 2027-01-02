@@ -269,9 +269,14 @@ git tag -a webui-v1.2.3 -m "Web UI 1.2.3"
 git push origin webui-v1.2.3
 ```
 
-`.github/workflows/publish-webui.yml` runs `make webui-bundle
-VERSION=1.2.3` and creates the GitHub release `webui-v1.2.3` (not marked as the
-latest release) with two assets:
+`.github/workflows/publish-webui.yml` checks that the tagged commit is on
+`main`, runs `make webui-bundle VERSION=1.2.3`, and then waits: the job that
+creates the release runs in the protected `release` environment, so the owner
+approves it on the run's page (**Review deployments**). The environment's allowed
+deployment tags must include `webui-v*`. Once approved, the job checks that the
+archive's manifest names the tag's version, computes the digest itself and
+creates the GitHub release `webui-v1.2.3` (not marked as the latest release)
+with two assets:
 
 - `loomcycle-webui-1.2.3.tar.gz` — the bundle. Its top level is the bundle
   itself (`manifest.json`, `index.html`, `assets/`, ...), with no leading
