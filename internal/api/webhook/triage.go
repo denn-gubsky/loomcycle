@@ -150,8 +150,9 @@ type runInputPreview struct {
 // runs the payload projection against the posted body+headers, then returns
 // whether a real delivery WOULD be accepted plus a non-sensitive preview of
 // the RunInput. It creates NO run, publishes NO channel message, records NO
-// dedup entry, consumes NO rate-limit token, and adds NO triage record — it
-// is a pure read-only validation against the resolved WebhookDef.
+// dedup entry, consumes NO rate-limit token, and adds NO triage record. Its one
+// trace is that a secret that does not verify counts as a failed delivery's
+// does (verifylimit.go): the answer says whether it was right.
 //
 // Credentials are NEVER returned (only their key names). The goal IS returned
 // because it is the operator-projected field the dry-run is meant to confirm;
@@ -170,6 +171,12 @@ func (rec *Receiver) handleTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wd = wd.WithProviderDefaults() // as the receiver applies it
+	ctx := rec.withClient(r)
+	from := liveDelivery(ctx, webhookKey(owner, name), wd.DefID, wd.Auth)
+	if left := rec.failures.Paused(from); left > 0 {
+		writePaused(w, left)
+		return
+	}
 
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, rec.bodyLimit(wd)))
 	if err != nil {
@@ -191,7 +198,12 @@ func (rec *Receiver) handleTest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// none + opted in → fall through to projection (would accept).
-	} else if _, verr := rec.verify(r.Context(), wd.Auth, owner.Static, owner.TenantID, body, r.Header.Get); verr != nil {
+	} else if _, verr := rec.verify(ctx, wd.Auth, owner.Static, owner.TenantID, body, r.Header.Get, from); verr != nil {
+		var paused *pausedError
+		if errors.As(verr, &paused) {
+			writePaused(w, paused.left)
+			return
+		}
 		verdict := verdictRejectedSig
 		var ae *authError
 		if errors.As(verr, &ae) && ae.verdict == verdictUnresolved {

@@ -123,6 +123,7 @@ func (b *boot) mountWebhooks() {
 			UserTierKnown: srv.UserTierKnown,
 			UserActive:    srv.UserActive, // require_known_user
 			AuthorRemoved: srv.TriggerAuthorRemoved,
+			Saw:           srv.AuthGuard().Saw,
 		})
 		webhookReceiver = rec
 		srv.SetWebhookMux(func(reg lchttp.MuxRegistrar, adminAuth func(http.Handler) http.Handler) {

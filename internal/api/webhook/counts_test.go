@@ -35,6 +35,7 @@ func TestCountOutcome_EveryVerdictHasAnOutcome(t *testing.T) {
 		verdictRejectedTeamStart: {"refused", "team_start"},
 		"rejected_body":          {"refused", "body"},
 		"rejected_rate":          {"refused", "rate"},
+		verdictRejectedPaused:    {"refused", "paused"},
 		"rejected_mapping":       {"refused", "mapping"},
 		"rejected_disabled":      {"refused", "disabled"},
 		"rejected_spawn_setup":   {"refused", "spawn_setup"},
