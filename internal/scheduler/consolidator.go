@@ -670,6 +670,7 @@ func (s *Scheduler) consolidationTargets(ctx context.Context, def scheduleDef, s
 	sessions, _, err := s.store.ListSessions(ctx, store.SessionFilter{
 		TenantID:      def.TenantID,
 		ExcludeAgents: s.excludedAgents(def.Agent),
+		ListPage:      store.ListPage{MaxTotal: store.NoTotal},
 	}, candidateScanLimit, 0)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list sessions: %w", err)

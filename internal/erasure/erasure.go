@@ -1486,21 +1486,17 @@ func isNotFound(err error) bool {
 func (s *Service) subjectSessions(ctx context.Context, tenant, subject string) ([]string, error) {
 	var out []string
 	const page = 500
-	for offset := 0; ; offset += page {
-		// A draft's session is not listed as a chat, and an archived chat is
-		// hidden from the default listing, but both hold the subject's
-		// conversation: erasure must find them.
-		rows, _, err := s.Store.ListSessions(ctx,
-			store.SessionFilter{TenantID: tenant, UserID: subject, IncludeConfigured: true, IncludeArchived: true}, page, offset)
+	after := ""
+	for {
+		ids, err := s.Store.SubjectSessionIDs(ctx, tenant, subject, after, page)
 		if err != nil {
 			return out, err
 		}
-		for _, r := range rows {
-			out = append(out, r.SessionID)
-		}
-		if len(rows) < page {
+		out = append(out, ids...)
+		if len(ids) < page {
 			return out, nil
 		}
+		after = ids[len(ids)-1]
 	}
 }
 

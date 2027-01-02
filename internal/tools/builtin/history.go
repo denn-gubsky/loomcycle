@@ -119,8 +119,9 @@ const historyInputSchema = `{
 		"pinned_only":     {"type": "boolean", "description": "list/search: restrict to pinned chats."},
 		"include_archived":{"type": "boolean", "description": "list/search/related: include archived chats (excluded by default)."},
 		"include_internal":{"type": "boolean", "description": "list/search/related: include chats served by loomcycle's own maintenance agents (excluded by default — they are runtime bookkeeping, not conversations). Set it to debug a background pass."},
-		"limit":           {"type": "integer", "description": "list/search: max chats per page (default 10 inside a run, 50 otherwise; cap 500); the result says has_more and next_offset. related: max similar chats to return (default 10, cap 500). get: max conversation turns to return (default: all that fit — inside a run, a page is capped to fit your context)."},
-		"offset":          {"type": "integer", "description": "list/search: pagination offset. get: the turn to start at (0 = the first); pass the previous page's next_offset to read on."},
+		"limit":           {"type": "integer", "description": "list/search: max chats per page (default 10 inside a run, 50 otherwise; cap 500); the result says has_more and next_cursor. related: max similar chats to return (default 10, cap 500). get: max conversation turns to return (default: all that fit — inside a run, a page is capped to fit your context)."},
+		"cursor":          {"type": "string", "description": "list/search: read the next page — pass the previous page's next_cursor, with the same filters. Not with offset."},
+		"offset":          {"type": "integer", "description": "list/search: rows to skip; prefer cursor, which stays fast and is not shifted by new chats. get: the turn to start at (0 = the first); pass the previous page's next_offset to read on."},
 		"format":          {"type": "string", "description": "get: \"markdown\" renders the full transcript as Markdown (metadata header + every event) instead of a structured event array; \"conversation\" renders ONLY the user and assistant turns, with no header, no tool traffic and no runtime event payloads — use it when feeding a chat to a model."},
 		"omit_untrusted":  {"type": "boolean", "description": "get with format=conversation: leave out outside material the user's messages carried (fetched pages, webhook bodies, code under review), so only what the user and the assistant said remains. Echoed back when honoured."},
 		"title":           {"type": "string", "description": "rename: the new title."},
@@ -154,6 +155,7 @@ type historyInput struct {
 	Context         *int   `json:"context"`
 	Limit           int    `json:"limit"`
 	Offset          int    `json:"offset"`
+	Cursor          string `json:"cursor"`
 	Format          string `json:"format"`
 	OmitUntrusted   bool   `json:"omit_untrusted"`
 	// Mutation fields — pointers so "absent" (nil) maps directly to
@@ -386,10 +388,19 @@ func (h *History) list(ctx context.Context, scope string, in historyInput, isSea
 		f.TitleContains = in.Query
 	}
 	limit := effectiveListLimit(ctx, in.Limit)
-	rows, total, err := h.Store.ListSessions(ctx, f, limit, in.Offset)
+	if in.Cursor != "" && in.Offset != 0 {
+		return errValidation("history: cursor and offset cannot be combined", "Pass only cursor, from the previous page's next_cursor."), nil
+	}
+	f.ListPage = store.ListPage{Cursor: in.Cursor, MaxTotal: store.ListTotalCap}
+	rows, total, err := h.Store.ListSessions(ctx, f, limit+1, in.Offset) // one more shows that a page follows
+	if errors.Is(err, store.ErrInvalidListCursor) {
+		return errValidation("history: "+err.Error(), "Leave cursor out to start from the first page."), nil
+	}
 	if err != nil {
 		return errFrom("history: list: "+err.Error(), err), nil
 	}
+	more := len(rows) > limit
+	rows = rows[:min(len(rows), limit)]
 	var note string
 	if budget := historyInRunBudget(ctx); tools.RunID(ctx) != "" && budget > 0 {
 		n, cut := fitRowsToBudget(len(rows), budget, 1,
@@ -398,20 +409,28 @@ func (h *History) list(ctx context.Context, scope string, in historyInput, isSea
 				r := &rows[i]
 				return cutMetaToFit(rowBudget, func() int { return jsonLen(*r) }, &r.Title, &r.Description, &r.Summary, &r.Tags)
 			})
-		note = historyRowsNote(n, len(rows), budget, cut, "Continue with offset=next_offset.")
+		note = historyRowsNote(n, len(rows), budget, cut, "Continue with cursor=next_cursor.")
+		more = more || n < len(rows)
 		rows = rows[:n]
 	}
 	out := map[string]any{
-		"scope":  scope,
-		"chats":  rows,
-		"total":  total,
-		"limit":  limit, // the effective limit the store applied, not the raw request
-		"offset": in.Offset,
+		"scope":    scope,
+		"chats":    rows,
+		"limit":    limit, // the effective limit the store applied, not the raw request
+		"has_more": more,
 	}
-	next := in.Offset + len(rows)
-	out["has_more"] = int64(next) < total
-	if int64(next) < total {
-		out["next_offset"] = next
+	if in.Cursor == "" {
+		shown, capped := store.CapTotal(total)
+		out["total"], out["offset"] = shown, in.Offset
+		if capped {
+			out["total_capped"] = true
+		}
+		if more {
+			out["next_offset"] = in.Offset + len(rows)
+		}
+	}
+	if more && len(rows) > 0 {
+		out["next_cursor"] = store.EncodeSessionCursor(rows[len(rows)-1])
 	}
 	if note != "" {
 		out["truncated"] = true
