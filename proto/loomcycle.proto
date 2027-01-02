@@ -2417,6 +2417,10 @@ message Event {
   // gRPC client saw the event with no fields at all.
   // Nil on every other event type.
   FallbackInfo fallback = 34;
+
+  // team_step carries the payload on type=team_step frames, on a team walk's
+  // own run: how one step ended. Nil on every other event type.
+  TeamStep team_step = 35;
 }
 
 // FallbackInfo is the type=provider_fallback payload. Mirrors
@@ -2605,6 +2609,22 @@ message TeamTakes {
   string to = 3;
   int32 taken = 4;
   int32 max_takes = 5;
+}
+
+// TeamStep is the type=team_step payload. Mirrors providers.TeamStepInfo.
+message TeamStep {
+  string state = 1;
+  int32 visit = 2;           // a member run's state_visit; 0 for a skipped step
+  string handler = 3;        // the state's kind
+  string agent = 4;          // the state's agent, when it names one
+  string outcome = 5;        // done | failed | cancelled | skipped (the state's own limit was used up)
+  string edge = 6;           // the transition taken; empty for failed, cancelled and skipped
+  string next = 7;           // where the walk went; empty where it ended
+  string limit = 8;          // "state" | "transition": the used-up limit that sent the walk to next, or ended it
+  string cancelled_run = 9;  // the run whose cancel took the `cancelled` transition
+  string error = 10;         // why a failed step failed
+  string started_at = 11;    // RFC 3339 UTC
+  string ended_at = 12;      // RFC 3339 UTC
 }
 
 // TeamDecision is the type=team_decision payload. Mirrors
