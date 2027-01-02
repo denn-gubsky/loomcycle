@@ -32,7 +32,14 @@ type onlineJob struct {
 }
 
 // onlineJobs is every job, in the order they run. Never reuse a name.
-var onlineJobs = slices.Concat(sessionActivityJobs)
+var onlineJobs = slices.Concat(sessionActivityJobs, memoryKeyOrderJobs)
+
+// memoryKeyOrderJobs index a scope's memory keys in byte order, for
+// MemoryListAfter. Without the index a page reads and sorts the whole scope.
+var memoryKeyOrderJobs = []onlineJob{
+	{name: "memory_by_key_bytes", index: "memory_by_key_bytes", table: "memory",
+		create: `CREATE INDEX CONCURRENTLY memory_by_key_bytes ON memory (tenant_id, scope, scope_id, key COLLATE "C")`},
+}
 
 // onlineJobsLockKey is held by the connection that does the work. When its
 // process dies, Postgres may go on with the statement for a while; the lock

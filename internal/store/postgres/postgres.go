@@ -5591,7 +5591,20 @@ func (s *Store) MemoryDeleteScope(ctx context.Context, tenantID string, scope st
 	return n, nil
 }
 
+const memoryListAfterSQL = `SELECT key, value::text, created_at, updated_at
+	 FROM memory
+	 WHERE tenant_id = $1 AND scope = $2 AND scope_id = $3 AND key LIKE $4 ESCAPE '\'
+	   AND key COLLATE "C" > $5
+	   AND (expires_at IS NULL OR expires_at > NOW())
+	   AND superseded_at IS NULL
+	 ORDER BY key COLLATE "C" ASC
+	 LIMIT $6`
+
 // MemoryListAfter pages live rows under a prefix by key — see the interface.
+// COLLATE "C" is byte order, as on SQLite. The database's own collation is a
+// language's: it compares punctuation last, so a cursor meant to stand after a
+// whole group of keys could stand before it. The index memory_by_key_bytes
+// (memoryKeyOrderJobs) has the same order.
 func (s *Store) MemoryListAfter(ctx context.Context, tenantID string, scope store.MemoryScope, scopeID, keyPrefix, afterKey string, limit int) ([]store.MemoryEntry, error) {
 	if limit <= 0 {
 		limit = 200
@@ -5600,14 +5613,7 @@ func (s *Store) MemoryListAfter(ctx context.Context, tenantID string, scope stor
 		limit = 1000
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT key, value::text, created_at, updated_at
-		 FROM memory
-		 WHERE tenant_id = $1 AND scope = $2 AND scope_id = $3 AND key LIKE $4 ESCAPE '\'
-		   AND key > $5
-		   AND (expires_at IS NULL OR expires_at > NOW())
-		   AND superseded_at IS NULL
-		 ORDER BY key ASC
-		 LIMIT $6`,
+		memoryListAfterSQL,
 		tenantID, string(scope), scopeID, escapeLikePrefix(keyPrefix)+"%", afterKey, limit,
 	)
 	if err != nil {
