@@ -847,6 +847,8 @@ func (d *Driver) fetchModels(ctx context.Context) ([]string, error) {
 //     - Strip the keys Gemini doesn't accept on each node:
 //     `additionalProperties`, `$schema`, `$id`, `$defs`,
 //     `definitions`.
+//  3. Put each `const` and `enum` in the one form Gemini has for
+//     them (geminiValues).
 //
 // Best-effort: on parse failure (malformed schema), returns the
 // original bytes so Gemini surfaces a clear 400 rather than the
@@ -864,6 +866,7 @@ func sanitizeGeminiSchema(raw json.RawMessage) json.RawMessage {
 	}
 	defs := collectGeminiDefs(parsed)
 	parsed = transformGeminiSchema(parsed, defs, map[string]bool{})
+	geminiValues(parsed)
 	out, err := json.Marshal(parsed)
 	if err != nil {
 		return raw
@@ -960,7 +963,7 @@ func transformGeminiSchema(node any, defs map[string]any, visited map[string]boo
 					}
 				}
 				if key != "allOf" {
-					parts = []map[string]any{foldGeminiUnion(n, parts)}
+					parts = []map[string]any{schemaunion.Fold(n, parts, mergeGeminiSchemaInto, geminiTypesConflict)}
 				}
 				for _, part := range parts {
 					mergeGeminiSchemaInto(n, part)
@@ -982,19 +985,30 @@ func transformGeminiSchema(node any, defs map[string]any, visited map[string]boo
 	return node
 }
 
-// foldGeminiUnion is schemaunion.Fold, with the enums of the result put in the
-// form Gemini takes: of strings, on a schema whose type says so. Any other enum
-// is a 400 for the whole call, so it is left out and the type alone remains.
-func foldGeminiUnion(parent map[string]any, variants []map[string]any) map[string]any {
-	out := schemaunion.Fold(parent, variants, mergeGeminiSchemaInto, geminiTypesConflict)
-	stringEnum(out)
-	props, _ := out["properties"].(map[string]any)
-	for _, p := range props {
-		if schema, ok := p.(map[string]any); ok {
-			stringEnum(schema)
-		}
+// geminiValues rewrites the values each schema allows into what Gemini's Schema
+// has for them: an enum of strings, on a schema whose type says so. It has no
+// const, and a field it does not have, like an enum of anything else, is a 400
+// for the whole call. A string const becomes an enum of one value; any other
+// const or enum is left out, and the type alone remains.
+//
+// It runs on the finished tree, after the unions are folded: the fold needs the
+// values of every variant, also those that cannot be sent. It goes only where a
+// schema can be, so a property named "const" or a default that holds one stays.
+func geminiValues(node any) {
+	schema, ok := node.(map[string]any)
+	if !ok {
+		return
 	}
-	return out
+	if c, ok := schema["const"]; ok {
+		delete(schema, "const")
+		schema["enum"] = []any{c}
+	}
+	stringEnum(schema)
+	props, _ := schema["properties"].(map[string]any)
+	for _, p := range props {
+		geminiValues(p)
+	}
+	geminiValues(schema["items"])
 }
 
 func stringEnum(schema map[string]any) {
@@ -1017,7 +1031,7 @@ func stringEnum(schema map[string]any) {
 // existing keys on `dst` win (so parent constraints aren't
 // silently overwritten by a variant). `properties` maps are
 // merged key-by-key; `required` slices are union-ed. That is the
-// meaning of allOf; a union goes through foldGeminiUnion first.
+// meaning of allOf; a union goes through schemaunion.Fold first.
 //
 // Type-conflict defense: if `dst` and `src` declare different
 // `type` values (e.g. `object` vs `array`), only non-structural

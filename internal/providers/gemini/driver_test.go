@@ -522,6 +522,21 @@ func TestSanitizeGeminiSchema_RewritesWhatGeminiRefuses(t *testing.T) {
 		{"a variant of another type adds none of its structure",
 			`{"oneOf":[{"type":"object","properties":{"f":{"type":"string"}},"required":["f"]},{"type":"array","items":{"type":"string"}}]}`,
 			`{"properties":{"f":{"type":"string"}},"required":["f"],"type":"object"}`},
+		// Gemini's Schema has no const, and its enum is of strings only.
+		{"a string const is an enum of one value, at every depth",
+			`{"type":"object","properties":{"v":{"const":"1"},"list":{"type":"array","items":{"type":"string","const":"x"}}}}`,
+			`{"properties":{"list":{"items":{"enum":["x"],"type":"string"},"type":"array"},"v":{"enum":["1"],"type":"string"}},"type":"object"}`},
+		{"a const or enum of other values leaves the type",
+			`{"type":"object","properties":{"ok":{"type":"boolean","const":true},"n":{"type":"integer","enum":[1,2]}}}`,
+			`{"properties":{"n":{"type":"integer"},"ok":{"type":"boolean"}},"type":"object"}`},
+		{"a property named const, and a default that holds one, are not the keyword",
+			`{"type":"object","properties":{"const":{"type":"string"},"o":{"type":"object","default":{"const":1}}}}`,
+			`{"properties":{"const":{"type":"string"},"o":{"default":{"const":1},"type":"object"}},"type":"object"}`},
+		{"an object the variants declare with other fields has the fields of all",
+			`{"anyOf":[
+			  {"type":"object","properties":{"p":{"type":"object","properties":{"ok":{"type":"boolean","const":true},"a":{"type":"string"}},"required":["ok","a"]}}},
+			  {"type":"object","properties":{"p":{"type":"object","properties":{"ok":{"type":"boolean","const":false},"b":{"type":"string"}},"required":["ok","b"]}}}]}`,
+			`{"properties":{"p":{"properties":{"a":{"type":"string"},"b":{"type":"string"},"ok":{"type":"boolean"}},"required":["ok"],"type":"object"}},"type":"object"}`},
 		// Gemini then answers with a clear 400; the driver does not hide it.
 		{"what is not JSON passes as it is", `not json`, `not json`},
 		{"so does an empty schema", ``, ``},

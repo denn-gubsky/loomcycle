@@ -116,6 +116,33 @@ func TestSanitizeAnthropicToolSchema_FlatSchemaAdmitsEveryVariant(t *testing.T) 
 		{"allOf requires what each part requires, and keeps the first of two declarations",
 			`{"type":"object","allOf":[{"properties":{"k":{"type":"string","enum":["a"]}},"required":["k"]},{"properties":{"k":{"type":"string","enum":["a","b"]},"n":{"type":"number"}},"required":["n"]}]}`,
 			`{"properties":{"k":{"enum":["a"],"type":"string"},"n":{"type":"number"}},"required":["k","n"],"type":"object"}`},
+		// A Zod intersection of an object and a discriminated union. The union was
+		// only moved up to the top level once, where it is refused again.
+		{"a union inside allOf is folded too",
+			`{"allOf":[{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]},{"$ref":"#/$defs/U"}],
+			  "$defs":{"U":{"anyOf":[
+			    {"type":"object","properties":{"kind":{"const":"a"},"x":{"type":"string"}},"required":["kind","x"]},
+			    {"type":"object","properties":{"kind":{"const":"b"}},"required":["kind"]}]}}}`,
+			`{"$defs":{"U":{"anyOf":[{"properties":{"kind":{"const":"a"},"x":{"type":"string"}},"required":["kind","x"],"type":"object"},` +
+				`{"properties":{"kind":{"const":"b"}},"required":["kind"],"type":"object"}]}},` +
+				`"properties":{"id":{"type":"string"},"kind":{"enum":["a","b"]},"x":{"type":"string"}},"required":["id","kind"],"type":"object"}`},
+		{"two combinators side by side both go",
+			`{"type":"object","oneOf":[{"properties":{"a":{"type":"string"}},"required":["a"]}],"allOf":[{"properties":{"b":{"type":"string"}},"required":["b"]}]}`,
+			`{"properties":{"a":{"type":"string"},"b":{"type":"string"}},"required":["b","a"],"type":"object"}`},
+		{"a variant that refers to itself ends",
+			`{"anyOf":[{"$ref":"#/$defs/A"}],"$defs":{"A":{"anyOf":[{"$ref":"#/$defs/A"},{"type":"object","properties":{"v":{"type":"string"}}}]}}}`,
+			`{"$defs":{"A":{"anyOf":[{"$ref":"#/$defs/A"},{"properties":{"v":{"type":"string"}},"type":"object"}]}},"properties":{"v":{"type":"string"}},"type":"object"}`},
+		{"an object the variants declare with other fields has the fields of all",
+			`{"anyOf":[
+			  {"type":"object","properties":{"p":{"type":"object","properties":{"k":{"const":"a"},"a":{"type":"string"}},"required":["k","a"]}}},
+			  {"type":"object","properties":{"p":{"type":"object","properties":{"k":{"const":"b"},"b":{"type":"string"}},"required":["k","b"]}}}]}`,
+			`{"properties":{"p":{"properties":{"a":{"type":"string"},"b":{"type":"string"},"k":{"enum":["a","b"]}},"required":["k"],"type":"object"}},"type":"object"}`},
+		// Joining fields beside a union of the first would still bind the second to it.
+		{"an object that holds a union itself keeps the first declaration",
+			`{"anyOf":[
+			  {"type":"object","properties":{"p":{"type":"object","anyOf":[{"required":["a"]}]}}},
+			  {"type":"object","properties":{"p":{"type":"object","properties":{"b":{"type":"string"}}}}}]}`,
+			`{"properties":{"p":{"anyOf":[{"required":["a"]}],"type":"object"}},"type":"object"}`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := string(sanitizeAnthropicToolSchema(json.RawMessage(c.in))); got != c.want {
