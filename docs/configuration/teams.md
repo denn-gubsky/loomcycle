@@ -457,8 +457,9 @@ To let the group also read what was said, write `open` beside `read`, or instead
 ```
 
 Reading such a run alone then returns its input, final text, draft, held answer and error,
-and the transcript and the event stream of every run in the walk can be read. Each of these
-reads is an audit record, `walk_opened`. Rows in the listings and on the stream of walks stay
+and the transcript and the event stream of every run in the walk can be read. The walk's
+steps then show their answers and error texts too. Each of these reads is an audit record,
+`walk_opened`. Rows in the listings and on the stream of walks stay
 without content.
 
 - **A conversation can hold personal data.** An agent that reads the memory of the person who
@@ -554,7 +555,8 @@ the order they ended, while it runs and after it has ended:
 - `limit=` is 1 to 200 steps, 50 by default. A page ends earlier when its texts reach 1 MiB.
   Pass `next_cursor` as `cursor=` for the next one.
 - Who may read it is who may read the walk. A colleague whom a rule shows the walk gets the
-  steps and their labels, marked `content: "withheld"`, without answers and error texts.
+  steps and their labels, marked `content: "withheld"`, without answers and error texts. With
+  the verb `open` they get those too, and each page is recorded in the audit log.
 
 Each step is also a `team_step` event on the walk's run, for a client that follows its
 stream. The event has the same fields, without members and answers.

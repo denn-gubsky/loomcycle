@@ -248,16 +248,15 @@ var walkRowReaders = map[string]bool{
 	"http.listWalks": true, "http.handleListWalks": true, "http.ListWalks": true,
 	"http.walkRuns": true, "http.handleListRuns": true, "http.ListWalkRuns": true,
 	"http.handleGetRun": true, "http.handleGetAgent": true, "http.GetRun": true, "http.GetRunByRunID": true,
-	"http.walkSteps": true,
-	"http.view":      true, // the stream of walks (walkStream)
-	"grpc.GetRun":    true, "grpc.GetAgent": true, "grpc.ListWalkRuns": true, "grpc.ListWalks": true,
+	"http.view":   true, // the stream of walks (walkStream)
+	"grpc.GetRun": true, "grpc.GetAgent": true, "grpc.ListWalkRuns": true, "grpc.ListWalks": true,
 }
 
 // walkOpeners are those that also serve what was said in such a run, to a
 // caller whose rule has the verb open. Each records the read.
 var walkOpeners = map[string]bool{
 	"http.handleTranscript": true, "http.handleRunStream": true, "http.StreamRunEvents": true, "http.recheckRunAccess": true,
-	"grpc.GetTranscript": true,
+	"http.walkSteps": true, "grpc.GetTranscript": true,
 }
 
 // TestWalkRead_EveryRunReaderSaysHowItTreatsAColleaguesWalk holds the list

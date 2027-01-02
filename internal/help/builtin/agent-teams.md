@@ -130,7 +130,7 @@ research, …).
   also shows them colleagues' walks with that label, in the listing, in run
   reads and on the stream, as rows marked `content: "withheld"`: no result, spec, draft, error or
   held answer, and no right to act on the run. `open` instead of `read` also
-  shows what was said (input, answers, transcript, event stream), each read
+  shows what was said (input, answers, transcript, event stream, step answers), each read
   recorded in the audit log, and still gives no right to act.
 - **What happened at each step.** `GET /v1/walks/{walk_id}/steps` lists a walk's
   steps in the order they ended, while it runs and after: the state, its
