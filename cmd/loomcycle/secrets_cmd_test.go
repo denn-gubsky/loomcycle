@@ -12,7 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/keyrotation"
 	"github.com/denn-gubsky/loomcycle/internal/keyrotation/keyrotationtest"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // secretsCmdEnv isolates the command from the host as tokensTestEnv does, and
@@ -38,7 +38,7 @@ func secretsCmdEnv(t *testing.T, current, previous string) (store.Store, string)
 	if err := os.MkdirAll(filepath.Join(dir, "data"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	st, err := storesqlite.Open(filepath.Join(dir, "data", "loomcycle.db"))
+	st, err := teststore.SQLite(t, filepath.Join(dir, "data", "loomcycle.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,7 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -64,7 +64,7 @@ func (p *suggestionProvider) calls() int {
 	return p.suggestions
 }
 
-func suggestionsServer(t *testing.T) (*httptest.Server, *suggestionProvider, *storesqlite.Store) {
+func suggestionsServer(t *testing.T) (*httptest.Server, *suggestionProvider, teststore.Store) {
 	t.Helper()
 	srv, prov, st := newSuggestionsServer(t)
 	ts := httptest.NewServer(srv.Mux())
@@ -74,7 +74,7 @@ func suggestionsServer(t *testing.T) (*httptest.Server, *suggestionProvider, *st
 
 // newSuggestionsServer is the fixture's Server, for a test that drives it over
 // another transport (gRPC) as well.
-func newSuggestionsServer(t *testing.T) (*Server, *suggestionProvider, *storesqlite.Store) {
+func newSuggestionsServer(t *testing.T) (*Server, *suggestionProvider, teststore.Store) {
 	t.Helper()
 	cfg := &config.Config{
 		Defaults: config.Defaults{Provider: "stub", Model: "stub-model"},
@@ -92,7 +92,7 @@ func newSuggestionsServer(t *testing.T) (*Server, *suggestionProvider, *storesql
 	cfg.Env.AuthToken = ""
 	cfg.Env.SuggestionTimeoutMS = 5000
 	prov := &suggestionProvider{}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "suggestions.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "suggestions.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

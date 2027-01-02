@@ -10,7 +10,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -142,7 +142,7 @@ func TestEvaluationTool_InRunAdminReadsOnlyItsOwnTenant(t *testing.T) {
 // Context op=lineage: another tenant's def reads as missing inside an admin's
 // run.
 func TestContextTool_InRunAdminLineageOfAnotherTenantsDefIsNotFound(t *testing.T) {
-	s, err := sqlite.Open(filepath.Join(t.TempDir(), "lineage.db"))
+	s, err := teststore.Open(t, filepath.Join(t.TempDir(), "lineage.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

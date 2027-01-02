@@ -70,26 +70,9 @@ func TestMergeToolChoice_ReplacesWhole(t *testing.T) {
 
 // yaml carries it and config load validates it.
 func TestLoad_ValidatesAgentToolChoice(t *testing.T) {
-	cfg, err := loadYAMLString(t, `
-defaults: { provider: anthropic, model: claude-sonnet-4-6 }
-agents:
-  researcher:
-    model: claude-sonnet-4-6
-    tool_choice: { mode: tool, name: WebSearch, until: until_called }
-`)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	if tc := cfg.Agents["researcher"].ToolChoice; tc == nil || tc.Name != "WebSearch" || tc.Until != "until_called" {
+	cfg := mustLoadYAML(t, yamlDefaults+"agents: { researcher: { tool_choice: { mode: tool, name: WebSearch, until: until_called } } }\n")
+	if tc := cfg.Agents["researcher"].ToolChoice; tc == nil || *tc != (ToolChoice{Mode: "tool", Name: "WebSearch", Until: "until_called"}) {
 		t.Errorf("tool_choice = %+v", tc)
 	}
-	if _, err := loadYAMLString(t, `
-defaults: { provider: anthropic, model: claude-sonnet-4-6 }
-agents:
-  looper:
-    model: claude-sonnet-4-6
-    tool_choice: { mode: required, until: always }
-`); err == nil || !strings.Contains(err.Error(), "looper") {
-		t.Errorf("a never-finishing tool_choice loaded: %v", err)
-	}
+	refuseYAML(t, yamlDefaults+"agents: { looper: { tool_choice: { mode: required, until: always } } }\n", "looper", "never give a final answer")
 }

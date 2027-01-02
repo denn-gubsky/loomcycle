@@ -17,7 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -54,7 +54,7 @@ func keyspaceWriteFixtureScripts(t *testing.T, mode authz.Mode, rules string, sc
 		"keeper": {Model: "stub-model", Tools: []string{"Memory", "Probe", "Agent"}, MemoryScopes: []string{"user", "tenant"}, SystemPrompt: "role:keeper."},
 		"child":  {Model: "stub-model", Tools: []string{"Memory", "Probe"}, MemoryScopes: []string{"user", "tenant"}, SystemPrompt: "role:child."},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "keyspace.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "keyspace.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

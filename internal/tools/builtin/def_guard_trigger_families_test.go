@@ -11,7 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -221,7 +221,7 @@ func TestDefHolder_WhatTheBootSeedsIsHeldByNobodyNotByARun(t *testing.T) {
 // operator's alone. Run on a database upgraded from before the record.
 func TestDefHolder_AfterTheUpgradeAnAuthorKeepsItsOwnScheduleAndWebhook(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "upgrade.db")
-	st, err := sqlite.Open(path)
+	st, err := teststore.SQLite(t, path)
 	must(t, err)
 	must(t, st.Close())
 	raw, err := sql.Open("sqlite", path)
@@ -250,7 +250,7 @@ func TestDefHolder_AfterTheUpgradeAnAuthorKeepsItsOwnScheduleAndWebhook(t *testi
 		}
 	}
 	must(t, raw.Close())
-	st, err = sqlite.Open(path)
+	st, err = teststore.SQLite(t, path)
 	must(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 

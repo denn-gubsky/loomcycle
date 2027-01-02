@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -38,7 +38,7 @@ func (p *jsonAnswerProvider) Call(_ context.Context, req providers.Request) (<-c
 	return ch, nil
 }
 
-func outputFormatServer(t *testing.T) (*Server, *httptest.Server, *jsonAnswerProvider, *storesqlite.Store) {
+func outputFormatServer(t *testing.T) (*Server, *httptest.Server, *jsonAnswerProvider, teststore.Store) {
 	t.Helper()
 	cfg := &config.Config{
 		Defaults: config.Defaults{Provider: "stub", Model: "stub-model"},
@@ -49,7 +49,7 @@ func outputFormatServer(t *testing.T) (*Server, *httptest.Server, *jsonAnswerPro
 	}
 	cfg.Env.AuthToken = ""
 	prov := &jsonAnswerProvider{}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "outputformat.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "outputformat.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

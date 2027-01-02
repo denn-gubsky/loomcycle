@@ -60,10 +60,19 @@ func TestEnvTokenHasher_DerivesFromTheSecretKeyAndThePreviousOne(t *testing.T) {
 }
 
 func TestEnvTokenHasher_MalformedSecretKeyIsAnError(t *testing.T) {
-	if _, err := (&Env{SecretKey: "short"}).TokenHasher(); err == nil {
-		t.Error("a malformed LOOMCYCLE_SECRET_KEY must not fall back to no pepper")
-	}
-	if _, err := (&Env{SecretKey: pepperTestKey(1), SecretKeyPrevious: "short"}).TokenHasher(); err == nil {
-		t.Error("a malformed LOOMCYCLE_SECRET_KEY_PREVIOUS must be an error")
+	_, err := (&Env{SecretKey: "short"}).TokenHasher()
+	wantError(t, err, "LOOMCYCLE_SECRET_KEY")
+	_, err = (&Env{SecretKey: pepperTestKey(1), SecretKeyPrevious: "short"}).TokenHasher()
+	wantError(t, err, "LOOMCYCLE_SECRET_KEY_PREVIOUS")
+}
+
+// RFC EY §8: per-user tokens are minted frozen unless the operator sets
+// LOOMCYCLE_TOKEN_AUTHORITY_INHERIT=1 exactly.
+func TestLoad_TokenAuthorityInheritIsOffUnlessSetToOne(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "0": false, "true": false, "1": true} {
+		t.Setenv("LOOMCYCLE_TOKEN_AUTHORITY_INHERIT", value)
+		if got := mustLoadYAML(t, yamlDefaults).Env.TokenAuthorityInherit; got != want {
+			t.Errorf("LOOMCYCLE_TOKEN_AUTHORITY_INHERIT=%q → %v, want %v", value, got, want)
+		}
 	}
 }

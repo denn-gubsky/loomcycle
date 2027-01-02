@@ -1972,8 +1972,9 @@ type OverrideInfo struct {
 type AdmissionInfo struct {
 	// Reason is why the run or call waits, on EventQueued: "user_cap" (its
 	// user already has its cap of runs active), "tenant_cap" (its tenant has)
-	// or "global_cap" (every run slot of the runtime is taken); on EventCallQueued: "lane" or
-	// "models_in_flight".
+	// or "global_cap" (every run slot of the runtime is taken), and for a
+	// sub-agent "sub_run_cap" (every sub-run slot is); on EventCallQueued:
+	// "lane" or "models_in_flight".
 	Reason string `json:"reason,omitempty"`
 	// Position is the run's place when it was queued, 1 being the next to
 	// start. For "user_cap" it counts only the same user's waiting runs, for

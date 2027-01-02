@@ -46,8 +46,8 @@ func (s *Store) DirentMove(ctx context.Context, tenantID, scope, scopeID, fromPa
 	return sqlshared.DirentMove(ctx, s.shared(), tenantID, scope, scopeID, fromParent, fromName, toParent, toName)
 }
 
-func (s *Store) SnapshotReadDirents(ctx context.Context) ([]store.DirentRow, error) {
-	return sqlshared.SnapshotReadDirents(ctx, s.shared())
+func (s *Store) SnapshotReadDirents(ctx context.Context, check ...func(store.DirentRow) error) ([]store.DirentRow, error) {
+	return sqlshared.SnapshotReadDirents(ctx, s.shared(), check...)
 }
 
 func (s *Store) SnapshotRestoreDirent(ctx context.Context, row store.DirentRow) (bool, error) {

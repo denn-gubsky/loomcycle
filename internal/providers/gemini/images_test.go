@@ -190,6 +190,7 @@ func TestGenerateImage_AContentRefusalCarriesTheReason(t *testing.T) {
 // TestGenerateImage_AnOutcomeNobodyKnowsIsSaidSoAndNotRepeated — each of these
 // may have been made and billed.
 func TestGenerateImage_AnOutcomeNobodyKnowsIsSaidSoAndNotRepeated(t *testing.T) {
+	t.Parallel() // it waits out a deadline
 	stop := make(chan struct{})
 	t.Cleanup(func() { close(stop) })
 	for name, h := range map[string]http.HandlerFunc{
@@ -239,6 +240,7 @@ func TestGenerateImage_WordsInsteadOfAPictureAreStillBilled(t *testing.T) {
 }
 
 func TestGenerateImage_AKnownFailureIsNotCalledUnknown(t *testing.T) {
+	t.Parallel() // it waits out a deadline
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	refused := New("k", "http://127.0.0.1:1/v1beta", streamhttp.Options{}, nil)

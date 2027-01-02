@@ -11,7 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -56,7 +56,7 @@ func mkDynamicVolume(t *testing.T, st store.Store, cfg *config.Config, tenant, n
 // static volume (the shared bind floor, source=static, read-only) plus ONLY
 // the caller's-tenant dynamic VolumeDefs (source=dynamic).
 func TestListVolumes_MergesStaticAndTenantDynamic(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestListVolumes_MergesStaticAndTenantDynamic(t *testing.T) {
 // TestListEphemeralVolumes_TenantScoped pins GET /v1/_volumes/ephemeral: a
 // tenant sees only its OWN live ephemeral rows, never another tenant's.
 func TestListEphemeralVolumes_TenantScoped(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestRequiredScopeFor_VolumeReadsAreTenantConfined(t *testing.T) {
 // (substrate:admin / legacy / open dev mode) sees them. Dropping redactedPath
 // → a tenant token sees the operator's host layout → both halves below fail.
 func TestListVolumes_RedactsHostPathsForTenantOperator(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

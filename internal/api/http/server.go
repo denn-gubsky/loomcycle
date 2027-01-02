@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/denn-gubsky/loomcycle/internal/aclres"
+	"github.com/denn-gubsky/loomcycle/internal/api/reqmetrics"
 	"github.com/denn-gubsky/loomcycle/internal/attempts"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"log/slog"
@@ -91,6 +92,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 
 	"github.com/denn-gubsky/loomcycle/internal/dynvol"
+	"github.com/denn-gubsky/loomcycle/internal/walkaccess"
 	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/sync/singleflight"
 )
@@ -131,6 +133,9 @@ type Server struct {
 	providers ProviderResolver
 	tools     []tools.Tool
 	sem       *concurrency.Semaphore
+	// subRuns is where sub-agents take a slot of their own while
+	// concurrency.max_concurrent_sub_runs is set (withSubRunSlot).
+	subRuns *concurrency.Semaphore
 
 	// imageReencoder re-encodes an image a vision model refused (describe_images).
 	// One per server, so its single decode slot bounds the process: concurrent
@@ -373,6 +378,9 @@ type Server struct {
 	// subBackoff holds off a subscribed team whose walk just failed, so a
 	// poison message cannot drive the same failure every tick.
 	subBackoff subscriptionBackoff
+	// subDrives is which subscribed teams this replica is walking, and how
+	// many at once.
+	subDrives subscriptionDrives
 	// subUncaptured remembers which subscribed teams it has already warned
 	// about running fully confined for lack of a promoter capture.
 	subUncaptured warnOnce
@@ -689,6 +697,10 @@ type Server struct {
 	// that case.
 	skillSet *skills.Set
 
+	// snapshotCreating is held by the one snapshot create this replica runs,
+	// until its row is stored: a create holds the whole envelope in memory.
+	snapshotCreating sync.Mutex
+
 	// pauseMgr is the v0.8.17 runtime pause/resume coordinator.
 	// Nil = the /v1/_pause, /v1/_resume, /v1/_state endpoints return
 	// 503. Set via SetPauseManager from main.go after the manager is
@@ -988,6 +1000,7 @@ func New(cfg *config.Config, pr ProviderResolver, builtinTools []tools.Tool, sem
 		providers:     pr,
 		tools:         builtinTools,
 		sem:           sem,
+		subRuns:       concurrency.NewSubRuns(cfg.Concurrency.MaxConcurrentSubRuns),
 		store:         wrapStore(st),
 		cancelReg:     cancel.NewRegistry(),
 		turnCancelReg: turncancel.NewRegistry(),
@@ -4024,7 +4037,8 @@ func (s *Server) Mux() http.Handler {
 	// reads it (openmode_guard.go). The body deadline is around all of it, so
 	// no answer, a 404 included, waits for ever on a body (bodyDeadline).
 	routes := s.routes()
-	return s.bodyDeadline(s.securityHeaders(s.openModeGuard(routes, s.edgeHeaderFilter(routes))))
+	// Counted outside everything, so a guard's own refusal counts too.
+	return reqmetrics.HTTP(s.bodyDeadline(s.securityHeaders(s.openModeGuard(routes, s.edgeHeaderFilter(routes)))))
 }
 
 // routes is the route table Mux serves.
@@ -7397,6 +7411,11 @@ func (s *Server) runSubRun(ctx context.Context, name, systemExtra, prompt, defID
 		// verdict; the Agent tool puts it on ctx (nil when unbounded).
 		prep.Opts.OnReviewHold = teamrun.HoldObserver(ctx)
 	}
+	// Nor does that clock run while the child waits for its sub-run slot.
+	concurrency.RunSlotFrom(prep.LoopCtx).OnQueue(teamrun.ClockObserver(ctx))
+	// The tools that start children say that they wait; this covers one that
+	// does not, which would otherwise keep the slot its child needs.
+	defer concurrency.LendWhileWaiting(ctx)()
 	res, runErr := s.runLoop(prep.LoopCtx, prep.Opts)
 	s.finishRunWithCancel(ctx, prep.SteerCtx, prep.RunID, res, runErr, prep.Meta)
 	if hold != nil {
@@ -7593,6 +7612,8 @@ func (s *Server) runTeamMember(ctx context.Context, name string, p teamrun.Promp
 	prep.Opts.OnInputPark = prep.Opts.OnReviewHold
 	prep.Opts.ArmTurnCancel = s.armTurnCancel(prep.RunID)
 	prep.Opts.AnswerAwaited = true
+	concurrency.RunSlotFrom(prep.LoopCtx).OnQueue(teamrun.ClockObserver(ctx))
+	defer concurrency.LendWhileWaiting(ctx)() // as in runSubRun
 	res, runErr := s.runLoop(prep.LoopCtx, prep.Opts)
 	s.finishRunWithCancel(ctx, prep.SteerCtx, prep.RunID, res, runErr, prep.Meta)
 	out := teamrun.SpawnResult{RunID: prep.RunID, Status: string(terminalStatusOf(prep.SteerCtx, res, runErr)),
@@ -7957,7 +7978,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	// its same-provider children are all counted against max_concurrent, and a
 	// parent awaiting a child holds nothing the child could queue behind. The
 	// whole run tree still takes ONE global slot (the parent's) — sub-runs
-	// never touch s.sem.
+	// never touch s.sem, only s.subRuns while that is capped (withSubRunSlot).
 	//
 	// prepOK guards the acquired-resource cleanups below. On any early-error
 	// return prepOK is still false, so each guarded defer fires (no leaked
@@ -8122,9 +8143,8 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	// recursive Agent tool call from this sub picks up the right
 	// parent_agent_id (= subAgentID).
 	subCtx := tools.WithRunIdentity(subRunCtx, subRID)
-	// The parent's global slot is not the child's to lend: a child takes no
-	// admission slot, and its calls wait while the parent holds its own.
-	subCtx = concurrency.WithRunSlot(subCtx, nil)
+	// The parent's slot is not the child's to lend: it has its own, or none.
+	subCtx, releaseCancel = s.withSubRunSlot(subCtx, subIdentity, releaseCancel)
 	subCtx = tools.WithAgentName(subCtx, name)
 	subCtx, childPolicy = s.stampChildRunCtx(subCtx, childGrant, parentPolicy, subTools, subACLRemoved, coreBlocks, subRunID, subEmit, def, name, subDispatcher)
 
@@ -8321,6 +8341,10 @@ type agentResponse struct {
 	// PATCH /v1/runs/{run_id} edits. Single-run read only, and only while the
 	// run is configured; it never holds a secret.
 	Draft json.RawMessage `json:"draft,omitempty"`
+	// Content is "withheld" on a run another person started, shown because a
+	// rule grants reading its walk (RFC JQ): its result, spec, draft, error
+	// text and held answer are left out. Absent otherwise.
+	Content string `json:"content,omitempty"`
 	// v0.12.x parent_context — the opaque caller-tracking lineage this
 	// run carries (inherited from its root for sub-agents). Echoed here
 	// alongside Usage so a consumer can attribute a child sub-agent's
@@ -8354,6 +8378,13 @@ type agentResponseUsage struct {
 	// CacheWriteLongTokens is the long-TTL part of CacheCreationTokens
 	// (RFC IL): Anthropic's 1h writes, priced at cache_write_long.
 	CacheWriteLongTokens int `json:"cache_write_long_tokens,omitempty"`
+}
+
+// withhold leaves out what was said in the run, a typed cancel reason too.
+func (a *agentResponse) withhold() {
+	a.Result, a.Spec, a.Draft, a.HeldReview, a.Error = nil, nil, nil, nil, ""
+	a.StopReason = store.WithheldStopReason(a.Status, a.StopReason)
+	a.Content = walkaccess.Withheld
 }
 
 // runToAgentResponse converts a store.Run into the API response shape.
@@ -8445,7 +8476,8 @@ func (s *Server) handleGetAgent(w http.ResponseWriter, r *http.Request) {
 	// covers both — a cross-tenant probe gets the identical opaque 404 (no
 	// existence oracle). Super-admin / legacy / open mode see all.
 	run, err := s.tenantStore(r.Context()).GetRunByAgentID(r.Context(), agentID)
-	if err == nil && (!runOwnershipOK(r.Context(), run) || !s.allowlistReachesRow(r.Context(), run)) {
+	view := walkaccess.Of(r.Context(), run)
+	if err == nil && (view == walkaccess.Hidden || !s.allowlistReachesRow(r.Context(), run)) {
 		// The row carries another user's prompt, result and draft: a
 		// member gets the same opaque 404 a missing run does, and so
 		// does a token limited to agents whose trees the run is outside.
@@ -8462,7 +8494,11 @@ func (s *Server) handleGetAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, live := s.cancelReg.Get(agentID)
-	writeJSON(w, http.StatusOK, s.singleRunResponse(r.Context(), run, live))
+	resp := s.singleRunResponse(r.Context(), run, live)
+	if view != walkaccess.Full {
+		resp.withhold()
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // handleGetRun serves GET /v1/runs/{run_id}: the same read as GET
@@ -8490,7 +8526,8 @@ func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 	// into ErrNotFound, and a member reading another user's run
 	// gets that same opaque 404 — run ids are not secret.
 	run, err := s.tenantStore(r.Context()).GetRun(r.Context(), runID)
-	if err == nil && (!runOwnershipOK(r.Context(), run) || !s.allowlistReachesRow(r.Context(), run)) {
+	view := walkaccess.Of(r.Context(), run)
+	if err == nil && (view == walkaccess.Hidden || !s.allowlistReachesRow(r.Context(), run)) {
 		err = &store.ErrNotFound{Kind: "run", ID: runID}
 	}
 	if err != nil {
@@ -8502,7 +8539,11 @@ func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.singleRunResponse(r.Context(), run, s.RunLive(run.AgentID, run.ID)))
+	resp := s.singleRunResponse(r.Context(), run, s.RunLive(run.AgentID, run.ID))
+	if view != walkaccess.Full {
+		resp.withhold()
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // RunLive reports whether THIS run is in flight on this replica. Keyed on the
@@ -9812,7 +9853,7 @@ func (s *Server) publishRunState(m runStateMeta, status, stopReason, errMsg stri
 	// to every stream watching the tenant. A no-trace run's text does not
 	// ride it, whichever path is publishing.
 	if s.runIsNoTrace(context.Background(), m.RunID) {
-		stopReason, errMsg = safeStopReason(stopReason), safeErrorText(errMsg)
+		stopReason, errMsg = store.SafeStopReason(stopReason), safeErrorText(errMsg)
 	}
 	evt := m.runStateEvent(status)
 	evt.StopReason, evt.Error = stopReason, errMsg
@@ -10437,15 +10478,17 @@ func (s *Server) observeRunEnd(meta runStateMeta, status store.RunStatus, stopRe
 	// The run is over: its hooks fire this once more and are then forgotten.
 	defer s.runHookSets.Delete(meta.RunID)
 	ctx := s.withHookRun(context.Background(), ident)
+	var walk *hooks.WalkInfo
 	if s.store != nil && s.hookDispatcher.Matches(ctx, ident, hooks.PhaseRunEnd) {
 		// Not meta.RootRunID: most metas carry none, and a resumed run's may
 		// be its own id for want of the real one.
 		if run, err := s.store.GetRun(ctx, meta.RunID); err == nil {
 			ident.RootRunID = store.ServedRootRunID(ctx, s.store.GetRun, run)
+			walk = walkInfoOf(run)
 		}
 	}
 	s.hookDispatcher.Observe(ctx, ident, hooks.PhaseRunEnd,
-		hooks.LifecycleInfo{Status: string(status), StopReason: stopReason, Error: errMsg, FinalText: finalText})
+		hooks.LifecycleInfo{Status: string(status), StopReason: stopReason, Error: errMsg, FinalText: finalText, Walk: walk})
 }
 
 // withHookRun puts the run a hook fires for on its context, for a hook fired

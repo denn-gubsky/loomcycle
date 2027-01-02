@@ -79,7 +79,7 @@ func TestMemorySearch_DeletedChunksAreNeverReturned(t *testing.T) {
 // full-text leg, for a caller whose rules deny nothing.
 func TestMemorySearch_DeletedChunksAreNeverReturnedOnPostgres(t *testing.T) {
 	st, _ := pgVectorStoreOrSkip(t)
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}

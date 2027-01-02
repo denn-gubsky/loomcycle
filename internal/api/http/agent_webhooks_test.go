@@ -20,7 +20,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -83,7 +83,7 @@ func TestRunOnce_WebhooksNarrowFromParentToSubAgent(t *testing.T) {
 		webhookDone(),                                                 // child
 		webhookDone(),                                                 // parent
 	)
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "webhooks.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "webhooks.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestRunOnce_WebhooksDefaultToNone(t *testing.T) {
 		webhookDone(),
 		webhookDone(),
 	)
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "webhooks.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "webhooks.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestRunOnce_StoredAgentDefinitionCarriesItsWebhooks(t *testing.T) {
 		Agents:      map[string]config.AgentDef{},
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "webhooks.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "webhooks.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func TestRegisterAgent_WebhooksRoundTrip(t *testing.T) {
 		Agents:      map[string]config.AgentDef{},
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "dyn.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "dyn.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

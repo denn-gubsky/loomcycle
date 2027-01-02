@@ -16,7 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -40,7 +40,7 @@ func TestACLConfig_DeclaredBindingReachesTheRun(t *testing.T) {
 		{Type: providers.EventDone, StopReason: "tool_use", Usage: &providers.Usage{InputTokens: 1, OutputTokens: 1}},
 	}
 	done := []providers.Event{{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{InputTokens: 1, OutputTokens: 1}}}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "aclcfg.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "aclcfg.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

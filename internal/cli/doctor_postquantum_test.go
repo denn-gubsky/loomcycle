@@ -11,7 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/credential/credentialdef"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 func TestDoctor_ReportsEachProvidersKeyExchange(t *testing.T) {
@@ -81,7 +81,7 @@ func TestStoredKeyTypes_CountsASQLiteStoreAndMakesNone(t *testing.T) {
 	if m, _ := filepath.Glob(filepath.Join(dir, "*")); len(m) != 0 {
 		t.Fatalf("the check created %v", m)
 	}
-	st, err := sqlite.Open(filepath.Join(dir, "loomcycle.db"))
+	st, err := teststore.SQLite(t, filepath.Join(dir, "loomcycle.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestStoredKeyTypes_CountsASQLiteStoreAndMakesNone(t *testing.T) {
 // folds nothing into the database file.
 func TestStoredKeyTypes_LeavesACrashedStoresFilesAlone(t *testing.T) {
 	live, dir := t.TempDir(), t.TempDir()
-	st, err := sqlite.Open(filepath.Join(live, "loomcycle.db"))
+	st, err := teststore.SQLite(t, filepath.Join(live, "loomcycle.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

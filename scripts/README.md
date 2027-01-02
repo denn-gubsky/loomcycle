@@ -155,6 +155,18 @@ dealt round-robin, so every test lands in exactly one half and a new test needs
 no list. To split another package, add its parts to the `go-race` matrix in
 `.github/workflows/ci.yml` and its path to the `rest` shard's `without`.
 
+## `ci/test-procs.sh` — one package's tests in several processes at once
+
+The tests of a package run one after another and mostly wait, so one process
+leaves most of a machine idle. This builds the package's test binary once and
+deals its tests among several processes. CI uses it for every shard that splits
+a package; use it locally for the big ones:
+
+```sh
+scripts/ci/test-procs.sh 6 ./internal/tools/builtin 1/1          # all of it, 6 processes
+scripts/ci/test-procs.sh 3 ./internal/api/http 1/3 -race         # a third of it, 3 processes
+```
+
 ## `ci/changes.sh` — which CI jobs a pull request needs
 
 The `changes` job runs this first and every other job is skipped when its part
@@ -181,8 +193,9 @@ GITHUB_EVENT_NAME=pull_request CI_DIFF_BASE=abc123^ CI_DIFF_HEAD=abc123 scripts/
 Every release archive carries `THIRD_PARTY_LICENSES`: the module and version of
 every third-party Go module linked into the binary, their license and notice
 files, then the name, version and license of every npm package bundled into the
-embedded Web UI. `.goreleaser.yaml` runs the script as a `before` hook into
-`bin/release/` (gitignored); the CI `go` job runs its Go half on every Go change.
+embedded Web UI. It writes into `bin/release/` (gitignored): `release.yml` runs
+it in its `release-inputs` job, which has no publish credentials, and
+`.goreleaser.yaml` runs it as a `before` hook in a local build. The CI `go` job runs its Go half on every Go change.
 
 ```sh
 make build-ui                                                     # the Web UI half reads its npm installs
@@ -198,6 +211,41 @@ because it looks up every license's URL online; `save` reads only the module
 cache. The Web UI half runs the Vite build once more into a scratch directory
 with Vite's `build.license` notice turned on, so `internal/webui/dist` stays
 exactly what the binary embeds.
+
+## `testaudit` — what a package's tests are worth
+
+Run by hand when consolidating or speeding up Go tests, never in CI: it builds
+and runs the package's tests once per mutant.
+
+```sh
+go run ./scripts/testaudit clones internal/resolve
+go run ./scripts/testaudit audit -sample 200 internal/resolve
+go run ./scripts/testaudit compare -before "$(git merge-base origin/main HEAD)" internal/resolve
+```
+
+- `clones` lists groups of tests that are near copies, with file and line:
+  candidates for the rows of one table. `-min` (0.7) is how alike they must be.
+- `audit` lists each test with its time, slowest first, and how many mutants it
+  catches; the tests that catch none; and the mutants no test catches.
+- `compare` tries the same mutants against the tests of another tree and
+  against the current ones, uncommitted edits included, and exits non-zero if
+  any mutant was caught before and is not now. `-before` is a checkout or a git
+  ref (checked out in a temporary worktree, removed at the end and on Ctrl-C).
+  It refuses when the package's product code differs between the two.
+
+A mutant is a copy of one product file with one small change: a condition that
+always or never holds, a shifted comparison, a call or assignment switched off. It is given to `go test`
+as an overlay, so the tree is not written to. A mutant that hangs or panics
+counts as caught, by the tests that do so in a process of their own. Tests that
+fail, skip or are flaky on unchanged code are named and left out. Nested modules
+work the same way as the root one.
+
+`-sample N` limits the covered mutants tried (`compare` tries all by default),
+`-run REGEX` the tests, `-parallel N` (4) the builds and runs at once.
+
+The mutants model few kinds of mistake (the package comment lists what is
+missing). So a test that catches none is not proven useless, and two tests with
+equal coverage may assert different things: read a test before deleting it.
 
 ## `webui-bundle` — releasing a Web UI bundle
 

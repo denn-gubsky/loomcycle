@@ -12,14 +12,14 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // A server in open mode (no token configured) lists tenants as an admin
 // would, and the runs it started — which carry no tenant — are the shared
 // tenant's: the list answers 200 with them under "", not a 500.
 func TestListTenants_OpenModeListsTheSharedTenantsRuns(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "tenants.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "tenants.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

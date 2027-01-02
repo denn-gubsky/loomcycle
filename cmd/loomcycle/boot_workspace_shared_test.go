@@ -10,7 +10,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // A live operator token in the store is a principal config load cannot see:
@@ -19,9 +19,9 @@ import (
 // count, and the opt-in accepts it.
 func TestLocalWorkspaceShared_AStoredOperatorTokenRefusesTheBoot(t *testing.T) {
 	ctx := context.Background()
-	open := func(t *testing.T, retired bool) *sqlite.Store {
+	open := func(t *testing.T, retired bool) teststore.Store {
 		t.Helper()
-		s, err := sqlite.Open(filepath.Join(t.TempDir(), "store.db"))
+		s, err := teststore.Open(t, filepath.Join(t.TempDir(), "store.db"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -60,7 +60,7 @@ func TestLocalWorkspaceShared_AStoredOperatorTokenRefusesTheBoot(t *testing.T) {
 // principals config load could not see: the boot refuses it.
 func TestWorkspaceAppHostEngine_AStoredOperatorTokenRefusesTheBoot(t *testing.T) {
 	ctx := context.Background()
-	s, err := sqlite.Open(filepath.Join(t.TempDir(), "store.db"))
+	s, err := teststore.Open(t, filepath.Join(t.TempDir(), "store.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

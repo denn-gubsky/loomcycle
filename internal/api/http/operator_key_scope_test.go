@@ -17,7 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -58,7 +58,7 @@ func operatorKeyTierServer(t *testing.T, prov providers.Provider, gateOn bool, c
 	cfg.Env.AuthToken = ""
 	cfg.Env.OperatorKeyRestriction = gateOn
 
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "opkey.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "opkey.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestOperatorKeyScope_SubAgentInheritsRestriction(t *testing.T) {
 		},
 	}}
 
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "opkey_sub.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "opkey_sub.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

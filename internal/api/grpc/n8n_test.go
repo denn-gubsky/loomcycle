@@ -158,21 +158,23 @@ func TestGrpcStreamUserRunStates_RejectsMissingUserID(t *testing.T) {
 	}
 }
 
-// TestGrpcStreamUserRunStates_ForwardsTheWalkFilter pins the half of the
-// contract the CLIENT controls: walk_id must reach the connector.
+// TestGrpcStreamUserRunStates_ForwardsTheLineageFilters pins the half of the
+// contract the CLIENT controls: walk_id and parent_run_id must reach the
+// connector.
 //
 // It is the wiring that goes wrong silently. An unforwarded filter does not
 // error — the stream simply carries every walk's runs, which looks exactly
 // like a walk that spawned a lot of agents. So the assertion is on what the
 // connector RECEIVED, not on what came back.
-func TestGrpcStreamUserRunStates_ForwardsTheWalkFilter(t *testing.T) {
+func TestGrpcStreamUserRunStates_ForwardsTheLineageFilters(t *testing.T) {
 	mc := &n8nMock{}
 	client, cleanup := startTestServerWithConnector(t, mc)
 	defer cleanup()
 
 	stream, err := client.StreamUserRunStates(context.Background(), &loomcyclepb.StreamUserRunStatesRequest{
-		UserId: "user-a",
-		WalkId: "run_walk_123",
+		UserId:      "user-a",
+		WalkId:      "run_walk_123",
+		ParentRunId: "r_parent_1",
 	})
 	if err != nil {
 		t.Fatalf("StreamUserRunStates: %v", err)
@@ -185,10 +187,8 @@ func TestGrpcStreamUserRunStates_ForwardsTheWalkFilter(t *testing.T) {
 			t.Fatalf("Recv: %v", err)
 		}
 	}
-	if mc.lastStreamReq.WalkID != "run_walk_123" {
-		t.Errorf("connector received WalkID %q, want %q — an unforwarded filter streams "+
-			"every walk, which is indistinguishable from a busy one",
-			mc.lastStreamReq.WalkID, "run_walk_123")
+	if got := mc.lastStreamReq; got.WalkID != "run_walk_123" || got.ParentRunID != "r_parent_1" {
+		t.Errorf("connector received walk %q, parent %q; want run_walk_123, r_parent_1", got.WalkID, got.ParentRunID)
 	}
 }
 

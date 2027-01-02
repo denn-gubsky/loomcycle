@@ -6,7 +6,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // TestResolveChannelScope_StaticRuntimeAndPrecedence covers the resolver the
@@ -15,7 +15,7 @@ import (
 // resolves to its store scope, yaml wins on a name collision, and an
 // undeclared channel reports ok=false.
 func TestResolveChannelScope_StaticRuntimeAndPrecedence(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestResolveChannelScope_StaticRuntimeAndPrecedence(t *testing.T) {
 // explicitly rather than read from ctx — the scheduler and the team walks
 // resolve on a ctx that carries no identity.
 func TestResolveChannelScope_ConfinesRuntimeRowsToTheNamedTenant(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

@@ -80,9 +80,7 @@ func TestWorkspaceLocal_SingleOperatorLoads(t *testing.T) {
 // refused like a workspace.local block there.
 func TestWorkspaceLocalShared_RefusedWithoutALocalWorker(t *testing.T) {
 	_, err := loadWorkspaceShared(t, "workspace:\n  mode: off\n  local_shared: true\n", nil)
-	if err == nil || !strings.Contains(err.Error(), "local_shared") {
-		t.Errorf("err = %v, want a refusal naming local_shared", err)
-	}
+	wantError(t, err, "workspace.local_shared", "starts no local worker")
 }
 
 // The boot counts the live operator tokens in the store, which config load
@@ -95,9 +93,7 @@ func TestCheckWorkspaceLocalShared_CountsStoredPrincipals(t *testing.T) {
 	if err := cfg.CheckWorkspaceLocalShared(0); err != nil {
 		t.Errorf("no stored token: %v", err)
 	}
-	if err := cfg.CheckWorkspaceLocalShared(1); err == nil || !strings.Contains(err.Error(), "more than one principal") {
-		t.Errorf("one stored token: err = %v, want the refusal", err)
-	}
+	wantError(t, cfg.CheckWorkspaceLocalShared(1), "more than one principal")
 	cfg.Workspace.LocalShared = true
 	if err := cfg.CheckWorkspaceLocalShared(1); err != nil {
 		t.Errorf("one stored token, local_shared: %v", err)

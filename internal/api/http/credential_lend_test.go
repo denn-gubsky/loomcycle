@@ -23,7 +23,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/runident"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -78,7 +78,7 @@ func (p *lendProbe) byAgent() map[string]lendCall {
 
 type lendRun struct {
 	probe *lendProbe
-	st    *storesqlite.Store
+	st    teststore.Store
 }
 
 func lendKEK() string { return base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))) }
@@ -115,7 +115,7 @@ func runLendTree(t *testing.T, parentSpawn *config.SpawnList, lendTo []string, n
 		done,                       // child
 		done,                       // parent
 	}}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "lend.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "lend.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

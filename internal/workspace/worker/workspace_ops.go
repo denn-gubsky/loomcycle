@@ -206,7 +206,9 @@ func (w *worker) exec(ctx context.Context, id, root string, raw []byte, linked b
 	case errors.Is(err, engine.ErrRefused):
 		return refuse(workspace.ClassRefused, "%v", err)
 	case err != nil:
-		return refuse(workspace.ClassFailed, "%v", err)
+		a := refuse(workspace.ClassFailed, "%v", err)
+		a.partial = res.Output
+		return a
 	}
 	out, _ := json.Marshal(workspace.ExecAnswer{ExitCode: res.ExitCode, Output: strings.ToValidUTF8(string(res.Output), string(utf8.RuneError)),
 		Truncated: res.Truncated, TimedOut: res.TimedOut})
@@ -247,24 +249,46 @@ func (w *worker) commandInQuota(ctx context.Context, id, real string, run func(c
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var stopped atomic.Bool
-	leave := w.watchDisk(ctx, id, real, func() {
+	dw, leave := w.watchDisk(ctx, id, real, func() {
 		stopped.Store(true)
 		cancel()
 	})
+	defer leave()
 	a := run(runCtx)
-	leave()
+	wasStopped := stopped.Load()
 	// Measured even when the core stopped waiting: the command may have
 	// written before it was killed.
 	mctx := context.WithoutCancel(ctx)
 	if u, release, err := w.writeLock(mctx, id, v); err == nil {
 		w.measureLocked(mctx, u, v)
-		snap = u.snapshot()
+		snap, full = u.snapshot(), u.full.Load()
 		release()
 	}
-	// One that had ended by itself when the stop came keeps its result.
-	if stopped.Load() && a.class != "" {
-		return refuse(workspace.ClassOverQuota, "stopped while it ran: the workspace passed its quota of %d bytes, and now holds %d; what it had written stays, so remove files before running another command", snap.QuotaBytes, snap.UsedBytes)
+	// Once the workspace is full the next command is refused, so nothing
+	// would measure what this one left running: the session ends now.
+	if dw != nil && (wasStopped || full) {
+		w.endForDisk(mctx, id, dw)
 	}
+	// One that had ended by itself when the stop came keeps its result.
+	if wasStopped && a.class != "" {
+		return stoppedForQuota(snap, a.partial)
+	}
+	return a
+}
+
+// maxStoppedOutput bounds the output a stopped command's refusal carries: the
+// core keeps 1024 bytes of a detail, the sentence before it included.
+const maxStoppedOutput = 640
+
+// stoppedForQuota answers a command stopped for its workspace's quota, with
+// the end of what it had printed.
+func stoppedForQuota(snap workspace.Usage, partial []byte) answer {
+	a := refuse(workspace.ClassOverQuota, "stopped while it ran: the workspace passed its quota of %d bytes, and now holds %d; what it had written stays, so remove files before running another command", snap.QuotaBytes, snap.UsedBytes)
+	if len(partial) == 0 {
+		return a
+	}
+	tail := partial[max(len(partial)-maxStoppedOutput, 0):]
+	a.detail += "; its output ended:\n" + strings.ToValidUTF8(string(tail), "")
 	return a
 }
 

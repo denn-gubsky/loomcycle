@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // libraryUnifiedFixture is a variant of libraryFixture (library_admin_test.go)
@@ -27,7 +27,7 @@ func libraryUnifiedFixture(
 	staticMCP map[string]config.MCPServer,
 ) (*Server, store.Store, func()) {
 	t.Helper()
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

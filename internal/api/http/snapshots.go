@@ -37,6 +37,7 @@ import (
 //     body: {"label?": "...", "include_history?": false, "include_history_since?": "RFC3339"}
 //     → 201 {"id": "snap_...", "byte_size": N, "created_at": "..."}
 //     → 413 if exceeds the size cap (the body's max_bytes; 512 MiB when unset)
+//     → 409 snapshot_in_progress while this replica creates another one
 //
 //   GET    /v1/_snapshots?label_contains=&limit=200
 //     → 200 {"entries": [...metadata only, no JSON payload...]}
@@ -187,6 +188,11 @@ func (s *Server) handleCreateSnapshot(w http.ResponseWriter, r *http.Request) {
 		opts.SqlMem = s.sqlMem
 		opts.SqlMemMaxScopeBytes = s.cfg().Storage.SqlMemSnapshotMaxScopeBytes // 3f.2 per-scope cap
 	}
+	if !s.snapshotCreating.TryLock() {
+		writeJSONError(w, http.StatusConflict, "snapshot_in_progress", connector.ErrSnapshotInProgress.Error())
+		return
+	}
+	defer s.snapshotCreating.Unlock()
 	captured, err := snapshot.CaptureReport(r.Context(), s.store, opts)
 	if err != nil {
 		var tooLarge *snapshot.ErrSnapshotTooLarge
@@ -264,9 +270,19 @@ func (s *Server) handleListSnapshots(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, snapshotListResponse{Entries: entries})
 }
 
+// storedSnapshot reads a snapshot to hand out or restore (snapshot.Stored).
+func (s *Server) storedSnapshot(ctx context.Context, id string) (store.SnapshotRow, error) {
+	row, err := s.store.SnapshotGet(ctx, id)
+	if err != nil {
+		return row, err
+	}
+	row.JSONContent, err = snapshot.Stored(row.JSONContent)
+	return row, err
+}
+
 func (s *Server) handleGetSnapshot(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	row, err := s.store.SnapshotGet(r.Context(), id)
+	row, err := s.storedSnapshot(r.Context(), id)
 	if err != nil {
 		var nf *store.ErrNotFound
 		if errors.As(err, &nf) {
@@ -378,7 +394,7 @@ func (s *Server) handleRestoreSnapshot(w http.ResponseWriter, r *http.Request) {
 	if len(req.JSON) > 0 {
 		rawBytes = req.JSON
 	} else {
-		row, err := s.store.SnapshotGet(r.Context(), id)
+		row, err := s.storedSnapshot(r.Context(), id)
 		if err != nil {
 			var nf *store.ErrNotFound
 			if errors.As(err, &nf) {
@@ -851,7 +867,7 @@ func (s *Server) restoreFailed(ctx context.Context, result *snapshot.RestoreResu
 
 func (s *Server) handleExportSnapshot(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	row, err := s.store.SnapshotGet(r.Context(), id)
+	row, err := s.storedSnapshot(r.Context(), id)
 	if err != nil {
 		var nf *store.ErrNotFound
 		if errors.As(err, &nf) {

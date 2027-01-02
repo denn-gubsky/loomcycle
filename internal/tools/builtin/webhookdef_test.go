@@ -3,14 +3,12 @@ package builtin
 import (
 	"context"
 	"encoding/json"
-	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -19,7 +17,7 @@ import (
 // Mirrors a2aAgentDefFixture (RFC H WH-2).
 func webhookDefFixture(t *testing.T) (*WebhookDef, context.Context, func()) {
 	t.Helper()
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -53,39 +51,6 @@ func webhookDefFixture(t *testing.T) (*WebhookDef, context.Context, func()) {
 		SelfName: "webhook-orchestrator",
 	})
 	return tool, ctx, func() { _ = s.Close() }
-}
-
-func TestWebhookDefTool_CreateRefusedOverStaticName(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"gh-push","overlay":{"delivery":"spawn","agent":"x","auth":{"signing_secret_env":"LOOMCYCLE_S"}}}`))
-	if !res.IsError {
-		t.Fatalf("create over static name should refuse; got %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "static cfg.Webhooks") {
-		t.Errorf("refusal should mention static; got %s", res.Text)
-	}
-}
-
-func TestWebhookDefTool_CreateSpawnHmac(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"adhoc","overlay":{"delivery":"spawn","agent":"intake","auth":{"kind":"hmac","signing_secret_env":"LOOMCYCLE_S"}},"description":"new hook"}`))
-	if res.IsError {
-		t.Fatalf("create: %s", res.Text)
-	}
-	out := decodeResult(t, res.Text)
-	if out["name"] != "adhoc" {
-		t.Errorf("name = %v, want adhoc", out["name"])
-	}
-	if out["version"].(float64) != 1 {
-		t.Errorf("version = %v, want 1", out["version"])
-	}
-	if out["promoted"].(bool) != true {
-		t.Errorf("create default promote = false; want true")
-	}
 }
 
 // TestWebhookDefTool_CreateStampsTenant is the F30 regression: a runtime
@@ -140,158 +105,24 @@ func TestWebhookDefTool_ForkStampsTenant(t *testing.T) {
 	}
 }
 
-func TestWebhookDefTool_CreateChannelDelivery(t *testing.T) {
+func TestWebhookDefTool_CreateRefusesAWebhookThatCannotDeliver(t *testing.T) {
 	tool, ctx, cleanup := webhookDefFixture(t)
 	defer cleanup()
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"chan-hook","overlay":{"delivery":"channel","channel":"_system/webhooks","auth":{"kind":"bearer","bearer_token_env":"LOOMCYCLE_TOKEN"}}}`))
-	if res.IsError {
-		t.Fatalf("create channel delivery: %s", res.Text)
-	}
-}
-
-func TestWebhookDefTool_CreateRefusesSpawnWithoutAgent(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"noagent","overlay":{"delivery":"spawn","auth":{"signing_secret_env":"LOOMCYCLE_S"}}}`))
-	if !res.IsError {
-		t.Fatalf("spawn without agent should refuse")
-	}
-	if !strings.Contains(res.Text, "requires agent") {
-		t.Errorf("refusal should mention requires agent; got %s", res.Text)
-	}
-}
-
-func TestWebhookDefTool_CreateRefusesChannelWithAgent(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"both","overlay":{"delivery":"channel","channel":"c","agent":"a","auth":{"signing_secret_env":"LOOMCYCLE_S"}}}`))
-	if !res.IsError {
-		t.Fatalf("channel with agent should refuse")
-	}
-	if !strings.Contains(res.Text, "forbids agent") {
-		t.Errorf("refusal should mention forbids agent; got %s", res.Text)
-	}
-}
-
-func TestWebhookDefTool_CreateRefusesChannelWithCredentials(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"chan-cred","overlay":{"delivery":"channel","channel":"c","auth":{"signing_secret_env":"LOOMCYCLE_S"},"user_credentials_from_env":{"peer":"LOOMCYCLE_PEER_TOKEN"}}}`))
-	if !res.IsError {
-		t.Fatalf("channel with user_credentials_from_env should refuse (RFC H Decision 11)")
-	}
-	if !strings.Contains(res.Text, "user_credentials_from_env") {
-		t.Errorf("refusal should mention user_credentials_from_env; got %s", res.Text)
-	}
-}
-
-func TestWebhookDefTool_CreateRefusesChannelWithCredentialPayloadKey(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"chan-credkey","overlay":{"delivery":"channel","channel":"c","auth":{"signing_secret_env":"LOOMCYCLE_S"},"payload_mapping":{"user_credentials.token":"$.token"}}}`))
-	if !res.IsError {
-		t.Fatalf("channel with user_credentials.* payload key should refuse (RFC H Decision 11)")
-	}
-	if !strings.Contains(res.Text, "user_credentials.token") {
-		t.Errorf("refusal should name the offending key; got %s", res.Text)
-	}
-}
-
-func TestWebhookDefTool_CreateRefusesHmacWithoutSecretEnv(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"nosecret","overlay":{"delivery":"spawn","agent":"a","auth":{"kind":"hmac"}}}`))
-	if !res.IsError {
-		t.Fatalf("hmac without signing_secret_env should refuse")
-	}
-	if !strings.Contains(res.Text, "signing_secret_env") {
-		t.Errorf("refusal should mention signing_secret_env; got %s", res.Text)
-	}
-}
-
-func TestWebhookDefTool_CreateRefusesBearerWithoutTokenEnv(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"notoken","overlay":{"delivery":"spawn","agent":"a","auth":{"kind":"bearer"}}}`))
-	if !res.IsError {
-		t.Fatalf("bearer without bearer_token_env should refuse")
-	}
-	if !strings.Contains(res.Text, "bearer_token_env") {
-		t.Errorf("refusal should mention bearer_token_env; got %s", res.Text)
-	}
-}
-
-func TestWebhookDefTool_CreateRefusesBadEnvVarName(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"badenv","overlay":{"delivery":"spawn","agent":"a","auth":{"kind":"hmac","signing_secret_env":"lower-case"}}}`))
-	if !res.IsError {
-		t.Fatalf("malformed signing_secret_env should refuse")
-	}
-	if !strings.Contains(res.Text, "valid env-var name") {
-		t.Errorf("refusal should mention env-var name; got %s", res.Text)
-	}
-}
-
-func TestWebhookDefTool_CreateRefusesUnknownDelivery(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"baddelivery","overlay":{"delivery":"carrier-pigeon","agent":"a","auth":{"signing_secret_env":"LOOMCYCLE_S"}}}`))
-	if !res.IsError {
-		t.Fatalf("unknown delivery should refuse")
-	}
-	if !strings.Contains(res.Text, "unknown delivery") {
-		t.Errorf("refusal should name the bad delivery; got %s", res.Text)
-	}
-}
-
-func TestWebhookDefTool_CreateRefusesBadSyncTimeout(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"badsync","overlay":{"delivery":"spawn","agent":"a","auth":{"signing_secret_env":"LOOMCYCLE_S"},"sync_response":{"enabled":true,"timeout_ms":120000}}}`))
-	if !res.IsError {
-		t.Fatalf("out-of-range sync_response.timeout_ms should refuse")
-	}
-	if !strings.Contains(res.Text, "timeout_ms") {
-		t.Errorf("refusal should mention timeout_ms; got %s", res.Text)
-	}
-}
-
-func TestWebhookDefTool_ForkBootstrapsTemplate(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-
-	// Bootstrap v1 from yaml + fork v2 rotating only the rate limit.
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"fork","name":"gh-push","overlay":{"rate_limit":{"requests_per_minute":120}}}`))
-	if res.IsError {
-		t.Fatalf("fork: %s", res.Text)
-	}
-	out := decodeResult(t, res.Text)
-	if v := out["version"].(float64); v != 2 {
-		t.Errorf("version = %v, want 2 (v1 bootstrap + v2 fork)", v)
-	}
-	if out["promoted"].(bool) != true {
-		t.Errorf("fork default promote = false; want true")
-	}
-	def := out["definition"].(map[string]any)
-	// agent survived from the template; only the rate limit changed.
-	if def["agent"] != "intake" {
-		t.Errorf("fork lost template agent; got %v", def["agent"])
-	}
-	rl := def["rate_limit"].(map[string]any)
-	if rl["requests_per_minute"].(float64) != 120 {
-		t.Errorf("rate limit not rotated; got %v", rl["requests_per_minute"])
-	}
+	const auth = `"auth":{"signing_secret_env":"LOOMCYCLE_S"}`
+	wantCreatesRefused(t, tool, ctx, []badOverlay{
+		{"unknown delivery", `{"delivery":"carrier-pigeon","agent":"a",` + auth + `}`, "unknown delivery"},
+		{"spawn without agent", `{"delivery":"spawn",` + auth + `}`, "requires agent"},
+		{"channel with agent", `{"delivery":"channel","channel":"c","agent":"a",` + auth + `}`, "forbids agent"},
+		// RFC H Decision 11: a channel message carries no credentials, not
+		// from the environment and not from the payload.
+		{"channel with credentials", `{"delivery":"channel","channel":"c",` + auth + `,"user_credentials_from_env":{"peer":"LOOMCYCLE_PEER_TOKEN"}}`, "user_credentials_from_env"},
+		{"channel with a credential from the payload", `{"delivery":"channel","channel":"c",` + auth + `,"payload_mapping":{"user_credentials.token":"$.token"}}`, "user_credentials.token"},
+		{"hmac without its secret", `{"delivery":"spawn","agent":"a","auth":{"kind":"hmac"}}`, "signing_secret_env"},
+		{"bearer without its token", `{"delivery":"spawn","agent":"a","auth":{"kind":"bearer"}}`, "bearer_token_env"},
+		{"secret is not a variable name", `{"delivery":"spawn","agent":"a","auth":{"kind":"hmac","signing_secret_env":"lower-case"}}`, "valid env-var name"},
+		{"sync timeout out of range", `{"delivery":"spawn","agent":"a",` + auth + `,"sync_response":{"enabled":true,"timeout_ms":120000}}`, "timeout_ms"},
+	})
+	mustDef(t, tool, ctx, createInput("to-channel", `{"delivery":"channel","channel":"_system/webhooks","auth":{"kind":"bearer","bearer_token_env":"LOOMCYCLE_TOKEN"}}`))
 }
 
 // TestWebhookDefTool_ForkFlipsDeliveryMode verifies the overlay can flip
@@ -311,115 +142,5 @@ func TestWebhookDefTool_ForkFlipsDeliveryMode(t *testing.T) {
 	}
 	if def["channel"] != "_system/webhooks" {
 		t.Errorf("channel = %v, want _system/webhooks", def["channel"])
-	}
-}
-
-func TestWebhookDefTool_NoScopesIsDefaultDeny(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-
-	ctx = tools.WithWebhookDefPolicy(ctx, tools.WebhookDefPolicyValue{})
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"x","overlay":{"delivery":"spawn","agent":"a","auth":{"signing_secret_env":"LOOMCYCLE_S"}}}`))
-	if !res.IsError {
-		t.Fatalf("empty scopes should default-deny")
-	}
-	if !strings.Contains(res.Text, "default-deny") {
-		t.Errorf("refusal should mention default-deny; got %s", res.Text)
-	}
-}
-
-func TestWebhookDefTool_NamedScope(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-
-	ctx = tools.WithWebhookDefPolicy(ctx, tools.WebhookDefPolicyValue{
-		Scopes: []string{"named:adhoc"},
-	})
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"adhoc","overlay":{"delivery":"spawn","agent":"a","auth":{"signing_secret_env":"LOOMCYCLE_S"}}}`))
-	if res.IsError {
-		t.Fatalf("named scope should allow matching name; got %s", res.Text)
-	}
-	res, _ = tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"other","overlay":{"delivery":"spawn","agent":"a","auth":{"signing_secret_env":"LOOMCYCLE_S"}}}`))
-	if !res.IsError {
-		t.Fatalf("named scope should refuse non-matching name")
-	}
-}
-
-func TestWebhookDefTool_RetireRoundTrip(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"retire-hook","overlay":{"delivery":"spawn","agent":"a","auth":{"signing_secret_env":"LOOMCYCLE_S"}}}`))
-	defID := decodeResult(t, res.Text)["def_id"].(string)
-
-	res, _ = tool.Execute(ctx, json.RawMessage(`{"op":"retire","def_id":"`+defID+`","retired":true}`))
-	if res.IsError {
-		t.Fatalf("retire: %s", res.Text)
-	}
-	if decodeResult(t, res.Text)["retired"].(bool) != true {
-		t.Errorf("retired = false, want true")
-	}
-	res, _ = tool.Execute(ctx, json.RawMessage(`{"op":"retire","def_id":"`+defID+`","retired":false}`))
-	if res.IsError {
-		t.Fatalf("un-retire: %s", res.Text)
-	}
-	if decodeResult(t, res.Text)["retired"].(bool) != false {
-		t.Errorf("retired = true, want false")
-	}
-}
-
-func TestWebhookDefTool_GetRoundTrip(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"get-hook","overlay":{"delivery":"spawn","agent":"a","auth":{"signing_secret_env":"LOOMCYCLE_S"}}}`))
-	defID := decodeResult(t, res.Text)["def_id"].(string)
-
-	res, _ = tool.Execute(ctx, json.RawMessage(`{"op":"get","def_id":"`+defID+`"}`))
-	if res.IsError {
-		t.Fatalf("get: %s", res.Text)
-	}
-	if decodeResult(t, res.Text)["name"] != "get-hook" {
-		t.Errorf("get returned wrong name")
-	}
-}
-
-func TestWebhookDefTool_ListReturnsVersions(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-
-	for i := 0; i < 3; i++ {
-		op := `create`
-		if i > 0 {
-			op = `fork`
-		}
-		_, _ = tool.Execute(ctx, json.RawMessage(`{"op":"`+op+`","name":"multi-hook","overlay":{"delivery":"spawn","agent":"a","auth":{"signing_secret_env":"LOOMCYCLE_S"}}}`))
-	}
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"list","name":"multi-hook"}`))
-	if res.IsError {
-		t.Fatalf("list: %s", res.Text)
-	}
-	versions := decodeResult(t, res.Text)["versions"].([]any)
-	if len(versions) != 3 {
-		t.Errorf("got %d versions, want 3", len(versions))
-	}
-}
-
-// TestMergedWebhookDef_DriftDetection_VsLookupSubstrate pins json-tag
-// parity between mergedWebhookDef (substrate-write) and
-// lookup.SubstrateWebhookDef (substrate-read). RFC H WH-2.
-func TestMergedWebhookDef_DriftDetection_VsLookupSubstrate(t *testing.T) {
-	mergedTags := a2aBuiltinJSONTagsOf(reflect.TypeOf(mergedWebhookDef{}))
-	substrateTags := a2aBuiltinJSONTagsOf(reflect.TypeOf(lookup.SubstrateWebhookDef{}))
-
-	for tag := range mergedTags {
-		if !substrateTags[tag] {
-			t.Errorf("mergedWebhookDef has json tag %q but lookup.SubstrateWebhookDef does not — mirror it on the lookup side", tag)
-		}
-	}
-	for tag := range substrateTags {
-		if !mergedTags[tag] {
-			t.Errorf("lookup.SubstrateWebhookDef has json tag %q but mergedWebhookDef does not — substrate-write is the source-of-truth shape", tag)
-		}
 	}
 }

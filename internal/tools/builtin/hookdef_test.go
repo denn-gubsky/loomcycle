@@ -10,15 +10,15 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 const httpHookOverlay = `{"description":"Blocks internal hosts.","event":"pre","match":{"tools":["WebFetch"]},"body":{"kind":"http","url":"https://hooks.example/gate"},"fail_mode":"closed","timeout_ms":800}`
 
-func hookDefFixture(t *testing.T) (*HookDef, *sqlite.Store) {
+func hookDefFixture(t *testing.T) (*HookDef, teststore.Store) {
 	t.Helper()
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

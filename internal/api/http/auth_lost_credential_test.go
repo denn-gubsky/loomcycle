@@ -13,7 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // A server that has seen authentication on never serves open mode again: when
@@ -81,7 +81,7 @@ func TestAuthMiddleware_LastAdminTokenExpiredFailsClosed(t *testing.T) {
 	assertClosed(t, s, "with the token live")
 
 	// The same table later: its one admin token has run out.
-	later, err := sqlite.Open(":memory:")
+	later, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

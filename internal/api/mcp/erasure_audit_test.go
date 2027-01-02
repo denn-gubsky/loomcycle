@@ -12,7 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 type eraseSink struct{ events []audit.Event }
@@ -27,7 +27,7 @@ func (s *eraseSink) Record(ev audit.Event) error {
 // records an HTTP erasure writes. Before the audit moved into the connector
 // path, an MCP erasure deleted the subject and recorded nothing.
 func TestErasureTool_WritesTheEraseAuditPair(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "mcp-erasure.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "mcp-erasure.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

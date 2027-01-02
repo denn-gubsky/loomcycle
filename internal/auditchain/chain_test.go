@@ -13,16 +13,17 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auditchain"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 var testKeys = auditchain.ChainKeys{Current: []byte("an-audit-chain-key-of-32-bytes!!")}
 
 // chainFixture is a SQLite store holding one tenant's chain of n rows, plus a
 // raw connection to the same file: the database writer of the threat model.
-func chainFixture(t *testing.T, n int) (*sqlite.Store, *sql.DB) {
+func chainFixture(t *testing.T, n int) (teststore.Store, *sql.DB) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "audit.db")
-	s, err := sqlite.Open(path)
+	s, err := teststore.SQLite(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +46,7 @@ func chainFixture(t *testing.T, n int) (*sqlite.Store, *sql.DB) {
 	return s, raw
 }
 
-func verify(t *testing.T, s *sqlite.Store, keys auditchain.ChainKeys) auditchain.VerifyReport {
+func verify(t *testing.T, s teststore.Store, keys auditchain.ChainKeys) auditchain.VerifyReport {
 	t.Helper()
 	rep, err := auditchain.Verify(context.Background(), s, keys, "t1")
 	if err != nil {
@@ -64,7 +65,7 @@ func exec(t *testing.T, db *sql.DB, q string, args ...any) {
 // rehashFrom recomputes the chain from row `from` onward the way a database
 // writer without the key can: every hash and prev_hash made consistent, the
 // MACs left as they were (or forged under a key that is not the deployment's).
-func rehashFrom(t *testing.T, s *sqlite.Store, db *sql.DB, from int64, forge []byte) {
+func rehashFrom(t *testing.T, s teststore.Store, db *sql.DB, from int64, forge []byte) {
 	t.Helper()
 	ctx := context.Background()
 	rows, err := s.AuditEventsList(ctx, "t1", 0, 0)
@@ -99,36 +100,36 @@ func TestAudit_ATamperedRowFailsVerification(t *testing.T) {
 	})
 	cases := []struct {
 		name      string
-		tamper    func(t *testing.T, s *sqlite.Store, db *sql.DB)
+		tamper    func(t *testing.T, s teststore.Store, db *sql.DB)
 		wantSeq   int64
 		wantInWhy string
 	}{
-		{"payload edited", func(t *testing.T, s *sqlite.Store, db *sql.DB) {
+		{"payload edited", func(t *testing.T, s teststore.Store, db *sql.DB) {
 			exec(t, db, `UPDATE audit_events SET payload = '{"action":"nothing"}' WHERE tenant_id = 't1' AND seq = 3`)
 		}, 3, "content"},
-		{"actor edited", func(t *testing.T, s *sqlite.Store, db *sql.DB) {
+		{"actor edited", func(t *testing.T, s teststore.Store, db *sql.DB) {
 			exec(t, db, `UPDATE audit_events SET actor = 'mallory' WHERE tenant_id = 't1' AND seq = 2`)
 		}, 2, "content"},
-		{"a row deleted", func(t *testing.T, s *sqlite.Store, db *sql.DB) {
+		{"a row deleted", func(t *testing.T, s teststore.Store, db *sql.DB) {
 			exec(t, db, `DELETE FROM audit_events WHERE tenant_id = 't1' AND seq = 3`)
 		}, 3, "missing"},
-		{"two rows reordered", func(t *testing.T, s *sqlite.Store, db *sql.DB) {
+		{"two rows reordered", func(t *testing.T, s teststore.Store, db *sql.DB) {
 			exec(t, db, `UPDATE audit_events SET seq = -1 WHERE tenant_id = 't1' AND seq = 2`)
 			exec(t, db, `UPDATE audit_events SET seq = 2 WHERE tenant_id = 't1' AND seq = 3`)
 			exec(t, db, `UPDATE audit_events SET seq = 3 WHERE tenant_id = 't1' AND seq = -1`)
 		}, 2, "follow"},
-		{"payload edited and the chain recomputed without the key", func(t *testing.T, s *sqlite.Store, db *sql.DB) {
+		{"payload edited and the chain recomputed without the key", func(t *testing.T, s teststore.Store, db *sql.DB) {
 			exec(t, db, `UPDATE audit_events SET payload = '{"action":"nothing"}' WHERE tenant_id = 't1' AND seq = 3`)
 			rehashFrom(t, s, db, 3, nil)
 		}, 3, "signature"},
-		{"chain recomputed and signed under another key", func(t *testing.T, s *sqlite.Store, db *sql.DB) {
+		{"chain recomputed and signed under another key", func(t *testing.T, s teststore.Store, db *sql.DB) {
 			exec(t, db, `UPDATE audit_events SET subject = 'nobody' WHERE tenant_id = 't1' AND seq = 4`)
 			rehashFrom(t, s, db, 4, []byte("not-the-deployment-key-32-bytes!"))
 		}, 4, "signature"},
-		{"the newest rows cut off", func(t *testing.T, s *sqlite.Store, db *sql.DB) {
+		{"the newest rows cut off", func(t *testing.T, s teststore.Store, db *sql.DB) {
 			exec(t, db, `DELETE FROM audit_events WHERE tenant_id = 't1' AND seq >= 4`)
 		}, 4, "ends"},
-		{"the oldest rows deleted as if pruned", func(t *testing.T, s *sqlite.Store, db *sql.DB) {
+		{"the oldest rows deleted as if pruned", func(t *testing.T, s teststore.Store, db *sql.DB) {
 			var hash, mac string
 			if err := db.QueryRow(`SELECT hash, mac FROM audit_events WHERE tenant_id = 't1' AND seq = 2`).Scan(&hash, &mac); err != nil {
 				t.Fatal(err)
@@ -138,43 +139,43 @@ func TestAudit_ATamperedRowFailsVerification(t *testing.T) {
 			// anchor's.
 			exec(t, db, `UPDATE audit_heads SET anchor_seq = 2, anchor_hash = ?, anchor_mac = ? WHERE tenant_id = 't1'`, hash, mac)
 		}, 2, "anchor"},
-		{"the oldest rows deleted without an anchor", func(t *testing.T, s *sqlite.Store, db *sql.DB) {
+		{"the oldest rows deleted without an anchor", func(t *testing.T, s teststore.Store, db *sql.DB) {
 			exec(t, db, `DELETE FROM audit_events WHERE tenant_id = 't1' AND seq <= 2`)
 		}, 1, "missing"},
-		{"the head deleted, its rows kept", func(t *testing.T, s *sqlite.Store, db *sql.DB) {
+		{"the head deleted, its rows kept", func(t *testing.T, s teststore.Store, db *sql.DB) {
 			exec(t, db, `DELETE FROM audit_heads WHERE tenant_id = 't1'`)
 		}, 1, "head"},
-		{"the head reset to zero, its rows kept", func(t *testing.T, s *sqlite.Store, db *sql.DB) {
+		{"the head reset to zero, its rows kept", func(t *testing.T, s teststore.Store, db *sql.DB) {
 			exec(t, db, `UPDATE audit_heads SET seq = 0, hash = '', mac = '' WHERE tenant_id = 't1'`)
 		}, 1, "head"},
-		{"the whole chain deleted", func(t *testing.T, s *sqlite.Store, db *sql.DB) {
+		{"the whole chain deleted", func(t *testing.T, s teststore.Store, db *sql.DB) {
 			exec(t, db, `DELETE FROM audit_events WHERE tenant_id = 't1'`)
 			exec(t, db, `DELETE FROM audit_heads WHERE tenant_id = 't1'`)
 		}, 1, "disappeared"},
-		{"the operator chain deleted", func(t *testing.T, s *sqlite.Store, db *sql.DB) {
+		{"the operator chain deleted", func(t *testing.T, s teststore.Store, db *sql.DB) {
 			exec(t, db, `DELETE FROM audit_events WHERE tenant_id = ''`)
 			exec(t, db, `DELETE FROM audit_heads WHERE tenant_id = ''`)
 		}, 1, "no record"},
-		{"the chain and its opening record deleted", func(t *testing.T, s *sqlite.Store, db *sql.DB) {
+		{"the chain and its opening record deleted", func(t *testing.T, s teststore.Store, db *sql.DB) {
 			exec(t, db, `DELETE FROM audit_events WHERE tenant_id = 't1'`)
 			exec(t, db, `DELETE FROM audit_heads WHERE tenant_id = 't1'`)
 			exec(t, db, `DELETE FROM audit_events WHERE tenant_id = '' AND action = 'audit_chain_opened' AND subject = 't1'`)
 		}, 1, "operator chain"},
-		{"an opening record forged into the operator chain", func(t *testing.T, s *sqlite.Store, db *sql.DB) {
+		{"an opening record forged into the operator chain", func(t *testing.T, s teststore.Store, db *sql.DB) {
 			exec(t, db, `INSERT INTO audit_events (tenant_id, seq, ts, actor, action, subject, payload, prev_hash, hash, mac)
 				SELECT '', seq + 1, ts, actor, action, subject, payload, hash, hash, mac FROM audit_events
 				WHERE tenant_id = '' AND seq = (SELECT MAX(seq) FROM audit_events WHERE tenant_id = '')`)
 			exec(t, db, `UPDATE audit_heads SET seq = seq + 1 WHERE tenant_id = ''`)
 		}, 1, "operator chain"},
-		{"the operator chain marked as pruned", func(t *testing.T, s *sqlite.Store, db *sql.DB) {
+		{"the operator chain marked as pruned", func(t *testing.T, s teststore.Store, db *sql.DB) {
 			exec(t, db, `DELETE FROM audit_events WHERE tenant_id = ''`)
 			exec(t, db, `UPDATE audit_heads SET anchor_seq = seq, anchor_hash = hash, anchor_mac = mac WHERE tenant_id = ''`)
 		}, 1, "operator chain"},
-		{"an opened chain's rows deleted and its head zeroed", func(t *testing.T, s *sqlite.Store, db *sql.DB) {
+		{"an opened chain's rows deleted and its head zeroed", func(t *testing.T, s teststore.Store, db *sql.DB) {
 			exec(t, db, `DELETE FROM audit_events WHERE tenant_id = 't1'`)
 			exec(t, db, `UPDATE audit_heads SET seq = 0, hash = '', mac = '' WHERE tenant_id = 't1'`)
 		}, 1, "head"},
-		{"the whole chain deleted and a new one begun", func(t *testing.T, s *sqlite.Store, db *sql.DB) {
+		{"the whole chain deleted and a new one begun", func(t *testing.T, s teststore.Store, db *sql.DB) {
 			exec(t, db, `DELETE FROM audit_events WHERE tenant_id = 't1'`)
 			exec(t, db, `DELETE FROM audit_heads WHERE tenant_id = 't1'`)
 			sink, err := auditchain.NewStoreSink(s, testKeys)
@@ -233,7 +234,7 @@ func TestAuditStoreSink_ChainsByTenantAndNeedsAKey(t *testing.T) {
 	if _, err := auditchain.NewStoreSink(&sqlite.Store{}, auditchain.ChainKeys{}); err == nil {
 		t.Error("NewStoreSink without a key: want an error")
 	}
-	var _ store.AuditStore = (*sqlite.Store)(nil)
+	var _ store.AuditStore = (teststore.Store)(nil)
 }
 
 // SafeText leaves clean text alone and escapes the rest reversibly; an
@@ -289,7 +290,7 @@ func TestAuditVerify_PreviousKeyStopsAtTheRotationPoint(t *testing.T) {
 // interleavingReader appends a new tenant's first event between the
 // operator chain's read and the tenant head's read, as a live server can.
 type interleavingReader struct {
-	*sqlite.Store
+	teststore.Store
 	sink   audit.Sink
 	tenant string
 	done   bool

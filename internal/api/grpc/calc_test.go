@@ -18,7 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -28,7 +28,7 @@ import (
 // `from` / `to`), holding only the Calc tool.
 func calcAdapter(t *testing.T) *Server {
 	t.Helper()
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "grpc-calc.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "grpc-calc.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

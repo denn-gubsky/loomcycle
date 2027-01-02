@@ -22,7 +22,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/usageest"
 )
@@ -110,7 +110,7 @@ func (a *appSpendTool) Execute(ctx context.Context, _ json.RawMessage) (tools.Re
 // server, the run id and a binding, and what the run left behind.
 type appModelRun struct {
 	srv    *Server
-	st     *storesqlite.Store
+	st     teststore.Store
 	prov   *appModelProvider
 	runID  string
 	key    AppBindingKey
@@ -161,7 +161,7 @@ func runAppModel(t *testing.T, grants map[string][]string, budget *config.AppMod
 		},
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 2, MaxQueueDepth: 2},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "appmodel.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "appmodel.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1055,7 +1055,7 @@ func TestAppLlm_AFallbackTargetTheRunMayNotUseIsRefused(t *testing.T) {
 // first does: once the failed attempt takes the tenant past its limit, the
 // fallback is refused unreached.
 func TestAppLlm_AHardLimitRefusesAFallbackAttempt(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "limits.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "limits.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

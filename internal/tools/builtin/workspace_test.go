@@ -12,7 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/worker"
@@ -36,7 +36,7 @@ func newWSFixture(t *testing.T, l lifecycle.Limits) *wsFixture {
 // newWSFixtureWith is newWSFixture with the worker's options.
 func newWSFixtureWith(t *testing.T, l lifecycle.Limits, opt worker.Options) *wsFixture {
 	t.Helper()
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "ws.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

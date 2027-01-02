@@ -53,28 +53,9 @@ func TestMergeOutputFormat_ReplacesWholeAndDeepCopies(t *testing.T) {
 }
 
 func TestLoad_ValidatesAgentOutputFormat(t *testing.T) {
-	cfg, err := loadYAMLString(t, `
-defaults: { provider: anthropic, model: claude-sonnet-4-6 }
-agents:
-  judge:
-    model: claude-sonnet-4-6
-    output_format:
-      type: json_schema
-      schema: { type: object, properties: { verdict: { type: string } }, required: [verdict], additionalProperties: false }
-`)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
+	cfg := mustLoadYAML(t, yamlDefaults+"agents: { judge: { output_format: { type: json_schema, schema: { type: object, properties: { verdict: { type: string } } } } } }\n")
 	if of := cfg.Agents["judge"].OutputFormat; of == nil || of.Schema["type"] != "object" {
 		t.Errorf("output_format = %+v", of)
 	}
-	if _, err := loadYAMLString(t, `
-defaults: { provider: anthropic, model: claude-sonnet-4-6 }
-agents:
-  bad:
-    model: claude-sonnet-4-6
-    output_format: { type: json_schema, schema: { type: string } }
-`); err == nil || !strings.Contains(err.Error(), "bad") {
-		t.Errorf("a non-object root schema loaded: %v", err)
-	}
+	refuseYAML(t, yamlDefaults+"agents: { bad: { output_format: { type: json_schema, schema: { type: string } } } }\n", "bad", `type "object" at its root`)
 }

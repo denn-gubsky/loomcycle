@@ -12,7 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/throughput"
 )
 
@@ -172,7 +172,7 @@ func TestQueueMoveFn_ARetunedRoutingBlockTakesEffect(t *testing.T) {
 	r.SetReachable("free", true, []string{"m2"}, "")
 	s := minimalServerWithResolver(t, r)
 	s.providers = &multiResolver{byID: map[string]providers.Provider{"busy": idProvider{"busy"}, "free": idProvider{"free"}}}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "retune-routing.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "retune-routing.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

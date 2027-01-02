@@ -442,303 +442,57 @@ func TestProbe_PropagatesError(t *testing.T) {
 	}
 }
 
-// TestSanitizeGeminiSchema_StripsAdditionalProperties pins the v0.8.4
-// follow-up fix: Gemini's function_declarations.parameters rejects
-// JSON Schema's additionalProperties (and $schema / $id). The Channel
-// + Memory built-in tools both ship schemas with these fields, which
-// every other driver (Anthropic / OpenAI / DeepSeek / Ollama)
-// accepts silently. Without the sanitizer, every tool call against
-// Gemini returns 400 INVALID_ARGUMENT.
-func TestSanitizeGeminiSchema_StripsAdditionalProperties(t *testing.T) {
-	in := json.RawMessage(`{
-		"type":"object",
-		"properties":{
-			"op":{"type":"string","enum":["get","set"]},
-			"value":{"type":"object","additionalProperties":false}
-		},
-		"required":["op"],
-		"additionalProperties":false,
-		"$schema":"https://json-schema.org/draft/2020-12/schema",
-		"$id":"channel-input"
-	}`)
-	got := sanitizeGeminiSchema(in)
-	gotStr := string(got)
-
-	// All three offending fields must be stripped from both the
-	// root schema AND any nested object schema. Without recursion,
-	// the inner "value.additionalProperties" would survive and the
-	// API still rejects.
-	if strings.Contains(gotStr, "additionalProperties") {
-		t.Errorf("additionalProperties not stripped: %s", gotStr)
-	}
-	if strings.Contains(gotStr, "$schema") {
-		t.Errorf("$schema not stripped: %s", gotStr)
-	}
-	if strings.Contains(gotStr, "$id") {
-		t.Errorf("$id not stripped: %s", gotStr)
-	}
-	// Allowed fields must survive.
-	if !strings.Contains(gotStr, `"properties"`) {
-		t.Errorf("properties missing from sanitized output: %s", gotStr)
-	}
-	if !strings.Contains(gotStr, `"required"`) {
-		t.Errorf("required missing from sanitized output: %s", gotStr)
-	}
-	if !strings.Contains(gotStr, `"enum"`) {
-		t.Errorf("enum missing from sanitized output: %s", gotStr)
-	}
-}
-
-// TestSanitizeGeminiSchema_PreservesOnMalformedInput pins the best-
-// effort contract: if the schema is somehow malformed JSON (shouldn't
-// happen at runtime since the loop builds it from validated tool
-// specs), the sanitizer returns the input verbatim so Gemini surfaces
-// a clear 400 rather than the driver silently swallowing the problem.
-func TestSanitizeGeminiSchema_PreservesOnMalformedInput(t *testing.T) {
-	in := json.RawMessage(`not json`)
-	got := sanitizeGeminiSchema(in)
-	if string(got) != "not json" {
-		t.Errorf("malformed input not preserved: got %q", string(got))
-	}
-}
-
-// TestSanitizeGeminiSchema_EmptyInputPassthrough — zero-length
-// schemas (rare; would mean a tool with no parameters) pass through
-// unchanged.
-func TestSanitizeGeminiSchema_EmptyInputPassthrough(t *testing.T) {
-	in := json.RawMessage(``)
-	got := sanitizeGeminiSchema(in)
-	if len(got) != 0 {
-		t.Errorf("empty input not preserved: got %d bytes", len(got))
-	}
-}
-
-// TestSanitizeGeminiSchema_InlinesTopLevelDefs — the canonical
-// shape zod-to-json-schema produces: a top-level `$defs` map
-// keyed by type name, plus inline `$ref` pointers into it. Gemini
-// rejects `$ref`; we must inline.
-func TestSanitizeGeminiSchema_InlinesTopLevelDefs(t *testing.T) {
-	in := json.RawMessage(`{
-		"type":"object",
-		"properties":{
-			"primary":{"$ref":"#/$defs/Address"},
-			"billing":{"$ref":"#/$defs/Address"}
-		},
-		"$defs":{
-			"Address":{
-				"type":"object",
-				"properties":{
-					"street":{"type":"string"},
-					"city":{"type":"string"}
-				},
-				"required":["street","city"]
+// Gemini's function_declarations.parameters is a subset of OpenAPI: a JSON
+// Schema keyword outside it is a 400 INVALID_ARGUMENT for the whole call, where
+// every other provider accepts it silently.
+func TestSanitizeGeminiSchema_RewritesWhatGeminiRefuses(t *testing.T) {
+	for _, c := range []struct{ name, in, want string }{
+		{"unsupported keywords go at every depth, the rest stays",
+			`{"type":"object","properties":{"op":{"type":"string","enum":["get","set"]},"value":{"type":"object","additionalProperties":false}},
+			  "required":["op"],"additionalProperties":false,"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"channel-input"}`,
+			`{"properties":{"op":{"enum":["get","set"],"type":"string"},"value":{"type":"object"}},"required":["op"],"type":"object"}`},
+		// The shape zod-to-json-schema writes.
+		{"a $ref is inlined at each place that uses it",
+			`{"type":"object","properties":{"primary":{"$ref":"#/$defs/Address"},"billing":{"$ref":"#/$defs/Address"}},
+			  "$defs":{"Address":{"type":"object","properties":{"street":{"type":"string"}},"required":["street"]}}}`,
+			`{"properties":{"billing":{"properties":{"street":{"type":"string"}},"required":["street"],"type":"object"},` +
+				`"primary":{"properties":{"street":{"type":"string"}},"required":["street"],"type":"object"}},"type":"object"}`},
+		{"older drafts say definitions for $defs",
+			`{"type":"object","properties":{"x":{"$ref":"#/definitions/Inner"}},"definitions":{"Inner":{"type":"object","properties":{"v":{"type":"string"}}}}}`,
+			`{"properties":{"x":{"properties":{"v":{"type":"string"}},"type":"object"}},"type":"object"}`},
+		{"a type that contains itself is inlined once, then any value",
+			`{"type":"object","properties":{"node":{"$ref":"#/$defs/Tree"}},
+			  "$defs":{"Tree":{"type":"object","properties":{"value":{"type":"string"},"child":{"$ref":"#/$defs/Tree"}}}}}`,
+			`{"properties":{"node":{"properties":{"child":{},"value":{"type":"string"}},"type":"object"}},"type":"object"}`},
+		{"a $ref to nothing is any value",
+			`{"type":"object","properties":{"x":{"$ref":"#/$defs/Missing"}}}`,
+			`{"properties":{"x":{}},"type":"object"}`},
+		// Every variant past the first was lost once, so a tool built from a
+		// discriminated union could be called in one way only.
+		{"oneOf becomes the union of its variants",
+			`{"type":"object","properties":{"action":{"oneOf":[
+			  {"type":"object","properties":{"kind":{"type":"string"},"name":{"type":"string"}},"required":["kind","name"]},
+			  {"type":"object","properties":{"kind":{"type":"string"},"id":{"type":"string"}},"required":["kind","id"]}]}}}`,
+			`{"properties":{"action":{"properties":{"id":{"type":"string"},"kind":{"type":"string"},"name":{"type":"string"}},"required":["kind","name","id"],"type":"object"}},"type":"object"}`},
+		{"anyOf too",
+			`{"type":"object","properties":{"u":{"anyOf":[{"type":"object","properties":{"a":{"type":"string"}}},{"type":"object","properties":{"b":{"type":"number"}}}]}}}`,
+			`{"properties":{"u":{"properties":{"a":{"type":"string"},"b":{"type":"number"}},"type":"object"}},"type":"object"}`},
+		{"allOf merges into the schema that holds it",
+			`{"type":"object","allOf":[{"properties":{"a":{"type":"string"}},"required":["a"]},{"properties":{"b":{"type":"number"}},"required":["b"]}]}`,
+			`{"properties":{"a":{"type":"string"},"b":{"type":"number"}},"required":["a","b"],"type":"object"}`},
+		// An object with "items" is malformed, and a 400 again.
+		{"a variant of another type adds none of its structure",
+			`{"oneOf":[{"type":"object","properties":{"f":{"type":"string"}},"required":["f"]},{"type":"array","items":{"type":"string"}}]}`,
+			`{"properties":{"f":{"type":"string"}},"required":["f"],"type":"object"}`},
+		// Gemini then answers with a clear 400; the driver does not hide it.
+		{"what is not JSON passes as it is", `not json`, `not json`},
+		{"so does an empty schema", ``, ``},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := string(sanitizeGeminiSchema(json.RawMessage(c.in))); got != c.want {
+				t.Errorf("got  %s\nwant %s", got, c.want)
 			}
-		}
-	}`)
-	got := sanitizeGeminiSchema(in)
-	gotStr := string(got)
-
-	if strings.Contains(gotStr, "$ref") {
-		t.Errorf("$ref not inlined: %s", gotStr)
-	}
-	if strings.Contains(gotStr, "$defs") {
-		t.Errorf("$defs not stripped from output: %s", gotStr)
-	}
-	if !strings.Contains(gotStr, `"street"`) {
-		t.Errorf("inlined definition missing `street` property: %s", gotStr)
-	}
-	// Both refs should be independently inlined (deep-copy, not
-	// shared aliases — subsequent edits to one shouldn't affect
-	// the other). Count the property definition (the type-info
-	// shape) rather than the bare key — `street` also appears in
-	// each variant's `required` slice.
-	if c := strings.Count(gotStr, `"street":{"type":"string"}`); c != 2 {
-		t.Errorf("expected inlined `street` property definition twice (once per ref site); got %d: %s", c, gotStr)
-	}
-}
-
-// TestSanitizeGeminiSchema_InlinesDefinitionsAlias — older
-// JSON-Schema drafts use `definitions` rather than `$defs`.
-// Both must be supported (some MCP servers emit `definitions`,
-// others emit `$defs`).
-func TestSanitizeGeminiSchema_InlinesDefinitionsAlias(t *testing.T) {
-	in := json.RawMessage(`{
-		"type":"object",
-		"properties":{"x":{"$ref":"#/definitions/Inner"}},
-		"definitions":{
-			"Inner":{"type":"object","properties":{"v":{"type":"string"}}}
-		}
-	}`)
-	got := sanitizeGeminiSchema(in)
-	gotStr := string(got)
-	if strings.Contains(gotStr, "$ref") || strings.Contains(gotStr, "definitions") {
-		t.Errorf("definitions-style $ref not inlined: %s", gotStr)
-	}
-	if !strings.Contains(gotStr, `"v"`) {
-		t.Errorf("inlined `v` property missing: %s", gotStr)
-	}
-}
-
-// TestSanitizeGeminiSchema_CycleSafe — direct cycles produce
-// `{}` rather than infinite recursion. (Indirect / mutual
-// recursion is rare in practice but uses the same visited-set
-// guard.)
-func TestSanitizeGeminiSchema_CycleSafe(t *testing.T) {
-	in := json.RawMessage(`{
-		"type":"object",
-		"properties":{"node":{"$ref":"#/$defs/Tree"}},
-		"$defs":{
-			"Tree":{
-				"type":"object",
-				"properties":{
-					"value":{"type":"string"},
-					"child":{"$ref":"#/$defs/Tree"}
-				}
-			}
-		}
-	}`)
-	got := sanitizeGeminiSchema(in)
-	gotStr := string(got)
-	if strings.Contains(gotStr, "$ref") {
-		t.Errorf("cycle not broken — $ref still present: %s", gotStr)
-	}
-	if !strings.Contains(gotStr, `"value"`) {
-		t.Errorf("Tree.value missing — cycle handling shouldn't drop the first inline: %s", gotStr)
-	}
-}
-
-// TestSanitizeGeminiSchema_UnresolvedRefEmitsEmpty — a `$ref`
-// pointing at a missing definition emits `{}` rather than
-// preserving the ref string (which would fail Gemini's parser).
-func TestSanitizeGeminiSchema_UnresolvedRefEmitsEmpty(t *testing.T) {
-	in := json.RawMessage(`{
-		"type":"object",
-		"properties":{"x":{"$ref":"#/$defs/Missing"}}
-	}`)
-	got := sanitizeGeminiSchema(in)
-	gotStr := string(got)
-	if strings.Contains(gotStr, "$ref") {
-		t.Errorf("unresolved $ref leaked into output: %s", gotStr)
-	}
-}
-
-// TestSanitizeGeminiSchema_CollapseOneOf — `oneOf` collapses to
-// a UNION of all variants' properties + required. Each variant's
-// payload shape survives; the discriminator field's per-variant
-// `enum` collapses to bare `type: string` (Gemini's OpenAPI
-// subset can't represent a discriminator anyway). This is the
-// failure mode the v0.8.x sanitizer fixes — every Zod
-// `z.discriminatedUnion` was previously losing every variant
-// past the first.
-func TestSanitizeGeminiSchema_CollapseOneOf(t *testing.T) {
-	in := json.RawMessage(`{
-		"type":"object",
-		"properties":{
-			"action":{
-				"oneOf":[
-					{"type":"object","properties":{"kind":{"type":"string","enum":["create"]},"name":{"type":"string"}},"required":["kind","name"]},
-					{"type":"object","properties":{"kind":{"type":"string","enum":["delete"]},"id":{"type":"string"}},"required":["kind","id"]}
-				]
-			}
-		}
-	}`)
-	got := sanitizeGeminiSchema(in)
-	gotStr := string(got)
-	if strings.Contains(gotStr, "oneOf") {
-		t.Errorf("oneOf not collapsed: %s", gotStr)
-	}
-	// BOTH variants' payload properties survive — this is the
-	// load-bearing assertion for the fix.
-	if !strings.Contains(gotStr, `"name"`) {
-		t.Errorf("first variant `name` property missing: %s", gotStr)
-	}
-	if !strings.Contains(gotStr, `"id"`) {
-		t.Errorf("second variant `id` property missing — discriminated union still lossy: %s", gotStr)
-	}
-}
-
-// TestSanitizeGeminiSchema_CollapseAnyOf — same merge semantics
-// as oneOf.
-func TestSanitizeGeminiSchema_CollapseAnyOf(t *testing.T) {
-	in := json.RawMessage(`{
-		"type":"object",
-		"properties":{
-			"u":{
-				"anyOf":[
-					{"type":"object","properties":{"a":{"type":"string"}}},
-					{"type":"object","properties":{"b":{"type":"number"}}}
-				]
-			}
-		}
-	}`)
-	got := sanitizeGeminiSchema(in)
-	gotStr := string(got)
-	if strings.Contains(gotStr, "anyOf") {
-		t.Errorf("anyOf not collapsed: %s", gotStr)
-	}
-	// Both variants merge.
-	if !strings.Contains(gotStr, `"a"`) || !strings.Contains(gotStr, `"b"`) {
-		t.Errorf("anyOf merge dropped a variant: %s", gotStr)
-	}
-}
-
-// TestSanitizeGeminiSchema_TypeConflictDefense — if combinator
-// variants declare different `type` values (e.g. `array` vs
-// `object`), `mergeGeminiSchemaInto` must NOT fold the conflicting
-// variant's structural fields (properties / items / required) into
-// the parent. The alternative produces a schema with conflicting
-// `type` + `properties` + `items` that's malformed and would 400.
-// dst's type wins; src's structural fields drop.
-func TestSanitizeGeminiSchema_TypeConflictDefense(t *testing.T) {
-	in := json.RawMessage(`{
-		"oneOf":[
-			{"type":"object","properties":{"obj_field":{"type":"string"}},"required":["obj_field"]},
-			{"type":"array","items":{"type":"string"}}
-		]
-	}`)
-	got := sanitizeGeminiSchema(in)
-	gotStr := string(got)
-
-	// First (object) variant wins on type + brings its properties.
-	if !strings.Contains(gotStr, `"obj_field"`) {
-		t.Errorf("first variant properties dropped: %s", gotStr)
-	}
-	if !strings.Contains(gotStr, `"type":"object"`) {
-		t.Errorf("first variant type lost: %s", gotStr)
-	}
-	// Second (array) variant's structural keys must NOT leak through —
-	// a schema with `type: object` + `items: {...}` is malformed.
-	if strings.Contains(gotStr, `"items"`) {
-		t.Errorf("conflicting `items` field leaked across type boundary: %s", gotStr)
-	}
-	// And no oneOf residue.
-	if strings.Contains(gotStr, "oneOf") {
-		t.Errorf("oneOf not collapsed: %s", gotStr)
-	}
-}
-
-// TestSanitizeGeminiSchema_MergeAllOf — `allOf` merges every
-// variant's properties + required into the parent (intersection
-// semantic — the value must satisfy all variants).
-func TestSanitizeGeminiSchema_MergeAllOf(t *testing.T) {
-	in := json.RawMessage(`{
-		"type":"object",
-		"allOf":[
-			{"properties":{"a":{"type":"string"}},"required":["a"]},
-			{"properties":{"b":{"type":"number"}},"required":["b"]}
-		]
-	}`)
-	got := sanitizeGeminiSchema(in)
-	gotStr := string(got)
-	if strings.Contains(gotStr, "allOf") {
-		t.Errorf("allOf not merged: %s", gotStr)
-	}
-	if !strings.Contains(gotStr, `"a"`) || !strings.Contains(gotStr, `"b"`) {
-		t.Errorf("merged properties missing a or b: %s", gotStr)
-	}
-	// Both `a` and `b` should end up in required.
-	if !strings.Contains(gotStr, `"a"`) || !strings.Contains(gotStr, `"b"`) {
-		t.Errorf("merged required missing: %s", gotStr)
+		})
 	}
 }
 

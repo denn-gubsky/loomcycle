@@ -14,7 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/codeauthor/stored"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 func TestDoctor_ReportsWhoMayAuthorCodeAndWhatIsStored(t *testing.T) {
@@ -50,7 +50,7 @@ func TestCodeAuthoring_CountsASQLiteStoreAndMakesNone(t *testing.T) {
 	if m, _ := os.ReadDir(dir); len(m) != 0 {
 		t.Fatalf("the check created %v", m)
 	}
-	st, err := sqlite.Open(filepath.Join(dir, "loomcycle.db"))
+	st, err := teststore.SQLite(t, filepath.Join(dir, "loomcycle.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestCodeAuthoring_CountsASQLiteStoreAndMakesNone(t *testing.T) {
 // doctor warns, and does not say an operator stored it.
 func TestCodeAuthoring_CodeFromBeforeTheUpgradeIsAWarning(t *testing.T) {
 	dir, ctx := t.TempDir(), context.Background()
-	st, err := sqlite.Open(filepath.Join(dir, "loomcycle.db"))
+	st, err := teststore.SQLite(t, filepath.Join(dir, "loomcycle.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

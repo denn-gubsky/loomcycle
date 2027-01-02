@@ -14,7 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/teamrun"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -58,7 +58,7 @@ func TestTeamWalk_ACutMemberFailsTheWalk(t *testing.T) {
 		"cutpartial": {Model: "stub-model", Tools: []string{}, SystemPrompt: "you are cut partial"},
 		"whole":      {Model: "stub-model", Tools: []string{}, SystemPrompt: "you are whole"},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "cut-walk.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "cut-walk.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

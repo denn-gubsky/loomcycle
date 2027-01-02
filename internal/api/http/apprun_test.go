@@ -22,7 +22,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -376,7 +376,7 @@ func TestRegistry_DeregistersAtLoopExitOnEveryRunPath(t *testing.T) {
 		},
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "apprun.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "apprun.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,7 +427,7 @@ func TestAppDefGrant_ReadsTheAgentsGrantAndWorkspace(t *testing.T) {
 		"removed": {Tools: []string{"*", "-Workspace"}, Workspace: &config.AgentWorkspace{App: app}},
 		"plain":   {Tools: []string{"Path"}},
 	}}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "def.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "def.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

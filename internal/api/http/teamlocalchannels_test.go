@@ -21,7 +21,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 	"github.com/denn-gubsky/loomcycle/internal/teamspec"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -114,7 +114,7 @@ func newChannelHarness(t *testing.T, agents map[string]config.AgentDef) *channel
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 8, MaxQueueDepth: 8},
 		Env:         config.Env{ChannelsLongPollCapMS: 200},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "lc.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "lc.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

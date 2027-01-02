@@ -21,7 +21,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -38,7 +38,7 @@ func routedServer(t *testing.T) (*Server, *httptest.Server, *recordingScriptedPr
 		"middle": {{Provider: "primary", Model: "model-a"}, {Provider: "secondary", Model: "model-b"}},
 	}
 	prov := &recordingScriptedProvider{defaultS: endTurn()}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "routing.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "routing.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

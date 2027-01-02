@@ -17,7 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/pause"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -75,7 +75,7 @@ func TestReplicaIDClash_RefusesNewRunsAndLetsInFlightFinish(t *testing.T) {
 	}
 	cfg.Env.AuthToken = ""
 	prov := &heldTurnProvider{started: make(chan struct{}, 1), release: make(chan struct{})}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "clash.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "clash.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

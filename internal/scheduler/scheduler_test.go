@@ -14,7 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // fakeRunner records every RunOnce call. Returns runErr unconditionally.
@@ -112,7 +112,7 @@ func (f *fakeMCP) Count() int {
 // the seeded def_id.
 func schedulerFixture(t *testing.T, def scheduleDef, nextRunAt time.Time) (*Scheduler, *fakeRunner, *fakeMCP, string, store.Store) {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -624,7 +624,7 @@ func TestScheduler_RecordResultSurvivesParentCancellation(t *testing.T) {
 // body in a schedule_run_state row + checks the sweeper records it as
 // failed without crashing.
 func TestScheduler_DecodeFailureRecordedAsFailed(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -666,7 +666,7 @@ func TestScheduler_TickFiresInParallel(t *testing.T) {
 	enabled := true
 	def := scheduleDef{Agent: "researcher", Schedule: "0 * * * *", Enabled: &enabled}
 
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -711,7 +711,7 @@ func TestScheduler_TickRespectsMaxConcurrentFires(t *testing.T) {
 	enabled := true
 	def := scheduleDef{Agent: "researcher", Schedule: "0 * * * *", Enabled: &enabled}
 
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -748,7 +748,7 @@ func TestScheduler_PanicInFireOneIsRecovered(t *testing.T) {
 	enabled := true
 	def := scheduleDef{Agent: "researcher", Schedule: "0 * * * *", Enabled: &enabled}
 
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -793,7 +793,7 @@ func TestScheduler_SlotClaimSuppressesDoubleFire(t *testing.T) {
 	enabled := true
 	def := scheduleDef{Agent: "researcher", Schedule: "0 * * * *", Enabled: &enabled}
 
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -868,7 +868,7 @@ func (s recordResultErrStore) ScheduleRunStateRecordResult(context.Context, stor
 // FAIL-BEFORE: with the dropped `_ =` the captured log is empty and this test
 // fails.
 func TestScheduler_RecordSkip_LogsDroppedResultWriteError(t *testing.T) {
-	real, err := sqlite.Open(":memory:")
+	real, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -890,7 +890,7 @@ func TestScheduler_RecordSkip_LogsDroppedResultWriteError(t *testing.T) {
 // TestScheduler_RecordFireFailure_LogsDroppedResultWriteError mirrors the above
 // for the recordFireFailure path (exp7 I3).
 func TestScheduler_RecordFireFailure_LogsDroppedResultWriteError(t *testing.T) {
-	real, err := sqlite.Open(":memory:")
+	real, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

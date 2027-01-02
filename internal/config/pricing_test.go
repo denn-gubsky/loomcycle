@@ -2,222 +2,133 @@ package config
 
 import (
 	"math"
+	"reflect"
 	"testing"
 )
 
 func approx(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 
-func TestPricing_Cost(t *testing.T) {
-	p := PricingConfig{
-		Currency: "USD",
-		Models: map[string]ModelPrice{
-			// $ per 1M tokens.
-			"anthropic/claude-opus-4-8": {Input: 15, Output: 75, CacheWrite: 18.75, CacheRead: 1.5},
-			"local/free-model":          {Input: 0, Output: 0, Currency: "EUR"},
-		},
-	}
+// priceTable has a price of every unit, a currency of its own beside the
+// table's default, and listed rows at zero.
+var priceTable = PricingConfig{Currency: "USD", Models: map[string]ModelPrice{
+	"anthropic/opus":  {Input: 15, Output: 75, CacheWrite: 18.75, CacheRead: 1.5}, // $ per 1M tokens
+	"anthropic/long":  {Input: 3, Output: 15, CacheWrite: 3.75, CacheWriteLong: 6, CacheRead: 0.3},
+	"openai/whisper":  {PerMinute: 0.006},
+	"openai/tts":      {PerMillionChars: 15},
+	"openai/all":      {Input: 2.5, PerMinute: 0.015, PerMillionChars: 12, Currency: "GBP"},
+	"openai/embed":    {Input: 0.02},
+	"gemini/embed":    {Input: 0.15, PerMillionChars: 0.04},
+	"local/free":      {Currency: "EUR"},
+	"local/perminute": {PerMinute: 0.5},
+}}
 
-	// Priced pair: cost = Σ(tokens × price)/1e6.
-	// 1000*15 + 500*75 + 200*18.75 + 100*1.5 = 15000+37500+3750+150 = 56400 /1e6.
-	cost, cur, ok := p.Cost("anthropic", "claude-opus-4-8", TokenCounts{Input: 1000, Output: 500, CacheWrite: 200, CacheRead: 100})
-	if !ok || cur != "USD" || !approx(cost, 0.0564) {
-		t.Errorf("priced = (%v, %q, %v), want (0.0564, USD, true)", cost, cur, ok)
+// Each unit bills at its own price only: tokens per million, audio per minute,
+// speech per million characters, an embedding by its tokens when the provider
+// reported them and else by its characters. A pair that is not listed is
+// unpriced (ok=false, no currency, a NULL cost), which is not the genuine zero
+// of a listed free model. A model's own currency overrides the table's.
+func TestPricing_EachUnitBillsAtItsOwnPrice(t *testing.T) {
+	const unpriced = ""
+	want := func(name string, cost float64, currency string) func(float64, string, bool) {
+		return func(gotCost float64, gotCurrency string, ok bool) {
+			t.Helper()
+			if ok != (currency != unpriced) || gotCurrency != currency || !approx(gotCost, cost) {
+				t.Errorf("%s = (%v, %q, %v), want (%v, %q)", name, gotCost, gotCurrency, ok, cost, currency)
+			}
+		}
 	}
+	// 1000*15 + 500*75 + 200*18.75 + 100*1.5 = 56400 / 1e6.
+	want("tokens", 0.0564, "USD")(priceTable.Cost("anthropic", "opus", TokenCounts{Input: 1000, Output: 500, CacheWrite: 200, CacheRead: 100}))
+	// Input, output, the 5-minute write, the long-TTL write and the cache read
+	// are disjoint buckets (RFC IL §3.1), each billed once:
+	// 1000*3 + 500*15 + (300-200)*3.75 + 200*6 + 4000*0.3 = 13275 / 1e6.
+	want("tokens, each cache bucket once", 0.013275, "USD")(priceTable.Cost("anthropic", "long", TokenCounts{Input: 1000, Output: 500, CacheWrite: 300, CacheWriteLong: 200, CacheRead: 4000}))
+	want("tokens of a model priced in every unit", 2.5, "GBP")(priceTable.Cost("openai", "all", TokenCounts{Input: 1_000_000}))
+	want("tokens, a listed free model", 0, "EUR")(priceTable.Cost("local", "free", TokenCounts{Input: 999, Output: 999}))
+	want("tokens, not listed", 0, unpriced)(priceTable.Cost("openai", "gpt-9", TokenCounts{Input: 100, Output: 100}))
 
-	// Unknown (provider, model) → unpriced: ok=false, empty currency (→ NULL cost).
-	if cost, cur, ok := p.Cost("openai", "gpt-9", TokenCounts{Input: 100, Output: 100}); ok || cur != "" || cost != 0 {
-		t.Errorf("unpriced = (%v, %q, %v), want (0, \"\", false)", cost, cur, ok)
-	}
+	want("90 s of audio", 0.009, "USD")(priceTable.CostSeconds("openai", "whisper", 90))
+	want("audio of a model priced in every unit", 0.015, "GBP")(priceTable.CostSeconds("openai", "all", 60))
+	want("audio, a listed free model", 0, "EUR")(priceTable.CostSeconds("local", "free", 600))
+	want("audio, not listed", 0, unpriced)(priceTable.CostSeconds("openai", "whisper-9", 60))
 
-	// Found pair, all-zero prices → a GENUINE zero cost (ok=true) with its own
-	// currency — distinct from unpriced.
-	if cost, cur, ok := p.Cost("local", "free-model", TokenCounts{Input: 999, Output: 999}); !ok || cur != "EUR" || cost != 0 {
-		t.Errorf("zero-priced = (%v, %q, %v), want (0, EUR, true)", cost, cur, ok)
-	}
+	want("4 380 characters", 0.0657, "USD")(priceTable.CostChars("openai", "tts", 4380))
+	want("characters of a model priced in every unit", 12, "GBP")(priceTable.CostChars("openai", "all", 1_000_000))
+	want("characters, a listed free model", 0, "EUR")(priceTable.CostChars("local", "free", 100000))
+	want("characters, priced only per minute", 0, "USD")(priceTable.CostChars("local", "perminute", 100000))
+	want("characters, not listed", 0, unpriced)(priceTable.CostChars("openai", "tts-9", 100))
 
-	// Empty table → everything unpriced.
-	if _, _, ok := (PricingConfig{}).Cost("anthropic", "claude-opus-4-8", TokenCounts{Input: 1, Output: 1}); ok {
-		t.Errorf("empty table must not price anything")
-	}
+	want("embedding by tokens", 0.02, "USD")(priceTable.CostEmbedding("openai", "embed", 1_000_000, true, 0))
+	// Unpriced, not free: there is no count, and no price for what there is.
+	want("embedding, no count, token price only", 0, unpriced)(priceTable.CostEmbedding("openai", "embed", 0, false, 5000))
+	want("embedding, no count, by characters", 0.08, "USD")(priceTable.CostEmbedding("gemini", "embed", 0, false, 2_000_000))
+	want("embedding, a listed free model", 0, "EUR")(priceTable.CostEmbedding("local", "free", 500, true, 2000))
+	want("embedding, not listed", 0, unpriced)(priceTable.CostEmbedding("x", "y", 10, true, 10))
 
-	// Per-model currency overrides the table default; absent → table default →
-	// "USD" fallback.
-	p2 := PricingConfig{Models: map[string]ModelPrice{"x/y": {Input: 1}}}
-	if _, cur, _ := p2.Cost("x", "y", TokenCounts{Input: 1_000_000}); cur != "USD" {
-		t.Errorf("currency fallback = %q, want USD", cur)
-	}
+	var empty PricingConfig
+	want("tokens, empty table", 0, unpriced)(empty.Cost("anthropic", "opus", TokenCounts{Input: 1}))
+	want("audio, empty table", 0, unpriced)(empty.CostSeconds("openai", "whisper", 60))
+	want("characters, empty table", 0, unpriced)(empty.CostChars("openai", "tts", 100))
 }
 
-// TestPricing_CostSecondsPerMinute — an audio row is priced per minute of
-// audio (seconds/60 × per_minute), with the same currency and unpriced
-// semantics as a token row.
-func TestPricing_CostSecondsPerMinute(t *testing.T) {
-	p := PricingConfig{
-		Currency: "USD",
-		Models: map[string]ModelPrice{
-			"openai/whisper-1":    {PerMinute: 0.006},
-			"speaches/large-v3":   {PerMinute: 0, Currency: "EUR"},
-			"openai/gpt-4o-audio": {Input: 2.5, PerMinute: 0.01, Currency: "GBP"},
-		},
-	}
-
-	// 90 s at $0.006/min = $0.009.
-	cost, cur, ok := p.CostSeconds("openai", "whisper-1", 90)
-	if !ok || cur != "USD" || !approx(cost, 0.009) {
-		t.Errorf("priced = (%v, %q, %v), want (0.009, USD, true)", cost, cur, ok)
-	}
-
-	// Per-model currency overrides the table default.
-	if cost, cur, ok := p.CostSeconds("openai", "gpt-4o-audio", 60); !ok || cur != "GBP" || !approx(cost, 0.01) {
-		t.Errorf("currency override = (%v, %q, %v), want (0.01, GBP, true)", cost, cur, ok)
-	}
-
-	// A listed self-hosted model at zero is a genuine zero cost, not unpriced.
-	if cost, cur, ok := p.CostSeconds("speaches", "large-v3", 600); !ok || cur != "EUR" || cost != 0 {
-		t.Errorf("zero-priced = (%v, %q, %v), want (0, EUR, true)", cost, cur, ok)
-	}
-
-	// Absent pair, and an empty table, are unpriced.
-	if cost, cur, ok := p.CostSeconds("openai", "whisper-9", 60); ok || cur != "" || cost != 0 {
-		t.Errorf("unpriced = (%v, %q, %v), want (0, \"\", false)", cost, cur, ok)
-	}
-	if _, _, ok := (PricingConfig{}).CostSeconds("openai", "whisper-1", 60); ok {
-		t.Error("empty table must not price anything")
-	}
-
-	// The token path ignores per_minute: a model priced for both bills tokens
-	// by the token prices only.
-	if cost, _, _ := p.Cost("openai", "gpt-4o-audio", TokenCounts{Input: 1_000_000}); !approx(cost, 2.5) {
-		t.Errorf("token cost = %v, want 2.5 (per_minute must not leak into Cost)", cost)
-	}
-}
-
-// TestPricing_PerMinuteReadFromYAML — the unit is read from the pricing block.
-func TestPricing_PerMinuteReadFromYAML(t *testing.T) {
-	cfg, err := LoadLayers(Layer{Name: "op", Data: []byte(`
-defaults: { provider: anthropic, model: x }
-pricing:
-  models:
-    "openai/whisper-1": { per_minute: 0.006 }
-`)})
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	if got := cfg.Pricing.Models["openai/whisper-1"].PerMinute; got != 0.006 {
-		t.Errorf("per_minute = %v, want 0.006", got)
-	}
-}
-
-// TestPricing_PerMillionChars — a text-to-speech row is priced per 1M input
-// characters (chars/1e6 × per_million_chars), with the same currency and
-// unpriced semantics as a token row.
-func TestPricing_PerMillionChars(t *testing.T) {
-	p := PricingConfig{
-		Currency: "USD",
-		Models: map[string]ModelPrice{
-			"openai/tts-1":             {PerMillionChars: 15},
-			"speech-local/piper-uk":    {Currency: "EUR"},
-			"openai/gpt-4o-mini-tts":   {Input: 0.6, PerMinute: 0.015, PerMillionChars: 12, Currency: "GBP"},
-			"phonon-local/phonon-31m":  {PerMinute: 0.5},
-			"untagged-currency/tts-hd": {PerMillionChars: 30},
-		},
-	}
-
-	// 4 380 characters at $15 per 1M = $0.0657.
-	cost, cur, ok := p.CostChars("openai", "tts-1", 4380)
-	if !ok || cur != "USD" || !approx(cost, 0.0657) {
-		t.Errorf("priced = (%v, %q, %v), want (0.0657, USD, true)", cost, cur, ok)
-	}
-
-	// Per-model currency overrides the table default.
-	if cost, cur, ok := p.CostChars("openai", "gpt-4o-mini-tts", 1_000_000); !ok || cur != "GBP" || !approx(cost, 12) {
-		t.Errorf("currency override = (%v, %q, %v), want (12, GBP, true)", cost, cur, ok)
-	}
-
-	// A listed self-hosted model with no per_million_chars is a genuine zero.
-	if cost, cur, ok := p.CostChars("speech-local", "piper-uk", 100000); !ok || cur != "EUR" || cost != 0 {
-		t.Errorf("zero-priced = (%v, %q, %v), want (0, EUR, true)", cost, cur, ok)
-	}
-	// A model priced only per minute costs nothing per character.
-	if cost, _, ok := p.CostChars("phonon-local", "phonon-31m", 100000); !ok || cost != 0 {
-		t.Errorf("per-minute-only by chars = (%v, %v), want (0, true)", cost, ok)
-	}
-
-	// Absent pair, and an empty table, are unpriced.
-	if cost, cur, ok := p.CostChars("openai", "tts-9", 100); ok || cur != "" || cost != 0 {
-		t.Errorf("unpriced = (%v, %q, %v), want (0, \"\", false)", cost, cur, ok)
-	}
-	if _, _, ok := (PricingConfig{}).CostChars("openai", "tts-1", 100); ok {
-		t.Error("empty table must not price anything")
-	}
-
-	// per_million_chars leaks into neither the token nor the seconds path.
-	if cost, _, _ := p.Cost("openai", "gpt-4o-mini-tts", TokenCounts{Input: 1_000_000}); !approx(cost, 0.6) {
-		t.Errorf("token cost = %v, want 0.6 (per_million_chars must not leak into Cost)", cost)
-	}
-	if cost, _, _ := p.CostSeconds("openai", "gpt-4o-mini-tts", 60); !approx(cost, 0.015) {
-		t.Errorf("seconds cost = %v, want 0.015 (per_million_chars must not leak into CostSeconds)", cost)
-	}
-}
-
-// TestPricing_CostCharsCurrencyMatchesCost — the three cost paths share one
-// lookup, so whatever currency Cost resolves for a pair, CostChars and
-// CostSeconds resolve the same (per-model, table default, then USD).
-func TestPricing_CostCharsCurrencyMatchesCost(t *testing.T) {
-	for _, p := range []PricingConfig{
-		{Models: map[string]ModelPrice{"a/b": {PerMillionChars: 1}}},
-		{Currency: "EUR", Models: map[string]ModelPrice{"a/b": {PerMillionChars: 1}}},
-		{Currency: "EUR", Models: map[string]ModelPrice{"a/b": {PerMillionChars: 1, Currency: "JPY"}}},
-		{Currency: "EUR"},
+// The cost paths share one lookup, so they agree on a pair's currency: the
+// model's own, then the table's, then USD.
+func TestPricing_CurrencyIsTheModelsThenTheTablesThenUSD(t *testing.T) {
+	for _, c := range []struct {
+		table PricingConfig
+		want  string
+	}{
+		{PricingConfig{Models: map[string]ModelPrice{"a/b": {PerMillionChars: 1}}}, "USD"},
+		{PricingConfig{Currency: "EUR", Models: map[string]ModelPrice{"a/b": {PerMillionChars: 1}}}, "EUR"},
+		{PricingConfig{Currency: "EUR", Models: map[string]ModelPrice{"a/b": {PerMillionChars: 1, Currency: "JPY"}}}, "JPY"},
+		{PricingConfig{Currency: "EUR"}, ""}, // not listed: unpriced
 	} {
-		_, want, wantOK := p.Cost("a", "b", TokenCounts{Input: 1})
-		_, got, gotOK := p.CostChars("a", "b", 1)
-		_, sec, secOK := p.CostSeconds("a", "b", 1)
-		if got != want || gotOK != wantOK || sec != want || secOK != wantOK {
-			t.Errorf("table %+v: Cost (%q, %v), CostChars (%q, %v), CostSeconds (%q, %v) — want all equal", p, want, wantOK, got, gotOK, sec, secOK)
+		_, tokens, _ := c.table.Cost("a", "b", TokenCounts{Input: 1})
+		_, chars, _ := c.table.CostChars("a", "b", 1)
+		_, seconds, _ := c.table.CostSeconds("a", "b", 1)
+		if tokens != c.want || chars != c.want || seconds != c.want {
+			t.Errorf("table %+v: Cost %q, CostChars %q, CostSeconds %q; want %q of each", c.table, tokens, chars, seconds, c.want)
 		}
 	}
 }
 
-// TestPricing_PerMillionCharsReadFromYAML — the unit is read from the pricing
-// block.
-func TestPricing_PerMillionCharsReadFromYAML(t *testing.T) {
-	cfg, err := LoadLayers(Layer{Name: "op", Data: []byte(`
-defaults: { provider: anthropic, model: x }
-pricing:
-  models:
-    "openai/tts-1": { per_million_chars: 15 }
-`)})
-	if err != nil {
-		t.Fatalf("load: %v", err)
+// TestPricing_CostFallsBackForUnpricedCacheBuckets: a model listed with no
+// cache prices bills a cache read and a cache write at its input price, and
+// a long write at the 5-minute write price, rather than for free.
+func TestPricing_CostFallsBackForUnpricedCacheBuckets(t *testing.T) {
+	cases := []struct {
+		name  string
+		price ModelPrice
+		want  float64
+	}{
+		// 100 read + 50 write (20 of it long) all at input 2: 150*2.
+		{"no cache prices", ModelPrice{Input: 2}, 300},
+		// read at input 2, writes at cache_write 4: 100*2 + 50*4.
+		{"no read price", ModelPrice{Input: 2, CacheWrite: 4}, 400},
+		// read 0.5, 30 short at 4, 20 long at the short price 4.
+		{"no long-write price", ModelPrice{Input: 2, CacheWrite: 4, CacheRead: 0.5}, 250},
+		// read 0.5, 30 short at input 2, 20 long at 8.
+		{"long only", ModelPrice{Input: 2, CacheWriteLong: 8, CacheRead: 0.5}, 270},
 	}
-	if got := cfg.Pricing.Models["openai/tts-1"].PerMillionChars; got != 15 {
-		t.Errorf("per_million_chars = %v, want 15", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := PricingConfig{Models: map[string]ModelPrice{"x/m": tc.price}}
+			cost, _, _ := p.Cost("x", "m", TokenCounts{CacheRead: 100, CacheWrite: 50, CacheWriteLong: 20})
+			if !approx(cost, tc.want/1e6) {
+				t.Errorf("cost = %v, want %v", cost, tc.want/1e6)
+			}
+		})
 	}
 }
 
-// TestPricing_CostEmbedding — an embedder call is priced by its tokens when
-// the provider reported them, else by its characters when the pair has a
-// per-character price, and is unpriced (not free) when it has neither.
-func TestPricing_CostEmbedding(t *testing.T) {
-	p := PricingConfig{Currency: "USD", Models: map[string]ModelPrice{
-		"openai/text-embedding-3-small": {Input: 0.02},
-		"gemini/gemini-embedding-001":   {Input: 0.15, PerMillionChars: 0.04},
-		"ollama-local/nomic":            {},
-	}}
-	if c, cur, ok := p.CostEmbedding("openai", "text-embedding-3-small", 1_000_000, true, 0); !ok || cur != "USD" || !approx(c, 0.02) {
-		t.Errorf("by tokens = (%v, %q, %v), want (0.02, USD, true)", c, cur, ok)
-	}
-	if c, cur, ok := p.CostEmbedding("openai", "text-embedding-3-small", 0, false, 5000); ok || cur != "" || c != 0 {
-		t.Errorf("no count, token price only = (%v, %q, %v), want unpriced", c, cur, ok)
-	}
-	if c, _, ok := p.CostEmbedding("gemini", "gemini-embedding-001", 0, false, 2_000_000); !ok || !approx(c, 0.08) {
-		t.Errorf("no count, per-char price = (%v, %v), want (0.08, true)", c, ok)
-	}
-	if c, _, ok := p.CostEmbedding("ollama-local", "nomic", 500, true, 2000); !ok || c != 0 {
-		t.Errorf("listed free model = (%v, %v), want a genuine zero", c, ok)
-	}
-	if _, _, ok := p.CostEmbedding("x", "y", 10, true, 10); ok {
-		t.Errorf("an unlisted pair must be unpriced")
+func TestPricing_EveryUnitIsReadFromYAML(t *testing.T) {
+	got := mustLoadYAML(t, yamlDefaults+`
+pricing:
+  models:
+    "a/b": { input: 3, output: 15, cache_write: 3.75, cache_write_long: 6, cache_read: 0.3, per_minute: 0.006, per_million_chars: 15, currency: EUR }
+`).Pricing.Models["a/b"]
+	want := ModelPrice{Input: 3, Output: 15, CacheWrite: 3.75, CacheWriteLong: 6, CacheRead: 0.3, PerMinute: 0.006, PerMillionChars: 15, Currency: "EUR"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("price = %+v, want %+v", got, want)
 	}
 }

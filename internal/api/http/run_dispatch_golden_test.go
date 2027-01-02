@@ -38,7 +38,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -181,7 +181,7 @@ func newGoldenServer(t *testing.T, o goldenOpts) *goldenServer {
 		cfg.Env.AuthToken = goldenAdminBearer
 		cfg.Env.OperatorTokenPepper = testTokenPepper
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "golden.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "golden.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

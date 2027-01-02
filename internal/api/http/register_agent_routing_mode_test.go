@@ -16,19 +16,19 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	loommcp "github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 )
 
-func newRegisterAgentFixture(t *testing.T) (*Server, *config.Config, *storesqlite.Store) {
+func newRegisterAgentFixture(t *testing.T) (*Server, *config.Config, teststore.Store) {
 	t.Helper()
 	cfg := &config.Config{
 		Defaults:    config.Defaults{Provider: "stub", Model: "stub-model"},
 		Agents:      map[string]config.AgentDef{},
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "dyn.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "dyn.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

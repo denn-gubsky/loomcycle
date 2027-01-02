@@ -9,7 +9,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // channelGetErrStore embeds a real store but forces ChannelGet to fail with a
@@ -28,7 +28,7 @@ func (s channelGetErrStore) ChannelGet(context.Context, string, string) (store.C
 // a spurious channel_not_declared denial (the old code did `if err == nil`).
 // FAIL-BEFORE: with the swallow, the returned error wraps ErrChannelNotDeclared.
 func TestRequireChannelDeclared_PropagatesStoreError(t *testing.T) {
-	real, err := sqlite.Open(":memory:")
+	real, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestRequireChannelDeclared_PropagatesStoreError(t *testing.T) {
 // MaxMessages/DefaultTTL), a yaml channel resolves without touching the store,
 // and an unknown name reports ErrChannelNotDeclared.
 func TestRequireChannelDeclared_PointLookupResolvesAndNotFound(t *testing.T) {
-	real, err := sqlite.Open(":memory:")
+	real, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

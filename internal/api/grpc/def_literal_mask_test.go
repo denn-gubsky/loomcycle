@@ -9,7 +9,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 	loommcp "github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 )
@@ -34,7 +34,7 @@ func (c *literalDefConnector) HookDef(ctx context.Context, in json.RawMessage) (
 // The gRPC RPCs answer a literal header to nobody, as the HTTP routes do.
 func TestLiteralDef_NobodyReadsALiteralHeaderOverGRPC(t *testing.T) {
 	const literal = "dummy-literal-value-1"
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

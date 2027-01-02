@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -86,7 +86,7 @@ func newDetachHarness(t *testing.T, gateOn bool) *detachHarness {
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
 	cfg.Env.OperatorKeyRestriction = gateOn
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "detach.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "detach.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
