@@ -870,7 +870,8 @@ A team may count its walks in a **walk group**, with a top-level field beside
 "walk_limit": {"group": "dev"}
 ```
 
-An operator makes the group and sets its `max_running` (`PUT /v1/_walk_groups`).
+An operator makes the group and sets its `max_running` (`PUT /v1/_walk_groups`, or the MCP tool
+`walk_group`).
 Every walk of every team of the tenant that names the group counts, however it
 was started, so several teams can share one limit. The version that is promoted
 decides the group: running an older version does not leave it.

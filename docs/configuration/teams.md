@@ -264,7 +264,14 @@ walk_limit: {group: dev}
 |---|---|
 | `GET /v1/_walk_groups` | the tenant's groups, each with `max_running` and its `running` and `queued` walks now; any member reads it |
 | `PUT /v1/_walk_groups` | `{"name", "max_running"}` creates or changes one; an operator's |
-| `DELETE /v1/_walk_groups?name=dev` | removes one; `409` while a team uses it or a walk is in it |
+| `DELETE /v1/_walk_groups?name=dev` | removes one; `409 walk_group_in_use` while a walk of it runs or waits |
+
+The same three calls are the MCP tool `walk_group` (`op`: `list`, `set`,
+`delete`), the gRPC RPC `WalkGroup`, and `listWalkGroups` / `setWalkGroup` /
+`deleteWalkGroup` in the TypeScript client (`list_walk_groups` and so on in
+Python). An agent inside a run has no tool for it. In the Web UI the groups are
+on the Limits page, and a waiting walk says its place in the queue and can be
+cancelled.
 
 A team that names a group its tenant does not have does not start
 (`409 walk_group_not_found`), and `op=verify` lists it.
