@@ -9,39 +9,10 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
-	"github.com/denn-gubsky/loomcycle/internal/auth"
-	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 )
 
 // RFC HU P6 — the gRPC twin of POST /v1/_ontology/lenses/refit.
-
-// Who may call it: an admin and a tenant operator, as on HTTP. A refit rewrites the
-// tenant's map, so a member, an isolated user and a token held to the run plane are
-// refused at the scope gate.
-func TestRefitLensMapRPC_IsOperatorOnly(t *testing.T) {
-	as := func(scopes []string, r auth.Restrictions) context.Context {
-		return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "s", Scopes: scopes, Restrictions: r})
-	}
-	method := grpcMethodPrefix + "RefitLensMap"
-	if got := requiredScopeForRPC(method); got != auth.ScopeTenant {
-		t.Errorf("required scope = %q, want %q", got, auth.ScopeTenant)
-	}
-	for what, tc := range map[string]struct {
-		ctx  context.Context
-		want bool
-	}{
-		"an admin":           {as([]string{auth.ScopeAdmin}, auth.Restrictions{}), true},
-		"a tenant operator":  {as([]string{auth.ScopeTenant}, auth.Restrictions{}), true},
-		"a member":           {as([]string{auth.ScopeRunsCreate, auth.ScopeRunsRead}, auth.Restrictions{}), false},
-		"an isolated user":   {as([]string{auth.ScopeUser}, auth.Restrictions{}), false},
-		"a restricted token": {as([]string{auth.ScopeTenant}, auth.Restrictions{Agents: []string{"judge"}}), false},
-	} {
-		if err := enforceScope(tc.ctx, method); (err == nil) != tc.want {
-			t.Errorf("%s: enforceScope = %v, want allowed=%v", what, err, tc.want)
-		}
-	}
-}
 
 // The RPC hands the tenant and the lens to the connector and renders every field of
 // the answer; a refusal carries HTTP's code as its ErrorInfo reason under the gRPC

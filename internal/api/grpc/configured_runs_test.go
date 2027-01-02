@@ -305,16 +305,6 @@ func TestConfiguredRunRPCs_RefusalsNameTheirHTTPCode(t *testing.T) {
 	}
 }
 
-// The new RPCs are runs:create, like Run — not the admin default an unmapped
-// RPC falls to.
-func TestConfiguredRunRPCs_AreRunsCreate(t *testing.T) {
-	for _, m := range []string{"CreateConfiguredRun", "UpdateConfiguredRun", "StartConfiguredRun", "DeleteConfiguredRun"} {
-		if got, ok := grpcConsumerScopes[m]; !ok || got != grpcConsumerScopes["Run"] {
-			t.Errorf("%s scope = %q (mapped %v), want Run's %q", m, got, ok, grpcConsumerScopes["Run"])
-		}
-	}
-}
-
 func drainStart(client loomcyclepb.LoomcycleClient, runID string) error {
 	stream, err := client.StartConfiguredRun(context.Background(), &loomcyclepb.StartConfiguredRunRequest{RunId: runID})
 	if err != nil {

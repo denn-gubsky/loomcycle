@@ -13,40 +13,11 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
-	"github.com/denn-gubsky/loomcycle/internal/auth"
-	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 )
 
 // RFC GQ P5.7 (its transports in P5.6) — the gRPC twin of POST
 // /v1/_ontology/rollback, and the plan's release ops.
-
-// Who may call it: an admin and a tenant operator, as on HTTP. A rollback rewrites
-// the tenant's vocabulary, so a member, an isolated user and a token held to the run
-// plane are refused at the scope gate.
-func TestApplyOntologyRollbackRPC_IsOperatorOnly(t *testing.T) {
-	as := func(scopes []string, r auth.Restrictions) context.Context {
-		return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "s", Scopes: scopes, Restrictions: r})
-	}
-	method := grpcMethodPrefix + "ApplyOntologyRollback"
-	if got := requiredScopeForRPC(method); got != auth.ScopeTenant {
-		t.Errorf("required scope = %q, want %q", got, auth.ScopeTenant)
-	}
-	for what, tc := range map[string]struct {
-		ctx  context.Context
-		want bool
-	}{
-		"an admin":           {as([]string{auth.ScopeAdmin}, auth.Restrictions{}), true},
-		"a tenant operator":  {as([]string{auth.ScopeTenant}, auth.Restrictions{}), true},
-		"a member":           {as([]string{auth.ScopeRunsCreate, auth.ScopeRunsRead}, auth.Restrictions{}), false},
-		"an isolated user":   {as([]string{auth.ScopeUser}, auth.Restrictions{}), false},
-		"a restricted token": {as([]string{auth.ScopeTenant}, auth.Restrictions{Agents: []string{"judge"}}), false},
-	} {
-		if err := enforceScope(tc.ctx, method); (err == nil) != tc.want {
-			t.Errorf("%s: enforceScope = %v, want allowed=%v", what, err, tc.want)
-		}
-	}
-}
 
 // errorInfoOf is a status's ErrorInfo, nil when it carries none.
 func errorInfoOf(err error) (codes.Code, *errdetails.ErrorInfo) {

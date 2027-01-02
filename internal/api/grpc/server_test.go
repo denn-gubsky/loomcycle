@@ -184,26 +184,6 @@ func TestGetAgent_Found(t *testing.T) {
 	}
 }
 
-func TestGetAgent_NotFound(t *testing.T) {
-	client, _, _, cleanup := startTestServer(t, "")
-	defer cleanup()
-
-	_, err := client.GetAgent(context.Background(), &loomcyclepb.GetAgentRequest{AgentId: "a_nope"})
-	if status.Code(err) != codes.NotFound {
-		t.Errorf("code=%s, want NotFound", status.Code(err))
-	}
-}
-
-func TestGetAgent_InvalidIdent(t *testing.T) {
-	client, _, _, cleanup := startTestServer(t, "")
-	defer cleanup()
-
-	_, err := client.GetAgent(context.Background(), &loomcyclepb.GetAgentRequest{AgentId: "bad ident with spaces"})
-	if status.Code(err) != codes.InvalidArgument {
-		t.Errorf("code=%s, want InvalidArgument", status.Code(err))
-	}
-}
-
 // ---- CancelAgent ----
 
 func TestCancelAgent_Live(t *testing.T) {
@@ -267,13 +247,41 @@ func TestCancelAgent_AlreadyTerminated(t *testing.T) {
 	}
 }
 
-func TestCancelAgent_NotFound(t *testing.T) {
+// ---- Lookups of something that is not there ----
+
+func TestRunLookups_UnknownIsNotFoundAndMalformedIsInvalid(t *testing.T) {
 	client, _, _, cleanup := startTestServer(t, "")
 	defer cleanup()
+	ctx := context.Background()
 
-	_, err := client.CancelAgent(context.Background(), &loomcyclepb.CancelAgentRequest{AgentId: "a_nope"})
-	if status.Code(err) != codes.NotFound {
-		t.Errorf("code=%s, want NotFound", status.Code(err))
+	get := func(id string) error {
+		_, err := client.GetAgent(ctx, &loomcyclepb.GetAgentRequest{AgentId: id})
+		return err
+	}
+	stop := func(id string) error {
+		_, err := client.CancelAgent(ctx, &loomcyclepb.CancelAgentRequest{AgentId: id})
+		return err
+	}
+	transcript := func(id string) error {
+		_, err := client.GetTranscript(ctx, &loomcyclepb.GetTranscriptRequest{SessionId: id})
+		return err
+	}
+	for _, tc := range []struct {
+		name string
+		call func(id string) error
+		id   string
+		want codes.Code
+	}{
+		{"GetAgent, unknown", get, "a_nope", codes.NotFound},
+		{"GetAgent, malformed", get, "bad ident with spaces", codes.InvalidArgument},
+		{"CancelAgent, unknown", stop, "a_nope", codes.NotFound},
+		{"CancelAgent, malformed", stop, "bad ident with spaces", codes.InvalidArgument},
+		{"GetTranscript, unknown", transcript, "s_nope", codes.NotFound},
+		{"GetTranscript, no id", transcript, "", codes.InvalidArgument},
+	} {
+		if err := tc.call(tc.id); status.Code(err) != tc.want {
+			t.Errorf("%s: %v, want %s", tc.name, err, tc.want)
+		}
 	}
 }
 
@@ -344,26 +352,6 @@ func TestGetTranscript(t *testing.T) {
 		if resp.Events[i].Seq <= resp.Events[i-1].Seq {
 			t.Errorf("seq not ascending at %d", i)
 		}
-	}
-}
-
-func TestGetTranscript_UnknownSession(t *testing.T) {
-	client, _, _, cleanup := startTestServer(t, "")
-	defer cleanup()
-
-	_, err := client.GetTranscript(context.Background(), &loomcyclepb.GetTranscriptRequest{SessionId: "s_nope"})
-	if status.Code(err) != codes.NotFound {
-		t.Errorf("code=%s, want NotFound", status.Code(err))
-	}
-}
-
-func TestGetTranscript_EmptySessionID(t *testing.T) {
-	client, _, _, cleanup := startTestServer(t, "")
-	defer cleanup()
-
-	_, err := client.GetTranscript(context.Background(), &loomcyclepb.GetTranscriptRequest{SessionId: ""})
-	if status.Code(err) != codes.InvalidArgument {
-		t.Errorf("code=%s, want InvalidArgument", status.Code(err))
 	}
 }
 
