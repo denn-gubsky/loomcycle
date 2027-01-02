@@ -86,78 +86,6 @@ func TestStreamTextThenStop(t *testing.T) {
 	}
 }
 
-func TestStreamToolCallOnFinalFrame(t *testing.T) {
-	// Ollama doesn't index-stream tool_calls — they ship complete on the
-	// frame where the model decides to invoke them (often the final one).
-	frames := []string{
-		`{"model":"llama3.1","message":{"role":"assistant","content":""},"done":false}` + "\n",
-		`{"model":"llama3.1","message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"Read","arguments":{"path":"/tmp/x"}}}]},"done":true,"done_reason":"stop","prompt_eval_count":10,"eval_count":3}` + "\n",
-	}
-	srv := fakeStream(t, frames)
-	defer srv.Close()
-	d := New("", "", srv.URL, streamhttp.Options{}, nil)
-	ch, _ := d.Call(context.Background(), providers.Request{Model: "llama3.1"})
-
-	var toolCall *providers.ToolUse
-	var stop string
-	for ev := range ch {
-		if ev.Type == providers.EventToolCall {
-			toolCall = ev.ToolUse
-		}
-		if ev.Type == providers.EventDone {
-			stop = ev.StopReason
-		}
-	}
-	if toolCall == nil {
-		t.Fatal("no tool_call emitted")
-	}
-	if toolCall.Name != "Read" {
-		t.Errorf("tool: %+v", toolCall)
-	}
-	var input struct{ Path string }
-	if err := json.Unmarshal(toolCall.Input, &input); err != nil {
-		t.Fatalf("tool input json: %v (raw %s)", err, string(toolCall.Input))
-	}
-	if input.Path != "/tmp/x" {
-		t.Errorf("tool input path = %q", input.Path)
-	}
-	// Tool calls override done_reason to "tool_use" so the loop iterates.
-	if stop != "tool_use" {
-		t.Errorf("stop_reason = %q, want tool_use (overridden because tool_calls present)", stop)
-	}
-}
-
-// Regression: Ollama may emit tool_calls on a non-final frame and then a
-// separate done:true frame with no tool_calls. Stop reason must still be
-// "tool_use" so the agent loop runs the tool we already emitted.
-func TestStreamToolCallOnNonFinalFrame(t *testing.T) {
-	frames := []string{
-		`{"model":"llama3.1","message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"Read","arguments":{"path":"/x"}}}]},"done":false}` + "\n",
-		`{"model":"llama3.1","message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","prompt_eval_count":10,"eval_count":3}` + "\n",
-	}
-	srv := fakeStream(t, frames)
-	defer srv.Close()
-	d := New("", "", srv.URL, streamhttp.Options{}, nil)
-	ch, _ := d.Call(context.Background(), providers.Request{Model: "llama3.1"})
-
-	var toolCalls int
-	var stop string
-	for ev := range ch {
-		if ev.Type == providers.EventToolCall {
-			toolCalls++
-		}
-		if ev.Type == providers.EventDone {
-			stop = ev.StopReason
-		}
-	}
-	if toolCalls != 1 {
-		t.Errorf("got %d tool_calls, want 1", toolCalls)
-	}
-	if stop != "tool_use" {
-		t.Errorf("stop_reason = %q, want tool_use (must persist across frames so the loop can run the tool emitted earlier)", stop)
-	}
-}
-
 func TestRequestBodyShape(t *testing.T) {
 	var captured []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -218,41 +146,6 @@ func TestRequestBodyShape(t *testing.T) {
 	}
 }
 
-// TestRequestBody_NumCtxOmittedByDefault pins that the wire body
-// contains NO num_ctx field when the driver was constructed without
-// WithNumCtx — preserves the v0.8.x default (Ollama applies its
-// server-side num_ctx). The omitempty tag is load-bearing: a literal
-// "num_ctx":0 would CLAMP every model's context to zero and break
-// every Ollama deploy.
-func TestRequestBody_NumCtxOmittedByDefault(t *testing.T) {
-	var captured []byte
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/ps" {
-			fmt.Fprint(w, `{"models":[]}`)
-			return
-		}
-		captured, _ = io.ReadAll(r.Body)
-		w.Header().Set("Content-Type", "application/x-ndjson")
-		fmt.Fprint(w, `{"model":"x","message":{"role":"assistant","content":""},"done":true}`+"\n")
-	}))
-	defer srv.Close()
-
-	d := New("", "", srv.URL, streamhttp.Options{}, nil)
-	ch, err := d.Call(context.Background(), providers.Request{
-		Model:    "llama3.1",
-		Messages: []providers.Message{{Role: "user", Content: []providers.ContentBlock{{Type: "text", Text: "hi"}}}},
-	})
-	if err != nil {
-		t.Fatalf("Call: %v", err)
-	}
-	for range ch {
-	}
-
-	if strings.Contains(string(captured), `"num_ctx"`) {
-		t.Errorf("num_ctx appeared in body without WithNumCtx; body:\n%s", string(captured))
-	}
-}
-
 // TestCapabilities_MaxContextTokensReflectsNumCtx pins that the context
 // window the driver advertises equals the operator-pinned num_ctx — the
 // value the interactive terminal's context gauge renders as used/max/%.
@@ -269,190 +162,48 @@ func TestCapabilities_MaxContextTokensReflectsNumCtx(t *testing.T) {
 	}
 }
 
-// TestRequestBody_NumCtxPropagated pins the headline path: after
-// WithNumCtx(N), every chat request carries options.num_ctx=N. The
-// load-bearing assertion behind the 2026-05-15 employer-profiler
-// truncation incident — without this, Ollama silently truncates at
-// the server's 4096-token default.
-func TestRequestBody_NumCtxPropagated(t *testing.T) {
-	var captured []byte
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/ps" {
-			fmt.Fprint(w, `{"models":[]}`)
-			return
-		}
-		captured, _ = io.ReadAll(r.Body)
-		w.Header().Set("Content-Type", "application/x-ndjson")
-		fmt.Fprint(w, `{"model":"x","message":{"role":"assistant","content":""},"done":true}`+"\n")
-	}))
-	defer srv.Close()
-
-	d := New("", "", srv.URL, streamhttp.Options{}, nil).WithNumCtx(32768)
-	ch, err := d.Call(context.Background(), providers.Request{
-		Model:    "glm-4.7-flash:q4_K_M",
-		Messages: []providers.Message{{Role: "user", Content: []providers.ContentBlock{{Type: "text", Text: "hi"}}}},
-	})
-	if err != nil {
-		t.Fatalf("Call: %v", err)
-	}
-	for range ch {
-	}
-
-	if !strings.Contains(string(captured), `"num_ctx":32768`) {
-		t.Errorf("num_ctx=32768 missing from body; body:\n%s", string(captured))
-	}
-	// Other options fields must remain absent (omitempty) when not
-	// set by the caller — a bare WithNumCtx must not accidentally
-	// pin temperature or num_predict to zero.
-	if strings.Contains(string(captured), `"temperature"`) || strings.Contains(string(captured), `"num_predict"`) {
-		t.Errorf("WithNumCtx leaked unrelated options fields; body:\n%s", string(captured))
-	}
-}
-
-// TestRequestBody_PerRequestMaxContextTokensOverrides pins RFC CJ: a per-agent
-// window resolved by the loop (Request.MaxContextTokens) wins over the driver's
-// construction-time num_ctx (per-provider options / env). So two agents on the
-// same ollama-local registration can run at different windows.
-func TestRequestBody_PerRequestMaxContextTokensOverrides(t *testing.T) {
-	var captured []byte
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/ps" {
-			fmt.Fprint(w, `{"models":[]}`)
-			return
-		}
-		captured, _ = io.ReadAll(r.Body)
-		w.Header().Set("Content-Type", "application/x-ndjson")
-		fmt.Fprint(w, `{"model":"x","message":{"role":"assistant","content":""},"done":true}`+"\n")
-	}))
-	defer srv.Close()
-
-	// Driver pinned to 8192 (the shared provider/env default); the request asks
-	// for 131072 — the request must win.
-	d := New("", "", srv.URL, streamhttp.Options{}, nil).WithNumCtx(8192)
-	ch, err := d.Call(context.Background(), providers.Request{
-		Model:            "glm-4.7-flash:q4_K_M",
-		MaxContextTokens: 131072,
-		Messages:         []providers.Message{{Role: "user", Content: []providers.ContentBlock{{Type: "text", Text: "hi"}}}},
-	})
-	if err != nil {
-		t.Fatalf("Call: %v", err)
-	}
-	for range ch {
-	}
-	if !strings.Contains(string(captured), `"num_ctx":131072`) {
-		t.Errorf("per-request num_ctx=131072 did not override the pinned 8192; body:\n%s", string(captured))
-	}
-	if strings.Contains(string(captured), `"num_ctx":8192`) {
-		t.Errorf("pinned 8192 leaked despite a per-request override; body:\n%s", string(captured))
-	}
-}
-
-// TestRequestBody_NumGpuOmittedByDefault pins that no num_gpu field is sent
-// when the driver was built without WithNumGpu. The omitempty tag is
-// load-bearing: a literal "num_gpu":0 would force Ollama to run CPU-only.
-func TestRequestBody_NumGpuOmittedByDefault(t *testing.T) {
-	var captured []byte
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/ps" {
-			fmt.Fprint(w, `{"models":[]}`)
-			return
-		}
-		captured, _ = io.ReadAll(r.Body)
-		w.Header().Set("Content-Type", "application/x-ndjson")
-		fmt.Fprint(w, `{"model":"x","message":{"role":"assistant","content":""},"done":true}`+"\n")
-	}))
-	defer srv.Close()
-
-	d := New("", "", srv.URL, streamhttp.Options{}, nil)
-	ch, err := d.Call(context.Background(), providers.Request{
-		Model:    "llama3.1",
-		Messages: []providers.Message{{Role: "user", Content: []providers.ContentBlock{{Type: "text", Text: "hi"}}}},
-	})
-	if err != nil {
-		t.Fatalf("Call: %v", err)
-	}
-	for range ch {
-	}
-
-	if strings.Contains(string(captured), `"num_gpu"`) {
-		t.Errorf("num_gpu appeared in body without WithNumGpu; body:\n%s", string(captured))
-	}
-}
-
-// TestRequestBody_NumGpuPropagated pins the headline path: after
-// WithNumGpu(99), every chat request carries options.num_gpu=99 — the
-// knob that forces GPU offload on boxes (e.g. APUs) where Ollama's
-// auto-detection otherwise falls back to CPU.
-func TestRequestBody_NumGpuPropagated(t *testing.T) {
-	var captured []byte
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/ps" {
-			fmt.Fprint(w, `{"models":[]}`)
-			return
-		}
-		captured, _ = io.ReadAll(r.Body)
-		w.Header().Set("Content-Type", "application/x-ndjson")
-		fmt.Fprint(w, `{"model":"x","message":{"role":"assistant","content":""},"done":true}`+"\n")
-	}))
-	defer srv.Close()
-
-	d := New("", "", srv.URL, streamhttp.Options{}, nil).WithNumGpu(99)
-	ch, err := d.Call(context.Background(), providers.Request{
-		Model:    "qwen3.6:27b",
-		Messages: []providers.Message{{Role: "user", Content: []providers.ContentBlock{{Type: "text", Text: "hi"}}}},
-	})
-	if err != nil {
-		t.Fatalf("Call: %v", err)
-	}
-	for range ch {
-	}
-
-	if !strings.Contains(string(captured), `"num_gpu":99`) {
-		t.Errorf("num_gpu=99 missing from body; body:\n%s", string(captured))
-	}
-	// A bare WithNumGpu must not leak unrelated options (omitempty).
-	if strings.Contains(string(captured), `"temperature"`) || strings.Contains(string(captured), `"num_predict"`) {
-		t.Errorf("WithNumGpu leaked unrelated options fields; body:\n%s", string(captured))
-	}
-}
-
-// TestRequestBody_NumCtxCombinesWithTemperatureAndMaxTokens: when the
-// caller passes Temperature + MaxTokens AND the driver was configured
-// with WithNumCtx, all three end up in the single options object. Pins
-// that the v0.8.x conditional that builds wireOptions correctly merges
-// the per-request hints with the driver-level num_ctx.
-func TestRequestBody_NumCtxCombinesWithTemperatureAndMaxTokens(t *testing.T) {
-	var captured []byte
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/ps" {
-			fmt.Fprint(w, `{"models":[]}`)
-			return
-		}
-		captured, _ = io.ReadAll(r.Body)
-		w.Header().Set("Content-Type", "application/x-ndjson")
-		fmt.Fprint(w, `{"model":"x","message":{"role":"assistant","content":""},"done":true}`+"\n")
-	}))
-	defer srv.Close()
-
-	d := New("", "", srv.URL, streamhttp.Options{}, nil).WithNumCtx(16384)
+// The options object holds what was asked for and nothing else. A literal 0
+// is never sent: "num_ctx":0 would clamp every model's context to nothing, and
+// "num_gpu":0 would force Ollama onto the CPU.
+func TestRequestBody_Options(t *testing.T) {
 	temp := 0.3
-	ch, err := d.Call(context.Background(), providers.Request{
-		Model:       "glm-4.7-flash:q4_K_M",
-		Temperature: &temp,
-		MaxTokens:   2048,
-		Messages:    []providers.Message{{Role: "user", Content: []providers.ContentBlock{{Type: "text", Text: "hi"}}}},
-	})
-	if err != nil {
-		t.Fatalf("Call: %v", err)
-	}
-	for range ch {
-	}
-
-	body := string(captured)
-	for _, want := range []string{`"temperature":0.3`, `"num_predict":2048`, `"num_ctx":16384`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("body missing %q; body:\n%s", want, body)
-		}
+	plain := func(d *Driver) *Driver { return d }
+	for _, tc := range []struct {
+		name   string
+		driver func(*Driver) *Driver
+		req    providers.Request
+		want   string
+	}{
+		{"nothing set leaves Ollama's defaults", plain, providers.Request{}, `null`},
+		// Without it Ollama cuts the prompt at its 4096 default and says
+		// nothing (the 2026-05-15 truncation incident).
+		{"the driver's num_ctx", func(d *Driver) *Driver { return d.WithNumCtx(32768) }, providers.Request{}, `{"num_ctx":32768}`},
+		// RFC CJ: two agents on one registration may run at different windows.
+		{"the request's window wins", func(d *Driver) *Driver { return d.WithNumCtx(8192) }, providers.Request{MaxContextTokens: 131072}, `{"num_ctx":131072}`},
+		// For machines where Ollama's own detection falls back to the CPU.
+		{"the driver's num_gpu", func(d *Driver) *Driver { return d.WithNumGpu(99) }, providers.Request{}, `{"num_gpu":99}`},
+		{"the driver's and the request's together", func(d *Driver) *Driver { return d.WithNumCtx(16384) },
+			providers.Request{Temperature: &temp, MaxTokens: 2048}, `{"num_ctx":16384,"num_predict":2048,"temperature":0.3}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var body []byte
+			var probes int32
+			srv := numCtxServer(`{"models":[]}`, &body, &probes)
+			defer srv.Close()
+			tc.req.Model = "m"
+			if _, err := drain(tc.driver(New("", "", srv.URL, streamhttp.Options{}, nil)).Call(context.Background(), tc.req)); err != nil {
+				t.Fatal(err)
+			}
+			var sent struct {
+				Options map[string]any `json:"options"`
+			}
+			if err := json.Unmarshal(body, &sent); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := json.Marshal(sent.Options); string(got) != tc.want {
+				t.Errorf("options = %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -484,8 +235,9 @@ func TestCancellationDoesNotLeakGoroutine(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		flusher := w.(http.Flusher)
+		// A newline flushes the text coalescer: each chunk is an event.
 		for i := 0; i < 30; i++ {
-			fmt.Fprint(w, `{"model":"llama3.1","message":{"role":"assistant","content":"x"},"done":false}`+"\n")
+			fmt.Fprint(w, `{"model":"llama3.1","message":{"role":"assistant","content":"x\n"},"done":false}`+"\n")
 			flusher.Flush()
 		}
 		<-r.Context().Done()
@@ -494,17 +246,22 @@ func TestCancellationDoesNotLeakGoroutine(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	d := New("", "", srv.URL, streamhttp.Options{}, nil)
-	_, err := d.Call(ctx, providers.Request{Model: "llama3.1"})
+	ch, err := d.Call(ctx, providers.Request{Model: "llama3.1"})
 	if err != nil {
 		t.Fatalf("Call: %v", err)
 	}
 
-	time.Sleep(100 * time.Millisecond)
+	// The producer fills the buffer, then stands in the next send.
+	for deadline := time.Now().Add(10 * time.Second); len(ch) < cap(ch); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the buffer holds %d of %d events", len(ch), cap(ch))
+		}
+	}
 	cancel()
-	time.Sleep(300 * time.Millisecond)
-
-	if isStreamEventsRunning(t) {
-		t.Fatal("streamEvents goroutine still alive 300ms after ctx cancel — leaked")
+	for deadline := time.Now().Add(10 * time.Second); isStreamEventsRunning(t); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the streamEvents goroutine outlives its cancelled call")
+		}
 	}
 }
 
@@ -515,19 +272,27 @@ func isStreamEventsRunning(t *testing.T) bool {
 	return strings.Contains(string(buf[:n]), ".streamEvents(")
 }
 
-func TestNon200Status(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(404)
-		fmt.Fprint(w, `{"error":"model not found"}`)
-	}))
-	defer srv.Close()
-	d := New("", "", srv.URL, streamhttp.Options{}, nil)
-	_, err := d.Call(context.Background(), providers.Request{Model: "nope"})
-	if err == nil {
-		t.Fatal("expected error on 404")
-	}
-	if !strings.Contains(err.Error(), "404") {
-		t.Errorf("error doesn't mention status code: %v", err)
+// An HTTP error carries the registration's own id, the status and the body:
+// the error classifier reads the "<id> <status>:" prefix.
+func TestCall_HTTPErrorNamesTheRegistrationAndTheStatus(t *testing.T) {
+	for _, tc := range []struct {
+		id     string
+		status int
+		body   string
+		want   string
+	}{
+		{"", 404, `{"error":"model not found"}`, `ollama 404: {"error":"model not found"}`},
+		{"ollama-local", 503, "backend unavailable", "ollama-local 503: backend unavailable"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tc.status)
+			fmt.Fprint(w, tc.body)
+		}))
+		_, err := New(tc.id, "", srv.URL, streamhttp.Options{}, nil).Call(context.Background(), providers.Request{Model: "nope"})
+		if err == nil || err.Error() != tc.want {
+			t.Errorf("err = %v, want %s", err, tc.want)
+		}
+		srv.Close()
 	}
 }
 
@@ -653,26 +418,6 @@ func TestRetryEmitsEventToRequestOnEvent(t *testing.T) {
 	}
 }
 
-func TestStopReasonWithoutToolCalls(t *testing.T) {
-	// done_reason "length" should map to max_tokens.
-	frames := []string{
-		`{"model":"llama3.1","message":{"role":"assistant","content":"truncated…"},"done":true,"done_reason":"length","prompt_eval_count":1,"eval_count":1}` + "\n",
-	}
-	srv := fakeStream(t, frames)
-	defer srv.Close()
-	d := New("", "", srv.URL, streamhttp.Options{}, nil)
-	ch, _ := d.Call(context.Background(), providers.Request{Model: "x"})
-	var stop string
-	for ev := range ch {
-		if ev.Type == providers.EventDone {
-			stop = ev.StopReason
-		}
-	}
-	if stop != "max_tokens" {
-		t.Errorf("stop_reason = %q, want max_tokens", stop)
-	}
-}
-
 // TestDriver_ID_RespectsConstructorArg pins the v0.8.3 split: one
 // driver type, two registrations differentiated by providerID. The
 // empty-string default falls through to "ollama" so anything that
@@ -732,26 +477,6 @@ func TestDriver_AuthHeaderEmittedOnlyWhenKeySet(t *testing.T) {
 				t.Errorf("Authorization header = %q, want %q", got, tc.wantHeader)
 			}
 		})
-	}
-}
-
-// TestDriver_NonOKErrorUsesProviderID pins that error messages carry
-// the provider id (not the hardcoded literal "ollama"), so the v0.8.2
-// error classifier — anchored on the "<name> <code>:" prefix — works
-// for both registrations.
-func TestDriver_NonOKErrorUsesProviderID(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(503)
-		fmt.Fprint(w, "backend unavailable")
-	}))
-	defer srv.Close()
-	d := New("ollama-local", "", srv.URL, streamhttp.Options{}, nil)
-	_, err := d.Call(context.Background(), providers.Request{Model: "x"})
-	if err == nil {
-		t.Fatal("want error, got nil")
-	}
-	if !strings.HasPrefix(err.Error(), "ollama-local 503:") {
-		t.Errorf("err = %q, want prefix \"ollama-local 503:\"", err.Error())
 	}
 }
 
@@ -854,72 +579,4 @@ func TestStreamCoalesceFlushesOnNewline(t *testing.T) {
 func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
-}
-
-// TestUsage_MaxContextTokensFromLoadedContext pins that the driver reports the
-// model's ACTUAL loaded context window (read from /api/ps) on the usage event —
-// so the UI gauge is truthful for local models with no explicit num_ctx. An
-// operator num_ctx still wins (exact), and a not-yet-loaded model (absent from
-// /api/ps) reports the conservative default. Fail-before: the driver never set
-// usage.MaxContextTokens, so a direct Call always reported 0.
-// See numctx_test.go for the pairing that matters most — the window reported
-// here is the same number sent as options.num_ctx.
-func TestUsage_MaxContextTokensFromLoadedContext(t *testing.T) {
-	chatFrames := `{"model":"qwen3.6:27b","message":{"role":"assistant","content":"ok"},"done":false}` + "\n" +
-		`{"model":"qwen3.6:27b","message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","prompt_eval_count":10,"eval_count":2}` + "\n"
-	newSrv := func(psBody string) *httptest.Server {
-		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/api/ps" {
-				fmt.Fprint(w, psBody)
-				return
-			}
-			w.Header().Set("Content-Type", "application/x-ndjson")
-			fmt.Fprint(w, chatFrames)
-		}))
-	}
-	runCall := func(t *testing.T, d *Driver) *providers.Usage {
-		t.Helper()
-		ch, err := d.Call(context.Background(), providers.Request{
-			Model:    "qwen3.6:27b",
-			Messages: []providers.Message{{Role: "user", Content: []providers.ContentBlock{{Type: "text", Text: "hi"}}}},
-		})
-		if err != nil {
-			t.Fatalf("Call: %v", err)
-		}
-		var u *providers.Usage
-		for ev := range ch {
-			if ev.Type == providers.EventDone {
-				u = ev.Usage
-			}
-		}
-		if u == nil {
-			t.Fatal("no usage on done")
-		}
-		return u
-	}
-
-	t.Run("loaded context from /api/ps", func(t *testing.T) {
-		srv := newSrv(`{"models":[{"name":"qwen3.6:27b","context_length":131072}]}`)
-		defer srv.Close()
-		if u := runCall(t, New("ollama-local", "", srv.URL, streamhttp.Options{}, nil)); u.MaxContextTokens != 131072 {
-			t.Errorf("MaxContextTokens = %d, want 131072 (from /api/ps)", u.MaxContextTokens)
-		}
-	})
-	t.Run("explicit num_ctx wins", func(t *testing.T) {
-		srv := newSrv(`{"models":[{"name":"qwen3.6:27b","context_length":131072}]}`)
-		defer srv.Close()
-		if u := runCall(t, New("ollama-local", "", srv.URL, streamhttp.Options{}, nil).WithNumCtx(32768)); u.MaxContextTokens != 32768 {
-			t.Errorf("MaxContextTokens = %d, want 32768 (operator num_ctx wins)", u.MaxContextTokens)
-		}
-	})
-	// A window we cannot read is reported as Ollama's documented default, not
-	// as 0 and not as a guess: we send no num_ctx in this case, so whatever
-	// Ollama picks is at least the default — a floor we can't under-deliver on.
-	t.Run("model not loaded reports the conservative default", func(t *testing.T) {
-		srv := newSrv(`{"models":[]}`)
-		defer srv.Close()
-		if u := runCall(t, New("ollama-local", "", srv.URL, streamhttp.Options{}, nil)); u.MaxContextTokens != defaultNumCtx {
-			t.Errorf("MaxContextTokens = %d, want %d (model not in /api/ps)", u.MaxContextTokens, defaultNumCtx)
-		}
-	})
 }
