@@ -99,6 +99,22 @@ func grantsIDTokenWrite(job, workflow any) bool {
 	return false
 }
 
+// grantsPublishWrite: the job's own token can create a release or push a
+// package. As with id-token, a job-level block replaces the workflow's.
+func grantsPublishWrite(job, workflow any) bool {
+	perms := job
+	if perms == nil {
+		perms = workflow
+	}
+	switch p := perms.(type) {
+	case string:
+		return p == "write-all"
+	case map[string]any:
+		return p["contents"] == "write" || p["packages"] == "write"
+	}
+	return false
+}
+
 var secretRef = regexp.MustCompile(`secrets\.([A-Za-z_][A-Za-z0-9_]*)`)
 
 func publishSecrets(n yaml.Node) []string {
@@ -127,9 +143,10 @@ func environmentName(env any) string {
 }
 
 // TestPublishJobs_EveryOneDeclaresTheReleaseEnvironment: a job that reads a
-// publish secret (Docker Hub, the Homebrew tap) or can mint an OIDC token
-// (npm and PyPI trusted publishing, cosign, build attestations) publishes in
-// the project's name, so it runs in the `release` environment. Outside it, a
+// publish secret (Docker Hub, the Homebrew tap), can mint an OIDC token
+// (npm and PyPI trusted publishing, cosign, build attestations) or can create a
+// release or push a package with its own token publishes in the project's name,
+// so it runs in the `release` environment. Outside it, a
 // write account can push a workflow on a new branch that reads the secrets,
 // or a tag on an unreviewed commit that publishes from it.
 func TestPublishJobs_EveryOneDeclaresTheReleaseEnvironment(t *testing.T) {
@@ -138,13 +155,14 @@ func TestPublishJobs_EveryOneDeclaresTheReleaseEnvironment(t *testing.T) {
 		for id, job := range wf.Jobs {
 			secrets := publishSecrets(job.node)
 			oidc := grantsIDTokenWrite(job.Permissions, wf.Permissions)
-			if len(secrets) == 0 && !oidc {
+			write := grantsPublishWrite(job.Permissions, wf.Permissions)
+			if len(secrets) == 0 && !oidc && !write {
 				continue
 			}
 			publishing++
 			if got := environmentName(job.Environment); got != releaseEnvironment {
-				t.Errorf("%s: job %q (secrets %v, id-token write %v) runs in environment %q; want %q",
-					wf.path, id, secrets, oidc, got, releaseEnvironment)
+				t.Errorf("%s: job %q (secrets %v, id-token write %v, contents or packages write %v) runs in environment %q; want %q",
+					wf.path, id, secrets, oidc, write, got, releaseEnvironment)
 			}
 		}
 	}
