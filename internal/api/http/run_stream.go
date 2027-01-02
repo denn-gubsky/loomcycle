@@ -80,7 +80,7 @@ func defaultRunTailTiming() runTailTiming {
 //     against its optimistic echo (web/src/hooks/useRunStream.ts).
 func runEventToFrame(ev store.Event) (providers.Event, bool) {
 	switch ev.Type {
-	case "system_prompt", string(providers.EventPromptSnapshot),
+	case "system_prompt", string(providers.EventPromptSnapshot), string(providers.EventTurnReasoning),
 		rowChannelListen, rowChannelUnlisten, rowChannelInput, rowWorkspaceNote:
 		// Store-only records: the live emitter persists them and never
 		// forwards them, so a replay must not either. A channel delivery

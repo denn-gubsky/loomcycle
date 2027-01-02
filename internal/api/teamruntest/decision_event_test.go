@@ -206,6 +206,39 @@ func TestDecisionEvent_IsReadFromTheWalksRunAfterItHasEnded(t *testing.T) {
 	}
 	wantTriageDecision(t, inTranscript[0])
 
+	// The walk's steps carry it too, on the step that started no run.
+	resp, err = http.Get(e.ts.URL + "/v1/walks/" + runID + "/steps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	var steps struct {
+		Steps []struct {
+			State, Edge, Next string
+			Visit             int
+			Decision          any
+			Members           []any
+		}
+	}
+	if err := json.Unmarshal(raw, &steps); err != nil {
+		t.Fatalf("steps = %d: %s", resp.StatusCode, raw)
+	}
+	decided := 0
+	for _, s := range steps.Steps {
+		if s.Decision == nil {
+			continue
+		}
+		decided++
+		if len(s.Members) != 0 {
+			t.Errorf("the decision step lists members: %v", s.Members)
+		}
+		wantTriageDecision(t, map[string]any{"state": s.State, "visit": float64(s.Visit), "edge": s.Edge, "next": s.Next, "answer": s.Decision})
+	}
+	if decided != 1 {
+		t.Errorf("%d steps carry a decision, want 1: %s", decided, raw)
+	}
+
 	// The desk's own run names the visit after the decision's, so the two
 	// sort in the order the walk made them.
 	resp, err = http.Get(e.ts.URL + "/v1/runs?walk_id=" + runID)

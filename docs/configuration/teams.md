@@ -522,6 +522,43 @@ walks with more than 500 of them, or a failed read), so there may be more waits:
 `count` of 0 it means "not known". A walk started inside another shows its own pause on the
 outer walk's row too, and its members' waits on its own row only.
 
+**What happened at each step.** `GET /v1/walks/{walk_id}/steps` reads a walk's steps in
+the order they ended, while it runs and after it has ended:
+
+```json
+{"walk_id": "r_43…", "status": "completed", "terminal": "done", "recorded": "full",
+ "steps": [
+   {"state": "review", "visit": 4, "handler": "agent", "agent": "reviewer", "outcome": "done",
+    "edge": "conditional:changes", "next": "develop", "started_at": "…", "ended_at": "…",
+    "members": [{"run_id": "r_51…", "agent": "reviewer", "status": "completed",
+                 "answer": "The migration has no down step…", "answer_truncated": false}]}],
+ "next_cursor": ""}
+```
+
+| `outcome` | Meaning |
+|---|---|
+| `done` | the state ran and the walk took `edge` to `next`. `cancelled_run` is set when a cancelled run took the `cancelled` transition |
+| `failed` | the state failed, with `error` |
+| `cancelled` | the walk was cancelled while the state ran |
+| `skipped` | the state's own limit was used up, so it did not run. There is no `visit` |
+| `running`, `unfinished` | the state has no recorded end: it still runs, or its server died or could not write |
+
+- `limit` (`state` or `transition`) says a used-up limit sent the walk to `next`, or ended it
+  when there is no `next`.
+- `members` are the runs the walk started for that visit, oldest first, not the runs those
+  started. At most 100 are listed, then `members_truncated` is set. States such as `vars`,
+  `channel` and `decision` start none; a `decision` step has its answer as `decision`.
+- `recorded` is `full`, `partial` (a step is `unfinished`), or `none`: the walk ran on a
+  server that kept no steps.
+- An answer is cut at 16 KiB. The whole text is in the member's run.
+- `limit=` is 1 to 200 steps, 50 by default. A page ends earlier when its texts reach 1 MiB.
+  Pass `next_cursor` as `cursor=` for the next one.
+- Who may read it is who may read the walk. A colleague whom a rule shows the walk gets the
+  steps and their labels, marked `content: "withheld"`, without answers and error texts.
+
+Each step is also a `team_step` event on the walk's run, for a client that follows its
+stream. The event has the same fields, without members and answers.
+
 **Watch them live.** `GET /v1/walks/stream` sends every change of the matching walks as
 server-sent events: each walk's own run, and the runs in it.
 

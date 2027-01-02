@@ -65,14 +65,9 @@ export function payloadPretty(payload: unknown): string {
   }
 }
 
-// pageInfo is the pager's view of an offset into total events.
-export function pageInfo(offset: number, total: number, size = PAGE_SIZE) {
-  return {
-    page: Math.floor(offset / size) + 1,
-    pages: Math.max(1, Math.ceil(total / size)),
-    hasPrev: offset > 0,
-    hasNext: offset + size < total,
-  };
+// pageCount is how many pages total events fill, at least one.
+export function pageCount(total: number, size = PAGE_SIZE): number {
+  return Math.max(1, Math.ceil(total / size));
 }
 
 // toRFC3339 turns an <input type="datetime-local"> value (local "YYYY-MM-DDTHH:MM")

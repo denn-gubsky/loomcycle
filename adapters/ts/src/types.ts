@@ -127,6 +127,9 @@ export type EventType =
   // On a team walk's own run: the state it enters, which round that is and how
   // much of each loop limit is used (`AgentEvent.team_progress`).
   | "team_progress"
+  // On a team walk's own run: how one step ended, with the transition taken
+  // and where it led (`AgentEvent.team_step`).
+  | "team_step"
   // RFC BH: the operator stopped THIS turn (the run itself continues, and an
   // interactive run parks).
   | "turn_cancelled"
@@ -157,6 +160,9 @@ export type EventType =
   // The prompt a run's first model call received (RFC DI). A transcript
   // record read via getRunPrompt; never sent on the live stream.
   | "prompt_snapshot"
+  // Which model wrote a turn's reasoning (its `thinking` events), and the
+  // provider's seal. A transcript record; never sent on the live stream.
+  | "turn_reasoning"
   // Run admission: `queued` = the run was accepted but waits for a run slot
   // (its user already has its cap of runs active, or every slot is taken);
   // `admitted` = it got its slot and is starting. A running run that lent its
@@ -361,6 +367,18 @@ export interface RunConfigResponse {
   /** The model the run last resolved to, as recorded on the run row. */
   model: string;
   config: RunConfigRecord;
+}
+
+/** Payload on a `turn_reasoning` transcript event. */
+export interface TurnReasoningInfo {
+  provider: string;
+  model: string;
+  /** The provider's seal on the reasoning; absent where it has none. */
+  signature?: string;
+  /** The length, in bytes, of the reasoning as the model wrote it. */
+  bytes: number;
+  /** A secret was masked out of the stored reasoning. */
+  masked?: boolean;
 }
 
 /** Payload on a `prompt_snapshot` transcript event (RFC DI): the system blocks
@@ -746,6 +764,33 @@ export interface TeamRunLimits {
   /** State id to its cap. */
   states?: Record<string, number>;
   transitions?: { from: string; on: string; max_takes: number }[];
+}
+
+/** How one step of a team walk ended (the `team_step` payload), recorded on
+ *  the walk's own run. It holds no answer: that is in the member's run, the
+ *  one whose `parent_context.state_visit` is `visit`. */
+export interface TeamStepInfo {
+  state: string;
+  /** Absent for a `skipped` step, whose handler did not run. */
+  visit?: number;
+  /** The state's kind: `agent`, `parallel`, `decision`, … */
+  handler: string;
+  agent?: string;
+  /** `skipped`: the state's own limit was used up. */
+  outcome: "done" | "failed" | "cancelled" | "skipped";
+  /** The transition taken; only for `done`. */
+  edge?: string;
+  /** Where the walk went; absent where it ended. */
+  next?: string;
+  /** The used-up limit that sent the walk to `next`, or ended it. */
+  limit?: "state" | "transition";
+  /** The run whose cancel took the `cancelled` transition. */
+  cancelled_run?: string;
+  /** Why a `failed` step failed. */
+  error?: string;
+  /** RFC 3339, UTC. */
+  started_at: string;
+  ended_at: string;
 }
 
 /** One visit of a team walk to a `decision` state (the `team_decision`
@@ -1547,6 +1592,8 @@ export interface AgentEvent {
   team_decision?: TeamDecisionInfo;
   /** Payload on `event: team_progress`, on the WALK's run. */
   team_progress?: TeamProgressInfo;
+  /** Payload on `event: team_step`, on the WALK's run. */
+  team_step?: TeamStepInfo;
   /** Set on `event: override` frames — what the operator changed, and from
    *  what to what. */
   override?: OverrideInfo;
@@ -1600,6 +1647,8 @@ export interface AgentEvent {
   spawn_child?: SpawnChildInfo;
   /** Payload on `prompt_snapshot` (transcript only). */
   prompt_snapshot?: RunPromptSnapshot;
+  /** Payload on `turn_reasoning` (transcript only). */
+  turn_reasoning?: TurnReasoningInfo;
   /** The assistant turn's accumulated reasoning trace, on `done`. Empty for
    *  non-thinking models. */
   reasoning?: string;
@@ -7939,7 +7988,11 @@ export type HistoryToolInput = {
   include_archived?: boolean;
   /** list/search: max chats per page (default 50, cap 500). */
   limit?: number;
-  /** list/search: pagination offset. */
+  /** list/search: read the next page — the previous page's `next_cursor`, with
+   *  the same filters. Not with `offset`. */
+  cursor?: string;
+  /** list/search: rows to skip. Prefer `cursor`: it stays fast on a long list
+   *  and is not shifted by new chats. */
   offset?: number;
   /** get: "markdown" renders the transcript as Markdown instead of events. */
   format?: string;

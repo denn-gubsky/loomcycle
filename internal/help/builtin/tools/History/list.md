@@ -1,6 +1,6 @@
 ---
 name: History/list
-description: "History op=list — the chats in one scope, pinned first then most recent, with filters and offset paging."
+description: "History op=list — the chats in one scope, pinned first then most recent, with filters and paging."
 ---
 `list` returns the chats in one scope, **pinned first, then most recent**, a
 page at a time. Each row carries the chat's labels and its token, cost and
@@ -22,20 +22,24 @@ leaving it out means `self`, which is usually not granted.
 - `include_internal` — `true` includes chats served by the runtime's own
   maintenance agents (hidden by default).
 - `limit` — chats per page (default 10 inside a run, 50 otherwise; at most 500).
-- `offset` — rows to skip, for the next page.
+- `cursor` — the previous page's `next_cursor`, for the next page; keep the same
+  filters. Not with `offset`.
+- `offset` — rows to skip; the older way to page. New chats shift it.
 
 ## Returns
 
-`{scope, chats: [...], total, limit, offset, has_more}`, plus `next_offset`
-when there are more chats: pass it as `offset` to read the next page. Each chat has `session_id`,
+`{scope, chats: [...], total, limit, offset, has_more}`, plus `next_cursor`
+(and `next_offset`) when there are more chats: pass it as `cursor` to read the
+next page. A page read with a cursor has no `total` and no `offset`. Each chat has `session_id`,
 `tenant_id`, `agent`, `user_id`, `created_at`, `last_activity`, `run_count`,
 `input_tokens`, `output_tokens`, `cost`, `status`, and when set `title`,
 `description`, `tags`, `pinned`, `archived`, `summary`. `total` counts every
-matching chat, not just this page; `limit` is the page size actually applied.
+matching chat, not just this page, up to 10,000; at that point
+`total_capped: true` says that there are more. `limit` is the page size actually applied.
 
 Inside a run a page also fits your context: it can hold fewer chats than
 `limit`, and then has `truncated: true` and a `note` — read on with
-`next_offset`. A chat whose text alone is too big has it cut.
+`next_cursor`. A chat whose text alone is too big has it cut.
 
 ## Errors
 
@@ -58,7 +62,8 @@ Your own most recent chats, 20 at a time:
 ```
 
 ```json result
-{"scope": "user", "total": 57, "limit": 20, "offset": 0, "chats": [
+{"scope": "user", "total": 57, "limit": 20, "offset": 0, "has_more": true, "next_offset": 20,
+ "next_cursor": "chat_0_18d7c8a2f1b3c000_9c1f0b7e2d", "chats": [
   {"session_id": "b4407b522dc11495d3de371311db17f0", "agent": "chat", "title": "Q3 budget review",
    "pinned": true, "run_count": 3, "input_tokens": 18230, "output_tokens": 2411, "cost": 0.041,
    "status": "completed", "last_activity": "2026-09-22T14:03:11Z", "created_at": "2026-09-20T09:12:40Z"}]}
@@ -67,7 +72,7 @@ Your own most recent chats, 20 at a time:
 The next page of that listing:
 
 ```json
-{"op": "list", "scope": "user", "limit": 20, "offset": 20}
+{"op": "list", "scope": "user", "limit": 20, "cursor": "chat_0_18d7c8a2f1b3c000_9c1f0b7e2d"}
 ```
 
 Tagged chats from September, including archived ones:
