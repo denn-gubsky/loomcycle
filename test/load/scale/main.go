@@ -36,6 +36,8 @@ type options struct {
 	turnMax  time.Duration
 	maxTTFT  time.Duration
 	maxGap   time.Duration
+	seedDocs int
+	fleet
 }
 
 func parseFlags() options {
@@ -57,6 +59,9 @@ func parseFlags() options {
 	flag.DurationVar(&o.turnMax, "turn-timeout", 3*time.Minute, "a turn that takes longer has failed; a frozen server then ends the test instead of holding it")
 	flag.DurationVar(&o.maxTTFT, "max-ttft-p95", 250*time.Millisecond, "pass: time added to the first token, 95th percentile")
 	flag.DurationVar(&o.maxGap, "max-gap-p99", 100*time.Millisecond, "pass: time added between tokens, 99th percentile")
+	flag.IntVar(&o.seedDocs, "seed-documents", 0, "write a document for each of this many of the seeded users, and do nothing else; needs an admin's bearer")
+	flag.IntVar(&o.users, "users", 10000, "with --seed-documents: the seeder's --users")
+	flag.IntVar(&o.tenants, "tenants", 20, "with --seed-documents: the seeder's --tenants")
 	flag.Parse()
 	for _, b := range strings.Split(bases, ",") {
 		if b = strings.TrimRight(strings.TrimSpace(b), "/"); b != "" {
@@ -65,6 +70,10 @@ func parseFlags() options {
 	}
 	if len(o.bases) == 0 || o.token == "" || o.runs < 1 || o.fanout < 0 || o.docs < 0 || o.fanout+o.docs > 100 || o.sample <= 0 {
 		fmt.Fprintln(os.Stderr, "scale: needs --base-url, --token, --runs >= 1, --sample > 0, and --fanout + --docs within 100")
+		os.Exit(2)
+	}
+	if err := o.check(); o.seedDocs > 0 && (err != nil || o.seedDocs > o.users) {
+		fmt.Fprintf(os.Stderr, "scale: --seed-documents must be within --users (%v)\n", err)
 		os.Exit(2)
 	}
 	if o.out == "" {
@@ -195,9 +204,24 @@ func (l *load) arrive(ctx context.Context, wg *sync.WaitGroup, n int, work func(
 }
 
 func main() {
-	o := parseFlags()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
+	if len(os.Args) > 1 && os.Args[1] == "seed" {
+		if err := runSeed(ctx, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "scale:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	o := parseFlags()
+	if o.seedDocs > 0 {
+		if err := seedDocuments(ctx, newClient(o.token), o.bases, o.fleet, o.seedDocs); err != nil {
+			fmt.Fprintln(os.Stderr, "scale:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("%d users have a document\n", o.seedDocs)
+		return
+	}
 	l := &load{o: o, client: newClient(o.token), byAgent: map[string]int{}, errs: map[string]int{}}
 	rep := report{Started: time.Now().UTC(), Options: map[string]any{
 		"replicas": len(o.bases), "runs": o.runs, "duration": o.duration.String(), "fanout_pct": o.fanout,
