@@ -552,6 +552,9 @@ func (s *Server) runSubscribedTeam(ctx context.Context, sub teamSubscription) er
 	defer stopLimit()
 	batch := &subscribedBatch{source: sub.Source}
 	res, err := s.TeamDef(context.WithValue(walkCtx, ctxKeySubscribedBatch{}, batch), input)
+	if (err != nil || res.IsError) && errors.Is(context.Cause(walkCtx), errSubscribedWalkTooOld) {
+		s.countWalkLimit(walkCtx, sub, batch)
+	}
 	if err != nil {
 		s.subBackoff.record(sub.DefID, err)
 		return err

@@ -898,14 +898,32 @@ on a subscribed source becomes a wave of agent runs. Arrive at it deliberately.
   past its Starter, or with `ack: after_read`, has acknowledged the message, so
   it is not run again. Answer within a day, or set `interactive_ttl_seconds`.
 
-  ⚠️ **Nothing counts these repeats.** A message whose walk reaches the limit
-  every time is run again about once a day, billed each time, until the message is
-  acknowledged or removed, or you retire the team. A message expires only if it
-  was published with a TTL: the default is none, and one delivered by a webhook
-  has none even when its channel sets `default_ttl`. Retiring the team stops later
-  walks, not the one already running: cancel that one too. The backoff does not
-  stop the repeats: it is at most 10 minutes, and each replica keeps its own, so
-  in a cluster another replica may start the walk sooner.
+  **The third time, the message is acknowledged instead.** When three walks of a
+  team over one message were ended by the limit, the message leaves the queue
+  without a result and is not run again. The number is fixed, and the count is
+  kept in the database, per team and message, so a restart or another replica does
+  not lose it. Only the limit counts: a walk that was cancelled or failed, or that
+  a shutdown ended, adds nothing and clears nothing. Acknowledging or removing the
+  message, or deleting the team or the channel, clears the count; promoting
+  another version of the team does not. In a wave of several messages each has its
+  own count, and one that came later keeps the walks it has left. With
+  `ack: after_read` nothing is counted: the message is acknowledged before the
+  wave runs.
+
+  You see it in three places: a warning in the log, an
+  [audit record](audit-trail.md) `team_message_stopped` with the team, the
+  channel, the message's id and the number of walks (never its content), and an
+  alarm `team_walk_stopped`, which an admin sees as a banner in the Web UI and at
+  `GET /v1/_authguard` and gets [by email](auth-guard.md#alarms-by-email) when
+  that is set up. To run the message again, find out why its walks take a day,
+  then publish its content anew: the old message stays readable on the channel,
+  for example with the MCP tool `peek_channel` (the channel's `scope`, no
+  `from_cursor`), until its TTL ends or the channel's `max_messages` pushes it
+  out.
+
+  To stop the repeats sooner, acknowledge the message yourself or retire the
+  team. Retiring stops later walks, not the one already running: cancel that one
+  too. The backoff does not stop the repeats: it is at most 10 minutes.
 - **Each walk pins a database connection until it ends** in a cluster without
   `cluster.session_lock: lease`, so 4 walks hold 4. Their members' runs pin none,
   but need connections from the same pool to record their work: a small
