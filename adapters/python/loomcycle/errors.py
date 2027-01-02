@@ -68,6 +68,9 @@ class LoomcycleError(Exception):
 #                                     could not be read, so the run was refused
 #   volume_unavailable (UNAVAILABLE)  a volume the agent binds could not be
 #                                     read, so the run was refused
+#   run_queued (FAILED_PRECONDITION)  a message, retune, turn cancel or
+#                                     compaction sent to a run that has not
+#                                     started yet; nothing was applied
 #   tier_unavailable, pin_unavailable no provider for the tier/pin is up right now
 #   call_failed (UNAVAILABLE)         a decision-model call did not complete
 #   timeout (DEADLINE_EXCEEDED)       a decision-model call did not answer in time
@@ -76,6 +79,7 @@ _TRANSIENT_REASONS = frozenset(
         "runtime_paused",
         "model_config_unavailable",
         "volume_unavailable",
+        "run_queued",
         "tier_unavailable",
         "pin_unavailable",
         "call_failed",

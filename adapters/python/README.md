@@ -383,7 +383,7 @@ Every method translates gRPC error codes to typed Python exceptions:
 | `NOT_FOUND` (with session in msg) | `SessionNotFoundError` |
 | `NOT_FOUND` (otherwise — agent ctx) | `AgentNotFoundError` |
 | `FAILED_PRECONDITION` (session busy) | `SessionBusyError` |
-| `FAILED_PRECONDITION` (other) | `LoomcycleError` |
+| `FAILED_PRECONDITION` (other) | `LoomcycleError` (`retryable` when `.reason` is `run_queued`) |
 | `ALREADY_EXISTS` | `AgentIDInUseError` |
 | `RESOURCE_EXHAUSTED` (snapshot) | `SnapshotTooLargeError` (v0.8.18) |
 | `RESOURCE_EXHAUSTED` (other) | `BackpressureError` (`retryable` unless `.reason` is `token_limit_exceeded` or it is the configured-run cap) |
@@ -444,6 +444,9 @@ for a refusal that clears on its own:
   `pin_unavailable` (the operator paused the runtime; the stored model
   configuration or a volume of the agent could not be read; no provider in the
   tier is up right now);
+- a `LoomcycleError` whose `.reason` is `run_queued` (`FAILED_PRECONDITION`:
+  the run you steered, retuned, stopped or compacted has not started yet, and
+  nothing was applied);
 - a `decide()` refusal whose `.reason` is `call_failed` (`UnavailableError`:
   the decision-model call did not complete) or `timeout` (`LoomcycleError`
   from `DEADLINE_EXCEEDED`: it did not answer in time).

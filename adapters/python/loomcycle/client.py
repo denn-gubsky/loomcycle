@@ -4176,7 +4176,10 @@ class LoomcycleClient:
         finished, a message is refused as not in flight (NotFound) rather
         than accepted and never read. Returns
         ``{run_id, delivered}``. An unknown / cross-tenant run_id maps to
-        :class:`AgentNotFoundError` (NotFound); a full steer queue to
+        :class:`AgentNotFoundError` (NotFound); a run that is queued or
+        still starting to a :class:`LoomcycleError` with
+        ``reason == "run_queued"`` (``retryable``: nothing was delivered, send
+        it again once the run has started); a full steer queue to
         :class:`BackpressureError` (ResourceExhausted). The injected source
         is server-stamped (``"api"``), never sent from here.
 
@@ -4431,7 +4434,8 @@ class LoomcycleClient:
         removes the forcing. Returns ``{run_id, retuned}``. An unknown or
         cross-tenant run_id maps to :class:`AgentNotFoundError` (NotFound) —
         the same answer for both, so the gate is not an existence oracle —
-        and supplying no override at all is an ``InvalidArgumentError``."""
+        a run that has not started to a :class:`LoomcycleError` with
+        ``reason == "run_queued"`` (``retryable``), and supplying no override at all is an ``InvalidArgumentError``."""
         req = pb.RetuneRunRequest(
             run_id=run_id,
             model=model,
