@@ -244,12 +244,7 @@ func verifySignatureCounted(a config.WebhookAuth, secrets []string, body []byte,
 		// CompareBearer hashes both sides to a fixed length before the
 		// constant-time compare, so neither the "Bearer " prefix nor the
 		// token length leaks via timing.
-		var got, prefix string
-		if a.Header != "" {
-			got = strings.TrimSpace(headerGet(a.Header))
-		} else {
-			got, prefix = headerGet("Authorization"), "Bearer "
-		}
+		got, prefix := presentedBearer(a, headerGet)
 		if got == "" {
 			return 0, errSignatureMismatch
 		}
@@ -273,6 +268,15 @@ func verifySignatureCounted(a config.WebhookAuth, secrets []string, body []byte,
 		// accepting or returning a misleading 401.
 		return 0, &authError{verdict: verdictUnresolved, msg: fmt.Sprintf("auth: unknown kind %q", a.Kind)}
 	}
+}
+
+// presentedBearer is what a sender of a bearer webhook presents, and what
+// precedes the token in it.
+func presentedBearer(a config.WebhookAuth, headerGet func(string) string) (got, prefix string) {
+	if a.Header != "" {
+		return strings.TrimSpace(headerGet(a.Header)), ""
+	}
+	return headerGet("Authorization"), "Bearer "
 }
 
 // verifyHMAC handles the three HMAC envelope shapes. The header name comes

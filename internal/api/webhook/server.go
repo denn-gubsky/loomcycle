@@ -23,6 +23,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/denn-gubsky/loomcycle/internal/api/bodydeadline"
+	"github.com/denn-gubsky/loomcycle/internal/authguard"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -179,6 +180,10 @@ type Receiver struct {
 
 	dedup   *dedupCache
 	limiter *rateLimiter
+	// failures limits deliveries that fail verification (verifylimit.go);
+	// limiter counts only those that passed it. saw may be nil.
+	failures *authguard.Deliveries
+	saw      func(authguard.Sighting)
 	// bodyReadTimeout bounds how long a delivery's body may take to arrive
 	// (defaultBodyReadTimeout; a test seam).
 	bodyReadTimeout time.Duration
@@ -245,6 +250,9 @@ type Deps struct {
 	// AuthorRemoved is asked, before each delivery, whether the account of
 	// the definition's recorded author still stands. Nil: not asked.
 	AuthorRemoved runner.TriggerAuthorCheck
+	// Saw is told of each wrong bearer, for the server's search for guessing
+	// spread over many addresses. Nil: nobody is.
+	Saw func(authguard.Sighting)
 	// Logger receives the receiver's log lines. Nil discards them.
 	Logger *slog.Logger
 	// Counts stores each definition's delivery counters (RFC EK §9). May be
@@ -301,6 +309,8 @@ func New(d Deps) *Receiver {
 		logger:               logger,
 		dedup:                newDedupCache(now),
 		limiter:              newRateLimiter(now),
+		failures:             authguard.NewDeliveries(now),
+		saw:                  d.Saw,
 		bodyReadTimeout:      defaultBodyReadTimeout,
 		counts:               d.Counts,
 		pending:              map[countKey]int64{},
@@ -356,10 +366,9 @@ func (rec *Receiver) handle(w http.ResponseWriter, r *http.Request) {
 	//    (webhookKey).
 	wd, owner, ok := lookup.ResolveWebhook(ctx, rec.store, rec.cfg, tenant, name)
 	if !ok {
-		rec.readDelivery(w, r, 0)
 		// No def, no ring: see recordDelivery.
-		rec.finish(span, "", "", "rejected_unknown", "")
-		writeUnknownWebhook(w)
+		rec.readDelivery(w, r, 0)
+		rec.refuseUnread(ctx, w, span, "", "rejected_unknown", deliveryFrom(ctx, r, ""))
 		return
 	}
 	whKey := webhookKey(owner, name)
@@ -368,14 +377,14 @@ func (rec *Receiver) handle(w http.ResponseWriter, r *http.Request) {
 		// disabled webhook is indistinguishable from a never-registered one
 		// to an external caller — no enumeration signal.
 		rec.readDelivery(w, r, 0)
-		rec.finish(span, whKey, "", "rejected_disabled", "")
-		writeUnknownWebhook(w)
+		rec.refuseUnread(ctx, w, span, whKey, "rejected_disabled", deliveryFrom(ctx, r, ""))
 		return
 	}
 	// A provider preset fills the headers and auth kind the definition
 	// leaves empty — here, when the delivery is handled, so the stored
 	// definition keeps what its author wrote.
 	wd = wd.WithProviderDefaults()
+	from := deliveryFrom(ctx, r, whKey)
 
 	// 2. Read the raw body under the Def's own size limit. Raw bytes are what
 	//    the signature is verified against — we never re-serialize. A body it
@@ -383,14 +392,13 @@ func (rec *Receiver) handle(w http.ResponseWriter, r *http.Request) {
 	//    the ring keeps rejected_body.
 	body, bodyOK := rec.readDelivery(w, r, rec.bodyLimit(wd))
 	if !bodyOK {
-		rec.finish(span, whKey, "", "rejected_body", "")
 		rec.logger.Warn("webhook: body unreadable or over its byte limit", "webhook", name, "limit_bytes", rec.bodyLimit(wd))
-		writeUnknownWebhook(w)
+		rec.refuseUnread(ctx, w, span, whKey, "rejected_body", from)
 		return
 	}
 
 	// 3. AUTHENTICATE (VERIFY BEFORE PARSE — over the raw bytes).
-	if !rec.authenticate(w, r, span, whKey, name, wd.Auth, owner.Static, owner.TenantID, body) {
+	if !rec.authenticate(w, r, span, whKey, name, wd.Auth, owner.Static, owner.TenantID, body, from) {
 		return
 	}
 	// The sender's trace context, read only once its signature verified: it
@@ -608,14 +616,14 @@ func (rec *Receiver) checkKnownUser(ctx context.Context, w http.ResponseWriter, 
 // verdict is recorded against ("" records nothing); name is for the log.
 // static says the webhook is the yaml's own `webhooks:` entry. tenant is the
 // tenant a secret stored as a credential is read from: that of whoever wrote
-// the definition.
+// the definition. from is what a failure is counted by.
 //
 // auth.kind="none" is the trusted-network escape hatch: skip verification
 // entirely, but ONLY when the operator has explicitly opted in
 // (LOOMCYCLE_WEBHOOKS_ALLOW_UNAUTHENTICATED=1). Otherwise it 503s loudly —
 // silently accepting unsigned external POSTs would be a footgun, so the
 // default refuses even though the Def asked for no auth.
-func (rec *Receiver) authenticate(w http.ResponseWriter, r *http.Request, span trace.Span, whKey, name string, a config.WebhookAuth, static bool, tenant string, body []byte) bool {
+func (rec *Receiver) authenticate(w http.ResponseWriter, r *http.Request, span trace.Span, whKey, name string, a config.WebhookAuth, static bool, tenant string, body []byte, from authguard.Delivery) bool {
 	if strings.EqualFold(strings.TrimSpace(a.Kind), "none") {
 		if !rec.allowUnauthenticated {
 			rec.finish(span, whKey, "", verdictUnresolved, "")
@@ -624,7 +632,7 @@ func (rec *Receiver) authenticate(w http.ResponseWriter, r *http.Request, span t
 			return false
 		}
 		rec.logger.Warn("webhook: accepted UNAUTHENTICATED delivery (auth.kind=none)", "webhook", name)
-	} else if passes, verr := rec.verify(r.Context(), a, static, tenant, body, r.Header.Get); verr != nil {
+	} else if passes, paused, verr := rec.verify(r.Context(), a, static, tenant, body, r.Header.Get, from); verr != nil {
 		var ae *authError
 		if errors.As(verr, &ae) && ae.verdict == verdictUnresolved {
 			// Config-side failure (secret not allowlisted / unset / no such
@@ -640,28 +648,54 @@ func (rec *Receiver) authenticate(w http.ResponseWriter, r *http.Request, span t
 		// the same 404 as an unknown or disabled name, so the answer does
 		// not tell a caller that the name exists (RFC ES #4). The ring and
 		// the log keep the real verdict for the operator. The same work, too:
-		// topped up to refusalMACPasses over the body (RFC EU, Part C).
+		// topped up to refusalMACPasses over the body (RFC EU, Part C). From an
+		// address paused for its failures, 429 for both.
 		if extra := refusalMACPasses - passes; extra > 0 {
 			_, _ = refusalMACs(extra).Write(body)
 			passes += extra
 		}
 		rec.noteRefusalMACs(passes)
-		rec.finish(span, whKey, "", verdictRejectedSig, "")
-		rec.logger.Warn("webhook: signature rejected", "webhook", name)
-		writeUnknownWebhook(w)
+		verdict := verdictRejectedSig
+		if errors.Is(verr, errPausedUnchecked) {
+			verdict = verdictRejectedPaused
+		} else if errors.Is(verr, errSenderGone) {
+			verdict = verdictClientGone
+		}
+		rec.finish(span, whKey, "", verdict, "")
+		rec.logger.Warn("webhook: signature rejected", "webhook", name, "verdict", verdict)
+		writeRefused(w, paused)
 		return false
 	}
 	return true
 }
 
 // verify resolves auth's secrets and checks the request against them. It
-// returns how many MAC passes over the body the check made.
-func (rec *Receiver) verify(ctx context.Context, a config.WebhookAuth, static bool, tenant string, body []byte, headerGet func(string) string) (int, error) {
+// returns how many MAC passes over the body the check made, and how long the
+// address was already paused at the name, for the answer. Every check of a presented secret
+// goes through here, so that each is under the limit on failures.
+func (rec *Receiver) verify(ctx context.Context, a config.WebhookAuth, static bool, tenant string, body []byte, headerGet func(string) string, from authguard.Delivery) (passes int, paused time.Duration, err error) {
+	check := rec.failures.Begin(ctx, from)
+	if check == nil {
+		return 0, 0, errSenderGone
+	}
+	defer check.Done()
 	secrets, err := verificationSecrets(ctx, a, static, tenant, rec.creds, rec.envAllowlist, rec.getenv, rec.logger)
 	if err != nil {
-		return 0, err
+		return 0, check.Paused, err
 	}
-	return verifySignatureCounted(a, secrets, body, headerGet, rec.now)
+	if secrets = slices.DeleteFunc(secrets, func(s string) bool { return !check.Checks(s) }); len(secrets) == 0 {
+		check.Failed()
+		return 0, check.Paused, errPausedUnchecked
+	}
+	passes, err = verifySignatureCounted(a, secrets, body, headerGet, rec.now)
+	if errors.Is(err, errSignatureMismatch) {
+		f := check.Failed()
+		rec.noteFailure(f, from)
+		if f.Counted() {
+			rec.sawWrongBearer(a, headerGet, from)
+		}
+	}
+	return passes, check.Paused, err
 }
 
 // replayAck answers a delivery already accepted — the idempotent re-send
@@ -1156,7 +1190,7 @@ func (rec *Receiver) spawnSync(ctx context.Context, w http.ResponseWriter, span 
 		writeError(w, http.StatusGatewayTimeout, "sync_timeout", "")
 		return
 	case <-ctx.Done():
-		rec.finish(span, whKey, did, "client_gone", "")
+		rec.finish(span, whKey, did, verdictClientGone, "")
 		return
 	}
 
@@ -1182,7 +1216,7 @@ func (rec *Receiver) spawnSync(ctx context.Context, w http.ResponseWriter, span 
 			writeError(w, http.StatusGatewayTimeout, "sync_timeout", "")
 			return
 		case <-ctx.Done():
-			rec.finish(span, whKey, did, "client_gone", "")
+			rec.finish(span, whKey, did, verdictClientGone, "")
 			return
 		}
 	}

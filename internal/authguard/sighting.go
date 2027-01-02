@@ -23,6 +23,9 @@ const (
 	SurfacePassword Surface = "password"
 	// SurfaceSession is a browser session begun by any sign-in gate.
 	SurfaceSession Surface = "session"
+	// SurfaceWebhook is an inbound webhook whose sender presents a bearer. Its
+	// attempts are not in the counts below: the receiver counts deliveries.
+	SurfaceWebhook Surface = "webhook"
 )
 
 // TargetBearer is what every bearer surface guards: one set of tokens and
@@ -32,6 +35,10 @@ const TargetBearer = "bearer"
 // PasswordTarget is a password gate as a whole. An account is not a target of
 // its own: its guesses are the gate's too, and the rule for both is the same.
 func PasswordTarget(gate string) string { return "password:" + gate }
+
+// WebhookTarget is one inbound webhook, by the receiver's key for it: each has a
+// secret of its own.
+func WebhookTarget(webhook string) string { return "webhook:" + webhook }
 
 // Sighting is one finished sign-in attempt, for a Watcher.
 type Sighting struct {

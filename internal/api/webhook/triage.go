@@ -150,8 +150,9 @@ type runInputPreview struct {
 // runs the payload projection against the posted body+headers, then returns
 // whether a real delivery WOULD be accepted plus a non-sensitive preview of
 // the RunInput. It creates NO run, publishes NO channel message, records NO
-// dedup entry, consumes NO rate-limit token, and adds NO triage record — it
-// is a pure read-only validation against the resolved WebhookDef.
+// dedup entry, consumes NO rate-limit token, and adds NO triage record. Its one
+// trace is that a secret that does not verify counts as a failed delivery's
+// does (verifylimit.go): the answer says whether it was right.
 //
 // Credentials are NEVER returned (only their key names). The goal IS returned
 // because it is the operator-projected field the dry-run is meant to confirm;
@@ -170,6 +171,14 @@ func (rec *Receiver) handleTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wd = wd.WithProviderDefaults() // as the receiver applies it
+	ctx := rec.withClient(r)
+	from := deliveryFrom(ctx, r, webhookKey(owner, name))
+	if wd.Auth.Header == "" && strings.EqualFold(strings.TrimSpace(wd.Auth.Kind), "bearer") {
+		// What is compared is then Authorization, which here holds the caller's own
+		// API token: a right credential of another kind, so not a failure to count
+		// or report. It is no way to guess either, as only a valid token gets here.
+		from.Source = ""
+	}
 
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, rec.bodyLimit(wd)))
 	if err != nil {
@@ -191,11 +200,18 @@ func (rec *Receiver) handleTest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// none + opted in → fall through to projection (would accept).
-	} else if _, verr := rec.verify(r.Context(), wd.Auth, owner.Static, owner.TenantID, body, r.Header.Get); verr != nil {
+	} else if _, paused, verr := rec.verify(ctx, wd.Auth, owner.Static, owner.TenantID, body, r.Header.Get, from); verr != nil {
 		verdict := verdictRejectedSig
 		var ae *authError
 		if errors.As(verr, &ae) && ae.verdict == verdictUnresolved {
 			verdict = verdictUnresolved
+		} else if paused > 0 {
+			writeRefused(w, paused)
+			return
+		} else if errors.Is(verr, errPausedUnchecked) {
+			verdict = verdictRejectedPaused
+		} else if errors.Is(verr, errSenderGone) {
+			verdict = verdictClientGone
 		}
 		// A bad signature short-circuits: no projection preview (the body is
 		// unauthenticated). would_accept=false, empty preview.

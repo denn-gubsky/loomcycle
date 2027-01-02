@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/authgate"
+	"github.com/denn-gubsky/loomcycle/internal/authguard"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 )
 
@@ -74,23 +75,9 @@ func (s *Server) GRPCClientIP(peer netip.Addr, header func(name string) []string
 	return net.ParseIP(clientIP(s.cfg().ResolvedAuth.GRPCTrustedProxies, "", peer.Unmap(), header))
 }
 
-// throttleSourceKey is the bucket a client address is throttled in: an IPv4
-// address itself, an IPv6 address's /64 (one host usually holds a whole /64,
-// so per-address buckets would let it rotate through 2^64 of them). A
-// v4-in-v6 address is unmapped first. Audit records keep the full address;
-// only throttling groups. Every source limiter goes through this one function
-// so they cannot disagree.
-func throttleSourceKey(ip string) string {
-	a, err := netip.ParseAddr(ip)
-	if err != nil {
-		return ip
-	}
-	a = a.Unmap()
-	if a.Is6() {
-		return netip.PrefixFrom(a, 64).Masked().String()
-	}
-	return a.String()
-}
+// throttleSourceKey is the bucket a client address is throttled in
+// (authguard.SourceBucket).
+func throttleSourceKey(ip string) string { return authguard.SourceBucket(ip) }
 
 // RequestClientIP is the client address of an HTTP request served outside
 // authMiddleware (an inbound webhook delivery, an A2A call), under the same

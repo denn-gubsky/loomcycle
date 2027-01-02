@@ -56,7 +56,7 @@ var unguarded = map[string]string{
 	"internal/api/http/client_tools_ticket.go:ticketCredentialPrincipal": "resolves the server's own configured secret behind a one-time ticket",
 	"internal/api/http/ui_session.go:boundCredentialPrincipal":           "resolves the server's own configured secret behind a session",
 	"internal/api/http/workspace_surface_start.go:starterTokenPrincipal": "resolves the server's own configured secret of a recorded starter",
-	"internal/api/webhook/signature.go:verifySignatureCounted":           "a webhook signature: no person signs in, and its refusals are uniform already",
+	"internal/api/webhook/signature.go:verifySignatureCounted":           "a webhook signature: no person signs in; its one caller, Receiver.verify, asks Deliveries",
 }
 
 // wirings is how often each wiring function names the resolver.

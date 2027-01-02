@@ -577,7 +577,9 @@ the message — and so wakes whatever in the walk reads that channel:
   team starts and closes when it ends, however it ends. With no walk
   running, an unknown team, an unknown webhook name, or a retired version,
   the answer is the same `404 {"error":"unknown_webhook"}` an unknown
-  webhook definition gets.
+  webhook definition gets. An address answered so 20 times within 15 minutes
+  gets `429` instead for 15 minutes (`Context.help input-webhooks`, "Failed
+  deliveries are limited").
 - **Auth** is exactly a webhook definition's `auth`: `hmac` (the default,
   with `signing_secret_env`; GitHub `sha256=`, Stripe `t=,v1=` and bare-hex
   signatures), `bearer` (with `bearer_token_env`, optionally a raw `header`),
