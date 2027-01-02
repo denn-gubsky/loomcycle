@@ -43,7 +43,11 @@ func (b *postgresBackend) agentTables(ctx context.Context, key ScopeKey, tables 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := b.admin.QueryContext(ctx,
+	return pgTablesOf(ctx, b.admin, schema, tables)
+}
+
+func pgTablesOf(ctx context.Context, db queryer, schema string, tables []string) ([]string, error) {
+	rows, err := db.QueryContext(ctx,
 		`SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 		  WHERE n.nspname = $1 AND c.relkind IN ('r','p')`, schema)
 	if err != nil {
@@ -72,7 +76,12 @@ func (b *postgresBackend) agentTables(ctx context.Context, key ScopeKey, tables 
 
 // adoptTables moves the named tables of the scope's agent plane to its doc plane
 // (Manager.AdoptAgentTables). One mover per scope at a time, across replicas:
-// the others wait on the lock and then find nothing left to move.
+// the others wait and then find nothing left to move.
+//
+// The admin pool is small, and a move needs a connection for its lock and more
+// for its work. So a scope with nothing to move, which is nearly every one, does
+// it all on the lock's connection; the rest take a place first (beginMove); and
+// whoever waits, for a place or for the lock, holds no connection meanwhile.
 //
 // ONLY ONCE PER SCOPE. Rows cross from the agent plane only the first time a
 // scope reaches its doc plane, when what sits on the agent plane is the scope's
@@ -98,16 +107,93 @@ func (b *postgresBackend) adoptTables(ctx context.Context, key ScopeKey, tables 
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pgAdoptTimeout)
-	defer cancel()
+	for {
+		done, err := b.tryAdopt(ctx, key, tables, aSchema, aRole, dSchema, dRole)
+		if done || err != nil {
+			return err
+		}
+		select {
+		case <-time.After(pgAdoptRetry):
+		case <-ctx.Done():
+			return fmt.Errorf("sqlmem: move document tables: wait for another move: %w", ctx.Err())
+		}
+	}
+}
 
+// pgAdoptRetry is how long a move waits before it asks again for a place or for
+// the scope's lock.
+const pgAdoptRetry = 100 * time.Millisecond
+
+// beginMove takes a place for a move that has tables to copy, or returns false.
+// Half the admin pool may hold locks for such moves, which leaves the other half
+// for their work; one tenant gets one place, since what a move reads, and so how
+// long it takes, is up to that tenant's agents.
+func (b *postgresBackend) beginMove(tenant string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.adopting[tenant] || len(b.adopting) >= pgAdminMaxConns/2 {
+		return false
+	}
+	b.adopting[tenant] = true
+	return true
+}
+
+func (b *postgresBackend) endMove(tenant string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.adopting, tenant)
+}
+
+// pgLockBriefly takes the session's advisory lock on schema, or returns false
+// when another holds it. Not pg_try_advisory_lock: an admin that ran the
+// documented REVOKE of the shared functions was granted pg_advisory_lock only.
+func pgLockBriefly(ctx context.Context, conn *sql.Conn, schema string) (bool, error) {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SET LOCAL lock_timeout = '50ms'`); err != nil {
+		return false, err
+	}
+	// A session's lock: it outlives the transaction that bounds the wait.
+	_, err = tx.ExecContext(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, schema)
+	if pgCodeIn(err, "55P03" /*lock_not_available*/) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+// tryAdopt does the move, or returns false when it has to wait its turn. Once
+// begun, the move is detached from ctx (pgAdoptTimeout).
+func (b *postgresBackend) tryAdopt(ctx context.Context, key ScopeKey, tables []string, aSchema, aRole, dSchema, dRole string) (bool, error) {
+	held, err := pgTablesOf(ctx, b.admin, aSchema, tables)
+	if err != nil {
+		return false, err
+	}
+	placed := len(held) > 0
+	if placed {
+		if !b.beginMove(key.Tenant) {
+			return false, nil
+		}
+		defer b.endMove(key.Tenant)
+	}
 	lock, err := b.admin.Conn(ctx)
 	if err != nil {
-		return fmt.Errorf("sqlmem: move document tables: %w", err)
+		return false, fmt.Errorf("sqlmem: move document tables: %w", err)
 	}
 	defer func() { _ = lock.Close() }()
-	if _, err := lock.ExecContext(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, aSchema); err != nil {
-		return fmt.Errorf("sqlmem: move document tables: lock: %w", err)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pgAdoptTimeout)
+	defer cancel()
+	locked, err := pgLockBriefly(ctx, lock, aSchema)
+	if err != nil {
+		return false, fmt.Errorf("sqlmem: move document tables: lock: %w", err)
+	}
+	if !locked {
+		return false, nil
 	}
 	defer func() {
 		_, _ = lock.ExecContext(context.Background(), `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, aSchema)
@@ -116,11 +202,14 @@ func (b *postgresBackend) adoptTables(ctx context.Context, key ScopeKey, tables 
 	var split bool
 	if err := lock.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM sqlmem_meta.scope_split WHERE schema_name = $1)`, aSchema).Scan(&split); err != nil {
-		return fmt.Errorf("sqlmem: move document tables: %w", err)
+		return false, fmt.Errorf("sqlmem: move document tables: %w", err)
 	}
-	held, err := b.agentTables(ctx, agentKey, tables)
+	held, err = pgTablesOf(ctx, lock, aSchema, tables)
 	if err != nil {
-		return err
+		return false, err
+	}
+	if len(held) > 0 && !placed {
+		return false, nil // made since the first look: this needs a place after all
 	}
 	for _, t := range held {
 		if split {
@@ -128,15 +217,15 @@ func (b *postgresBackend) adoptTables(ctx context.Context, key ScopeKey, tables 
 			slog.Warn("sqlmem: dropped a table named like a document table from a scope that already has its document plane; its rows were not read",
 				"schema", aSchema, "table", t)
 			if err := b.dropAgentTable(ctx, aSchema, t); err != nil {
-				return fmt.Errorf("sqlmem: drop %s from the agent plane: %w", t, err)
+				return false, fmt.Errorf("sqlmem: drop %s from the agent plane: %w", t, err)
 			}
 			continue
 		}
 		if err := b.adoptTable(ctx, key.Tenant, aSchema, aRole, dSchema, dRole, t); err != nil {
-			return fmt.Errorf("sqlmem: move %s to the document plane: %w", t, err)
+			return false, fmt.Errorf("sqlmem: move %s to the document plane: %w", t, err)
 		}
 	}
-	return b.markSplit(ctx, agentKey)
+	return true, pgMarkSplit(ctx, lock, aSchema)
 }
 
 // markSplit records the scope's split in the admin's bookkeeping.
@@ -145,7 +234,13 @@ func (b *postgresBackend) markSplit(ctx context.Context, key ScopeKey) error {
 	if err != nil {
 		return err
 	}
-	if _, err := b.admin.ExecContext(ctx,
+	return pgMarkSplit(ctx, b.admin, schema)
+}
+
+func pgMarkSplit(ctx context.Context, db interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}, schema string) error {
+	if _, err := db.ExecContext(ctx,
 		`INSERT INTO sqlmem_meta.scope_split (schema_name) VALUES ($1) ON CONFLICT DO NOTHING`, schema); err != nil {
 		return fmt.Errorf("sqlmem: record the scope's split: %w", err)
 	}
