@@ -1,4 +1,4 @@
-package http
+package archtest
 
 import (
 	"bufio"
@@ -17,9 +17,6 @@ import (
 // Web UI: no source touches document.cookie, and nothing writes a token to web
 // storage.
 
-// repoRoot is the module root, three directories up from this package.
-const repoRoot = "../../.."
-
 // legacyCookieUses are the only lines that may mention the legacy cookie.
 var legacyCookieUses = []string{
 	`const LegacyBearerCookie = "loomcycle_session"`,
@@ -31,7 +28,7 @@ var legacyCookieUses = []string{
 
 func TestCensus_NoGoCodeSetsTheBearerCookie(t *testing.T) {
 	for _, dir := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(repoRoot, dir), func(path string, d os.DirEntry, err error) error {
+		err := filepath.WalkDir(filepath.Join(moduleRoot(t), dir), func(path string, d os.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -70,7 +67,7 @@ func TestCensus_NoGoCodeSetsTheBearerCookie(t *testing.T) {
 }
 
 func TestCensus_WebUIKeepsNoCredentialInTheBrowser(t *testing.T) {
-	root := filepath.Join(repoRoot, "web", "src")
+	root := filepath.Join(moduleRoot(t), "web", "src")
 	if _, err := os.Stat(root); err != nil {
 		t.Skipf("no Web UI source at %s", root)
 	}

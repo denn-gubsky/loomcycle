@@ -1,4 +1,4 @@
-package builtin
+package archtest
 
 import (
 	"go/ast"
@@ -190,7 +190,7 @@ type deletedCensusStmt struct {
 // production Go code that names `documents` or `chunks` after FROM or JOIN.
 func deletedCensusStatements(t *testing.T) []deletedCensusStmt {
 	t.Helper()
-	root := filepath.Join("..", "..", "..")
+	root := moduleRoot(t)
 	fset := token.NewFileSet()
 	var out []deletedCensusStmt
 	for _, dir := range []string{"internal", "cmd"} {
