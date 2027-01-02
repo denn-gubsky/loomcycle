@@ -166,7 +166,7 @@ func TestWorker_ReleaseAsIsDelivers(t *testing.T) {
 	}
 	f.drain()
 	msgs, _ = f.st.ChannelPeek(context.Background(), "acme", "inbox", store.MemoryScopeUser, "u1", "", 10)
-	if n.Load() != 1 || len(msgs) != 1 || string(msgs[0].Payload) != `{"text":"hi"}` {
+	if n.Load() != 1 || len(msgs) != 1 || teststore.CanonicalJSON(msgs[0].Payload) != `{"text":"hi"}` {
 		t.Fatalf("calls=%d delivered=%+v", n.Load(), msgs)
 	}
 }
@@ -179,7 +179,7 @@ func TestWorker_UpdatedBodyIsDelivered(t *testing.T) {
 	f.publish("inbox", "", store.MemoryScopeGlobal, `{"text":"secret"}`, nil)
 	f.drain()
 	msgs := f.peek("inbox", "", store.MemoryScopeGlobal)
-	if len(msgs) != 1 || string(msgs[0].Payload) != `{"text":"[redacted]"}` {
+	if len(msgs) != 1 || teststore.CanonicalJSON(msgs[0].Payload) != `{"text":"[redacted]"}` {
 		t.Fatalf("delivered %+v", msgs)
 	}
 }
@@ -285,7 +285,7 @@ func TestWorker_AnOperatorChannelResolvesInTheOperatorsTenant(t *testing.T) {
 	f.drain()
 	// Delivered in acme's layer of the global channel, which acme reads.
 	msgs := f.peek("inbox", "acme", store.MemoryScopeGlobal)
-	if len(msgs) != 1 || string(msgs[0].Payload) != `{"by":"operator"}` {
+	if len(msgs) != 1 || teststore.CanonicalJSON(msgs[0].Payload) != `{"by":"operator"}` {
 		t.Fatalf("delivered %+v", msgs)
 	}
 }
@@ -458,7 +458,7 @@ func TestWorker_SinkDecidedBeforeItsTTL(t *testing.T) {
 	f.w.now = func() time.Time { return time.Now().Add(19 * time.Second) }
 	f.drain()
 	msgs := f.peek("sink", "", store.MemoryScopeGlobal)
-	if len(msgs) != 1 || !strings.Contains(string(msgs[0].Payload), `"status":"error"`) {
+	if len(msgs) != 1 || !strings.Contains(teststore.CanonicalJSON(msgs[0].Payload), `"status":"error"`) {
 		t.Fatalf("delivered %+v", msgs)
 	}
 }
@@ -518,7 +518,7 @@ func TestWorker_RestartReclaimsAfterLeaseExpiry(t *testing.T) {
 	w2.claim(context.Background())
 	w2.wg.Wait()
 	msgs := f.peek("inbox", "", store.MemoryScopeGlobal)
-	if na.Load() != 1 || len(msgs) != 1 || string(msgs[0].Payload) != `{"n":2}` {
+	if na.Load() != 1 || len(msgs) != 1 || teststore.CanonicalJSON(msgs[0].Payload) != `{"n":2}` {
 		t.Fatalf("a called %d times; delivered %+v", na.Load(), msgs)
 	}
 }
@@ -573,7 +573,7 @@ func TestChannelHookDecisions_AreTenantScoped(t *testing.T) {
 	f.publish("inbox", "acme", store.MemoryScopeTenant, `{}`, nil)
 	f.drain()
 	mine := f.peek(DecisionsChannel, "acme", store.MemoryScopeTenant)
-	if len(mine) != 1 || !strings.Contains(string(mine[0].Payload), `"decision":"drop"`) || !strings.Contains(string(mine[0].Payload), `"channel":"inbox"`) {
+	if len(mine) != 1 || !strings.Contains(teststore.CanonicalJSON(mine[0].Payload), `"decision":"drop"`) || !strings.Contains(teststore.CanonicalJSON(mine[0].Payload), `"channel":"inbox"`) {
 		t.Fatalf("acme's decisions = %+v", mine)
 	}
 	for _, other := range []string{"", "other"} {
@@ -667,7 +667,7 @@ func TestWorker_HooksRemovedKeepTheRewrite(t *testing.T) {
 	f.w.now = func() time.Time { return time.Now().Add(time.Minute) }
 	f.drain()
 	got := f.peek("inbox", "", store.MemoryScopeGlobal)
-	if len(got) != 1 || string(got[0].Payload) != `{"text":"[r]"}` {
+	if len(got) != 1 || teststore.CanonicalJSON(got[0].Payload) != `{"text":"[r]"}` {
 		t.Fatalf("delivered %+v, want the redacted body", got)
 	}
 }
