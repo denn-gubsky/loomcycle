@@ -30,7 +30,7 @@ max_client_conn = 2000
 server_idle_timeout = 5
 max_prepared_statements = 200" \
   alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f \
-  sh -c 'apk add -q --no-cache pgbouncer && printf "%s\n" "$INI" > /tmp/b.ini && printf "%s\n" "$USERS" > /tmp/users && exec su -s /bin/sh nobody -c "exec pgbouncer /tmp/b.ini"' >/dev/null
+  sh -c 'for _ in 1 2 3; do apk add -q --no-cache pgbouncer && break; sleep 2; done; command -v pgbouncer >/dev/null && printf "%s\n" "$INI" > /tmp/b.ini && printf "%s\n" "$USERS" > /tmp/users && exec su -s /bin/sh nobody -c "exec pgbouncer /tmp/b.ini"' >/dev/null
 
 for _ in $(seq 1 60); do
   docker logs "$name" 2>&1 | grep -q 'process up' && break

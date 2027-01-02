@@ -43,9 +43,9 @@ func TestCIFilter_CoversEveryPostgresTierTest(t *testing.T) {
 		t.Skipf("cannot read the workflow (not a source checkout?): %v", err)
 	}
 	// Pull the -run regex out of the step that sets the aux DSN.
-	m := regexp.MustCompile(`-run '([^']+)' \./internal/tools/builtin`).FindSubmatch(wf)
+	m := regexp.MustCompile(`TEST_RUN='([^']+)' \\\n\s+scripts/ci/with-pg-servers\.sh \d+ LOOMCYCLE_TEST_SQLMEM`).FindSubmatch(wf)
 	if m == nil {
-		t.Fatalf("could not find the `-run ... ./internal/tools/builtin` filter in ci.yml — " +
+		t.Fatalf("could not find the TEST_RUN filter of the SQL Memory step in ci.yml — " +
 			"if the step was renamed or the tests were un-gated, update this test deliberately")
 	}
 	filter, err := regexp.Compile("^(" + string(m[1]) + ")")

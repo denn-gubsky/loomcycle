@@ -13,6 +13,10 @@
 # path or a ./path of the root module. The test binary is built once. A process
 # that passes prints one line; one that fails prints its whole output. Set
 # TEST_TIMEOUT for -test.timeout (default 3600s).
+#
+# TEST_RUN, a -run pattern, keeps only the tests whose name it matches.
+# TEST_PROC_ENV, a directory, gives process P the variables in its file P
+# (with-pg-servers.sh). TEST_PROC_WRAP, a command, runs each process.
 set -euo pipefail
 
 usage="usage: test-procs.sh PROCS PACKAGE I/N [build flags...]"
@@ -44,15 +48,24 @@ if [ ! -x "$tmp/pkg.test" ]; then
   exit 0
 fi
 cd "$dir" # where go test runs a package's tests
-"$tmp/pkg.test" -test.list '.*' >"$tmp/names"
+"$tmp/pkg.test" -test.list "${TEST_RUN:-.*}" >"$tmp/names"
 
 # Part I/N dealt round-robin among PROCS processes is parts I, I+N, I+2N ... of
 # N*PROCS, so the processes together run exactly part I/N.
 for ((p = 0; p < procs; p++)); do
   run=$("$here/split-tests.sh" -names "$tmp/names" "$((i + p * n))/$((n * procs))")
   mkdir "$tmp/tmp$p"
-  TMPDIR="$tmp/tmp$p" "$tmp/pkg.test" -test.paniconexit0 -test.timeout "${TEST_TIMEOUT:-3600s}" \
-    -test.run "$run" </dev/null >"$tmp/out$p" 2>&1 &
+  (
+    if [ -n "${TEST_PROC_ENV:-}" ]; then
+      set -a
+      # shellcheck disable=SC1090 # written by with-pg-servers.sh
+      . "$TEST_PROC_ENV/$p"
+      set +a
+    fi
+    export TMPDIR="$tmp/tmp$p"
+    exec ${TEST_PROC_WRAP:+"$TEST_PROC_WRAP"} "$tmp/pkg.test" -test.paniconexit0 \
+      -test.timeout "${TEST_TIMEOUT:-3600s}" -test.run "$run"
+  ) </dev/null >"$tmp/out$p" 2>&1 &
   pids+=($!)
 done
 

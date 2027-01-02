@@ -204,9 +204,11 @@ The race step compiles `modernc.org/...` and `gopkg.in/yaml.v3` without race ins
 **Browser tests.** Tests that drive a browser use a local Chrome or Chromium (`LOOMCYCLE_TEST_CHROME` names one, else the usual install places) and are skipped without one, and under `-short`. With `LOOMCYCLE_TEST_REQUIRE_CHROME` set to any non-empty value the FluidUI shell tests (`internal/fluid/shell`) and the exposure-frame tests in `internal/api/http` fail instead of skipping when there is no browser. CI sets it on every runner, so a runner without Chrome turns the run red rather than leaving those tests unrun. GitHub's `ubuntu-latest` has Chrome. Before setting `CI_SELF_HOSTED=true`, install Chrome or Chromium in the ci-vm runner image (or set `LOOMCYCLE_TEST_CHROME` in its jobs), or those tests fail. A local run without it keeps skipping. The surface snapshot tests (`internal/workspace/snapshotdriver`, and `TestSurfaceSnapshot_*` in `internal/tools/builtin`) run the snapshot driver, `snapshot.py`, which may not be able to drive a local browser newer than it knows. Set `LOOMCYCLE_TEST_SNAPSHOT_IMAGE` to the browser session image (`scripts/release/ts-workspace-bundle.sh && docker build -f Dockerfile.workspace --target browser -t <name> .`) and they run the driver inside that image instead, with its own Chromium and the checked-out `snapshot.py` mounted read-only. The tests are skipped when docker is missing or does not have the image. Unset, nothing changes; CI does not set it.
 
 **The Postgres tiers** run as three parallel legs, each with its own Postgres container:
-- the store contract;
+- the store contract and coordination;
 - snapshot, the no-trace canary and the replicas boot;
-- coordination and SQL Memory.
+- SQL Memory and the knowledge base.
+
+The long suites there mostly wait for the database. They run in four to six processes, each with a throwaway Postgres server of its own (`scripts/ci/with-pg-servers.sh`), because SQL Memory's scopes are login roles, which a whole server shares.
 
 The store contract's subtests borrow migrated schemas from a small pool and give them back emptied (TRUNCATE plus the rows the migrations seed), and up to six run at once. Migrating a fresh schema for each of about 1,000 subtests had been most of that job's length.
 
