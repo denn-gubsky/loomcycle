@@ -318,9 +318,12 @@ func TestResolveModelCaps_ResolvesThisProvidersAliases(t *testing.T) {
 	if got := ResolveModelCaps(models, "ollama-local", nil); got != nil {
 		t.Errorf("ResolveModelCaps(nil) = %v, want nil", got)
 	}
-	// Two keys naming one model (refused at load) resolve to the lower cap.
-	if got := ResolveModelCaps(models, "ollama-local", map[string]int{"ornith": 3, "ornith-1.5:35b": 2}); got["ornith-1.5:35b"] != 2 {
-		t.Errorf("colliding keys = %v, want the lower cap 2", got)
+	// Two keys naming one model (refused at load) resolve to the lower cap, in
+	// whichever order the map gives them.
+	for range 50 {
+		if got := ResolveModelCaps(models, "ollama-local", map[string]int{"ornith": 3, "ornith-1.5:35b": 2}); got["ornith-1.5:35b"] != 2 {
+			t.Fatalf("colliding keys = %v, want the lower cap 2", got)
+		}
 	}
 }
 
