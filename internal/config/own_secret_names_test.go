@@ -136,7 +136,7 @@ func TestLoad_OwnSecretNamesAreKnownBeforeExpansion(t *testing.T) {
 				paths = append(paths, writeYAML(t, dir, string(rune('a'+i))+".yaml", src))
 			}
 			cfg := loadsKeeping(t, paths, tc.want)
-			if !warned(cfg, "stay as written", "${") {
+			if !warned(cfg, "as written: ", "${") {
 				t.Errorf("no warning of a reference that stays as written in %q", cfg.Warnings)
 			}
 			if len(cfg.ResolvedPrincipals) == 0 {
@@ -445,7 +445,7 @@ func TestDenyDeclaredPrincipalBearers_RegistersOnlyNames(t *testing.T) {
 	}
 }
 
-// One line a layer, with names only, each once, and no more than the bound. A
+// Names only, each once, and no more than the bound. A
 // comment is no setting.
 func TestKeptRefsWarning_NamesEachReferenceOnce(t *testing.T) {
 	var all, src []string
@@ -457,7 +457,7 @@ func TestKeptRefsWarning_NamesEachReferenceOnce(t *testing.T) {
 		src = append(src, "k"+name+": [\"${"+name+"}\", \"x ${"+name+"}\"] # ${LOOMCYCLE_AUTH_TOKEN}\n")
 	}
 	forgetOwnSecret(t, all...)
-	got := keptRefsWarning("op.yaml", expandEnv(strings.Join(src, "")+"o: \"${SCANTEST_OTHER}\"\n"))
+	got := strings.Join(keptRefsWarnings("op.yaml", expandEnv(strings.Join(src, "")+"o: \"${SCANTEST_OTHER}\"\n")), "\n")
 	if !strings.Contains(got, "op.yaml: ${"+all[0]+"}, ") || strings.Count(got, "${") != maxKeptNames || !strings.Contains(got, " and 2 more stay") {
 		t.Errorf("warning = %q", got)
 	}
@@ -466,8 +466,63 @@ func TestKeptRefsWarning_NamesEachReferenceOnce(t *testing.T) {
 			t.Errorf("the warning holds %q", not)
 		}
 	}
-	if got := keptRefsWarning("op.yaml", "a: 1 # ${"+all[0]+"}\n"); got != "" {
+	if got := keptRefsWarnings("op.yaml", "a: 1 # ${"+all[0]+"}\n"); len(got) > 0 {
 		t.Errorf("warning for a comment: %q", got)
+	}
+}
+
+// The warning tells the operator what to do with the line: take it out where
+// loomcycle reads the variable itself, give any other setting its own variable.
+// A prompt's text is no setting.
+func TestKeptRefsWarning_SaysWhatToDoWithTheLine(t *testing.T) {
+	const remove, own = "Remove", "Give the setting a variable of its own"
+	for name, tc := range map[string]struct {
+		src   string
+		wants []string // one per line
+	}{
+		"the store's address":              {"storage: { pg_dsn: \"${LOOMCYCLE_PG_DSN}\" }\n", []string{"op.yaml: storage.pg_dsn is not needed"}},
+		"every address of the storage":     {"storage:\n  pg_dsn: ${LOOMCYCLE_PG_DSN}\n  pg_direct_dsn: ' ${LOOMCYCLE_PG_DIRECT_DSN}'\n  sqlmem_pg_dsn: ${LOOMCYCLE_SQLMEM_PG_DSN}\n", []string{"op.yaml: storage.pg_dsn, storage.pg_direct_dsn, storage.sqlmem_pg_dsn are not needed"}},
+		"an address in another's place":    {"storage: { pg_dsn: \"${LOOMCYCLE_PG_DIRECT_DSN}\" }\n", []string{own}},
+		"a part of an address":             {"storage: { pg_dsn: \"${LOOMCYCLE_PG_DSN}?x=1\" }\n", []string{own}},
+		"the same name in both":            {"storage: { pg_dsn: \"${LOOMCYCLE_PG_DSN}\" }\nmcp_servers: { p: { env: { D: \"${LOOMCYCLE_PG_DSN}\" } } }\n", []string{remove, own}},
+		"one name":                         {"a: \"${LOOMCYCLE_AUTH_TOKEN}\"\n", []string{"${LOOMCYCLE_AUTH_TOKEN} stays as written: it names"}},
+		"two names":                        {"a: \"${LOOMCYCLE_AUTH_TOKEN}${LOOMCYCLE_SECRET_KEY}\"\n", []string{"stay as written: each names"}},
+		"a prompt and a skill":             {"agents: { a: { system_prompt: \"set ${LOOMCYCLE_AUTH_TOKEN}\" } }\nskills:\n  s:\n    body: |\n      set ${LOOMCYCLE_AUTH_TOKEN}\n", nil},
+		"a block scalar that is no prompt": {"mcp_servers:\n  p:\n    headers:\n      A: >-\n        Bearer ${LOOMCYCLE_AUTH_TOKEN}\n", []string{own}},
+		"a key of that name elsewhere":     {"mcp_servers: { p: { env: { system_prompt: \"${LOOMCYCLE_AUTH_TOKEN}\" } } }\n", []string{own}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := keptRefsWarnings("op.yaml", tc.src)
+			if len(got) != len(tc.wants) {
+				t.Fatalf("warnings = %q, want %d", got, len(tc.wants))
+			}
+			for i, want := range tc.wants {
+				if !strings.Contains(got[i], want) {
+					t.Errorf("warning = %q, want it to say %q", got[i], want)
+				}
+				if strings.Contains(got[i], remove) && strings.Contains(got[i], own) {
+					t.Errorf("warning gives both advices: %q", got[i])
+				}
+			}
+		})
+	}
+}
+
+// loomcycle reads those settings' variables itself, as the warning says.
+func TestLoad_TheStorageAddressesComeFromTheEnvironment(t *testing.T) {
+	src := yamlDefaults + "storage:\n"
+	for setting, env := range settingsReadFromEnv {
+		t.Setenv(env, "postgres://u@h/"+env)
+		src += "  " + strings.TrimPrefix(setting, "storage.") + ": ${" + env + "}\n"
+	}
+	s := mustLoadYAML(t, src).Storage
+	for env, got := range map[string]string{"LOOMCYCLE_PG_DSN": s.PgDSN, "LOOMCYCLE_PG_DIRECT_DSN": s.PgDirectDSN, "LOOMCYCLE_SQLMEM_PG_DSN": s.SqlMemPgDSN} {
+		if got != "postgres://u@h/"+env {
+			t.Errorf("%s: the setting holds %q", env, got)
+		}
+	}
+	if len(settingsReadFromEnv) != 3 {
+		t.Errorf("settingsReadFromEnv has %d settings, this test checks 3", len(settingsReadFromEnv))
 	}
 }
 
