@@ -51,96 +51,108 @@ func declinesFrom(evs []providers.Event) []*providers.ContextDistillDeclinedInfo
 	return out
 }
 
-// The headline case. A recap that produces nothing must SAY so — this is the
-// exact branch that let a live chat climb to the top of its window in silence.
-func TestMaybeRecap_EmptySummary_EmitsDeclined(t *testing.T) {
+// driveTurns runs opts as an interactive run, sends it turns operator messages,
+// each once the run has parked, and returns every event.
+func driveTurns(t *testing.T, turns int, opts RunOptions) []providers.Event {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	q := make(chan steer.Message, 1)
+	parked := make(chan struct{}, 1)
 	var evs []providers.Event
-	prov := &thinkingOnlyProvider{}
-	opts := RunOptions{
-		Provider: prov, Model: "x",
-		Context: &config.Context{KeepLastN: cptr(2), Reasoning: cptr("recap")},
-	}
-	_, did := maybeRecap(context.Background(), opts, distillableConvo(), 0, 32768,
-		func(e providers.Event) { evs = append(evs, e) }, "auto")
-	if did {
-		t.Fatal("a recap that produced no text must not report success")
-	}
-	d := declinesFrom(evs)
-	if len(d) != 1 {
-		t.Fatalf("want exactly one decline event, got %d: %+v", len(d), evs)
-	}
-	if d[0].Reason != providers.DistillDeclineEmptySummary {
-		t.Errorf("reason = %q, want %q — a thinking model returning no text is the "+
-			"empty-summary case, not a failure (there is no error to read)",
-			d[0].Reason, providers.DistillDeclineEmptySummary)
-	}
-	if d[0].Mode != "recap" {
-		t.Errorf("mode = %q, want recap — which block of config to edit depends on it", d[0].Mode)
-	}
-	// The message must name the fix. "declined" sends the reader to the source.
-	if !strings.Contains(d[0].Message, "recap_max_chars") {
-		t.Errorf("message does not name the knob to change: %q", d[0].Message)
-	}
-	// No EventError: there was no error. Reporting one would send the operator
-	// looking for a failure that did not happen.
-	for _, e := range evs {
-		if e.Type == providers.EventError {
-			t.Errorf("an empty summary is not an error: %q", e.Error)
+	opts.Interactive, opts.SteerQueue = true, q
+	opts.OnEvent = func(ev providers.Event) {
+		evs = append(evs, ev)
+		if ev.Type == providers.EventAwaitingInput {
+			parked <- struct{}{}
 		}
 	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = Run(ctx, opts)
+	}()
+	for i := 0; ; i++ {
+		select {
+		case <-parked:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("the run did not park after %d turns", i)
+		}
+		if i == turns {
+			break
+		}
+		q <- steer.Message{Text: "continue"}
+	}
+	cancel()
+	<-done
+	return evs
 }
 
-// The competing branch, which must be DISTINGUISHABLE from the one above —
-// that indistinguishability is the defect this work exists to remove.
-func TestMaybeRecap_SplitDeclined_EmitsDeclined(t *testing.T) {
-	var evs []providers.Event
+// A distillation that does nothing SAYS so, once, with the reason, the numbers
+// behind it and the setting to change. A live chat once climbed to the top of
+// its window in silence, and its two causes could not be told apart.
+func TestDistillers_ReportWhyTheyDeclined(t *testing.T) {
+	recap := func(keepLastN int, reasoning string) RunOptions {
+		return RunOptions{Context: &config.Context{KeepLastN: cptr(keepLastN), Reasoning: cptr(reasoning)}}
+	}
 	// 7 messages with keep_last_n 6: keep-N spans everything after the pinned
 	// first turn, so there is nothing left to summarise.
-	msgs := []providers.Message{
+	pinned := []providers.Message{
 		userMsg("the task"), asstMsg("a1"), userMsg("q2"),
 		asstMsg("a2"), userMsg("q3"), asstMsg("a3"), userMsg("q4"),
 	}
-	opts := RunOptions{
-		Provider: &steerProvider{}, Model: "x",
-		Context: &config.Context{KeepLastN: cptr(6), Reasoning: cptr("recap")},
-	}
-	_, did := maybeRecap(context.Background(), opts, msgs, 0, 32768,
-		func(e providers.Event) { evs = append(evs, e) }, "auto")
-	if did {
-		t.Fatal("split declined, so no distillation happened")
-	}
-	d := declinesFrom(evs)
-	if len(d) != 1 {
-		t.Fatalf("want one decline, got %d: %+v", len(d), evs)
-	}
-	if d[0].Reason != providers.DistillDeclineSplitDeclined {
-		t.Fatalf("reason = %q, want %q", d[0].Reason, providers.DistillDeclineSplitDeclined)
-	}
-	// These two numbers ARE the diagnosis — without them the operator cannot
-	// tell which way to move keep_last_n.
-	if d[0].Messages != 7 || d[0].KeepLastN != 6 {
-		t.Errorf("messages/keep_last_n = %d/%d, want 7/6 — the payload must carry "+
-			"the two numbers that explain the refusal", d[0].Messages, d[0].KeepLastN)
-	}
-	if !strings.Contains(d[0].Message, "keep_last_n") {
-		t.Errorf("message does not name the knob: %q", d[0].Message)
-	}
-}
-
-// reasoning:keep is not a fault, but "nothing happened" must never be silent.
-func TestMaybeRecap_ReasoningKeep_EmitsDeclined(t *testing.T) {
-	var evs []providers.Event
-	opts := RunOptions{
-		Provider: &steerProvider{}, Model: "x",
-		Context: &config.Context{KeepLastN: cptr(2), Reasoning: cptr("keep")},
-	}
-	if _, did := maybeRecap(context.Background(), opts, distillableConvo(), 0, 32768,
-		func(e providers.Event) { evs = append(evs, e) }, "auto"); did {
-		t.Fatal("keep mode distils nothing")
-	}
-	d := declinesFrom(evs)
-	if len(d) != 1 || d[0].Reason != providers.DistillDeclineReasoningKeep {
-		t.Fatalf("want one reasoning_keep decline, got %+v", d)
+	const used = 12345
+	type info = providers.ContextDistillDeclinedInfo
+	for _, tc := range []struct {
+		name    string
+		distill func(context.Context, RunOptions, []providers.Message, int, int, func(providers.Event), string) ([]providers.Message, bool)
+		prov    providers.Provider
+		opts    RunOptions
+		msgs    []providers.Message
+		want    info
+		key     string // the setting the message names
+	}{
+		// A thinking model that returned no text: there is no error to report.
+		{"recap, no text came back", maybeRecap, &thinkingOnlyProvider{}, recap(2, "recap"), distillableConvo(),
+			info{Mode: "recap", Reason: providers.DistillDeclineEmptySummary, Severity: providers.DistillSeverityInfo}, "recap_max_chars"},
+		// ⚠️ WHICH keep_last_n: an operator sent to the other block edits a
+		// setting that was not the problem and watches the window keep filling.
+		{"recap, keep_last_n pins everything", maybeRecap, &steerProvider{}, recap(6, "recap"), pinned,
+			info{Mode: "recap", Reason: providers.DistillDeclineSplitDeclined, Severity: providers.DistillSeverityWarning, Messages: 7, KeepLastN: 6}, "context.keep_last_n"},
+		{"compaction, keep_last_n pins everything", maybeAutoCompact, &steerProvider{},
+			RunOptions{Compaction: &config.Compaction{KeepLastN: cptr(6), KeepFirst: cptr(true)}}, pinned,
+			info{Mode: "compaction", Reason: providers.DistillDeclineSplitDeclined, Severity: providers.DistillSeverityWarning, Messages: 7, KeepLastN: 6}, "compaction.keep_last_n"},
+		// Not a fault, but "nothing happened" must never be silent.
+		{"reasoning is kept", maybeRecap, &steerProvider{}, recap(2, "keep"), distillableConvo(),
+			info{Mode: "recap", Reason: providers.DistillDeclineReasoningKeep, Severity: providers.DistillSeverityInfo}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.opts.Provider, tc.opts.Model = tc.prov, "x"
+			var evs []providers.Event
+			if _, did := tc.distill(context.Background(), tc.opts, tc.msgs, used, 32768,
+				func(e providers.Event) { evs = append(evs, e) }, "auto"); did {
+				t.Fatal("reported success")
+			}
+			d := declinesFrom(evs)
+			if len(d) != 1 || len(evs) != 1 {
+				t.Fatalf("want one decline and nothing else, got %+v", evs)
+			}
+			got := *d[0]
+			if got.Mode != tc.want.Mode || got.Reason != tc.want.Reason || got.Severity != tc.want.Severity || got.UsedTokens != used {
+				t.Errorf("decline %+v, want %s %s at %s with %d tokens in use", got, tc.want.Mode, tc.want.Reason, tc.want.Severity, used)
+			}
+			if tc.want.Messages != 0 && (got.Messages != tc.want.Messages || got.KeepLastN != tc.want.KeepLastN) {
+				t.Errorf("messages/keep_last_n = %d/%d, want %d/%d", got.Messages, got.KeepLastN, tc.want.Messages, tc.want.KeepLastN)
+			}
+			if !strings.Contains(got.Message, tc.key) {
+				t.Errorf("message does not name %s: %q", tc.key, got.Message)
+			}
+			for _, other := range []string{"context.keep_last_n", "compaction.keep_last_n"} {
+				if other != tc.key && strings.Contains(got.Message, other) {
+					t.Errorf("message names %s: %q", other, got.Message)
+				}
+			}
+		})
 	}
 }
 
@@ -212,61 +224,23 @@ func TestMaybeRecap_RefusesWhenResultIsNotSmaller(t *testing.T) {
 // so it must be reported once — not once per iteration, which would bury it in
 // its own noise and burn a summarize call every iteration.
 func TestRun_DistillDeclineIsNotRepeatedEveryIteration(t *testing.T) {
-	var mu sync.Mutex
-	var evs []providers.Event
 	// recapCountingProvider reports the high footprint on EVERY ordinary turn,
 	// so the threshold stays crossed for the whole run. A fake that reports it
 	// only on turn 0 lets the gate fire exactly once no matter what the dedup
 	// does — which makes this test pass without testing anything.
 	prov := &recapCountingProvider{firstIn: 164000, maxCtx: 200000}
-	q := make(chan steer.Message, 8)
-	parked := make(chan struct{}, 8)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	m := config.ContextModeRecap
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_, _ = Run(ctx, RunOptions{
-			Provider: prov, Model: "x",
-			Tools:      []tools.Tool{noopTool{}},
-			Dispatcher: tools.NewDispatcher([]tools.Tool{noopTool{}}),
-			Segments:   steerSegs(),
-			SteerQueue: q, Interactive: true,
-			// keep_last_n 99 pins everything: the split declines permanently,
-			// so every iteration over the threshold reaches the same verdict.
-			Context: &config.Context{Mode: &m, KeepLastN: cptr(99), AutoRecapAtPct: cptr(50)},
-			OnEvent: func(ev providers.Event) {
-				mu.Lock()
-				evs = append(evs, ev)
-				mu.Unlock()
-				if ev.Type == providers.EventAwaitingInput {
-					parked <- struct{}{}
-				}
-			},
-		})
-	}()
-	waitPark := func(what string) {
-		t.Helper()
-		select {
-		case <-parked:
-		case <-time.After(2 * time.Second):
-			t.Fatalf("%s: timed out", what)
-		}
-	}
-	// Drive several real turns. Each one re-enters the gate above the
-	// threshold and reaches the same permanently-declining split.
-	waitPark("initial park")
-	for i := 0; i < 3; i++ {
-		q <- steer.Message{Text: "continue"}
-		waitPark("re-park")
-	}
-	cancel()
-	<-done
+	evs := driveTurns(t, 3, RunOptions{
+		Provider: prov, Model: "x",
+		Tools:      []tools.Tool{noopTool{}},
+		Dispatcher: tools.NewDispatcher([]tools.Tool{noopTool{}}),
+		Segments:   steerSegs(),
+		// keep_last_n 99 pins everything: the split declines permanently,
+		// so every iteration over the threshold reaches the same verdict.
+		Context: &config.Context{Mode: &m, KeepLastN: cptr(99), AutoRecapAtPct: cptr(50)},
+	})
 
-	mu.Lock()
 	d := declinesFrom(evs)
-	mu.Unlock()
 	prov.mu.Lock()
 	calls := prov.turn
 	prov.mu.Unlock()
@@ -354,46 +328,17 @@ func (p *recapCountingProvider) Call(_ context.Context, req providers.Request) (
 // the event is deduped.
 func TestRun_ADecliningDistillDoesNotBurnACallEveryIteration(t *testing.T) {
 	prov := &recapCountingProvider{firstIn: 164000, maxCtx: 200000}
-	q := make(chan steer.Message, 8)
-	parked := make(chan struct{}, 16)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	m := config.ContextModeRecap
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_, _ = Run(ctx, RunOptions{
-			Provider: prov, Model: "x",
-			Tools:      []tools.Tool{noopTool{}},
-			Dispatcher: tools.NewDispatcher([]tools.Tool{noopTool{}}),
-			Segments:   bulkyRecapSegs(),
-			SteerQueue: q, Interactive: true,
-			// keep_last_n 0 always splits, so the gate reaches the summarizer
-			// and the decline happens AFTER a call has been paid for.
-			Context: &config.Context{Mode: &m, KeepLastN: cptr(0), AutoRecapAtPct: cptr(50)},
-			OnEvent: func(ev providers.Event) {
-				if ev.Type == providers.EventAwaitingInput {
-					parked <- struct{}{}
-				}
-			},
-		})
-	}()
-	waitPark := func(what string) {
-		t.Helper()
-		select {
-		case <-parked:
-		case <-time.After(2 * time.Second):
-			t.Fatalf("%s: timed out", what)
-		}
-	}
 	const turns = 4
-	waitPark("initial park")
-	for i := 0; i < turns; i++ {
-		q <- steer.Message{Text: "continue"}
-		waitPark("re-park")
-	}
-	cancel()
-	<-done
+	driveTurns(t, turns, RunOptions{
+		Provider: prov, Model: "x",
+		Tools:      []tools.Tool{noopTool{}},
+		Dispatcher: tools.NewDispatcher([]tools.Tool{noopTool{}}),
+		Segments:   bulkyRecapSegs(),
+		// keep_last_n 0 always splits, so the gate reaches the summarizer
+		// and the decline happens AFTER a call has been paid for.
+		Context: &config.Context{Mode: &m, KeepLastN: cptr(0), AutoRecapAtPct: cptr(50)},
+	})
 
 	prov.mu.Lock()
 	got := prov.recapCalls
@@ -481,44 +426,15 @@ func (p *toolThenTextProvider) Call(context.Context, providers.Request) (<-chan 
 func TestRun_ADeclineReachesTheToolContext(t *testing.T) {
 	peek := &selfReadingTool{}
 	prov := &toolThenTextProvider{firstIn: 164000, maxCtx: 200000}
-	q := make(chan steer.Message, 8)
-	parked := make(chan struct{}, 16)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	m := config.ContextModeRecap
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_, _ = Run(ctx, RunOptions{
-			Provider: prov, Model: "x",
-			Tools:      []tools.Tool{peek},
-			Dispatcher: tools.NewDispatcher([]tools.Tool{peek}),
-			Segments:   bulkyRecapSegs(),
-			SteerQueue: q, Interactive: true,
-			// keep_last_n 99 pins everything → a permanent split decline.
-			Context: &config.Context{Mode: &m, KeepLastN: cptr(99), AutoRecapAtPct: cptr(50)},
-			OnEvent: func(ev providers.Event) {
-				if ev.Type == providers.EventAwaitingInput {
-					parked <- struct{}{}
-				}
-			},
-		})
-	}()
-	waitPark := func(what string) {
-		t.Helper()
-		select {
-		case <-parked:
-		case <-time.After(3 * time.Second):
-			t.Fatalf("%s: timed out", what)
-		}
-	}
-	waitPark("initial park")
-	for i := 0; i < 3; i++ {
-		q <- steer.Message{Text: "continue"}
-		waitPark("re-park")
-	}
-	cancel()
-	<-done
+	driveTurns(t, 3, RunOptions{
+		Provider: prov, Model: "x",
+		Tools:      []tools.Tool{peek},
+		Dispatcher: tools.NewDispatcher([]tools.Tool{peek}),
+		Segments:   bulkyRecapSegs(),
+		// keep_last_n 99 pins everything → a permanent split decline.
+		Context: &config.Context{Mode: &m, KeepLastN: cptr(99), AutoRecapAtPct: cptr(50)},
+	})
 
 	peek.mu.Lock()
 	seen := append([]tools.LastDistillValue(nil), peek.seen...)
@@ -940,58 +856,6 @@ func TestDeclineSeverity_OnlySplitDeclinedWarns(t *testing.T) {
 	}
 }
 
-// The severity must ride the emitted event, not just exist as a function —
-// a consumer branches on the payload.
-func TestMaybeRecap_SplitDeclineCarriesWarningSeverity(t *testing.T) {
-	var evs []providers.Event
-	msgs := []providers.Message{
-		userMsg("the task"), asstMsg("a1"), userMsg("q2"),
-		asstMsg("a2"), userMsg("q3"), asstMsg("a3"), userMsg("q4"),
-	}
-	opts := RunOptions{
-		Provider: &steerProvider{}, Model: "x",
-		Context: &config.Context{KeepLastN: cptr(6), Reasoning: cptr("recap")},
-	}
-	maybeRecap(context.Background(), opts, msgs, 0, 32768,
-		func(e providers.Event) { evs = append(evs, e) }, "auto")
-	d := declinesFrom(evs)
-	if len(d) != 1 {
-		t.Fatalf("want one decline, got %+v", d)
-	}
-	if d[0].Severity != providers.DistillSeverityWarning {
-		t.Errorf("severity = %q, want warning — keep_last_n pinning the conversation "+
-			"means this path will decline identically forever", d[0].Severity)
-	}
-	// ⚠️ The message must name WHICH keep_last_n. Recap reads
-	// context.keep_last_n; an operator sent to compaction.keep_last_n edits a
-	// setting that was not the problem and watches the window keep filling.
-	if !strings.Contains(d[0].Message, "context.keep_last_n") {
-		t.Errorf("message does not qualify the key: %q", d[0].Message)
-	}
-	if strings.Contains(d[0].Message, "compaction.keep_last_n") {
-		t.Errorf("recap decline names the COMPACTION key: %q", d[0].Message)
-	}
-}
-
-// The compaction branch must name the other one.
-func TestMaybeAutoCompact_SplitDeclineNamesTheCompactionKey(t *testing.T) {
-	var evs []providers.Event
-	msgs := []providers.Message{userMsg("the task"), asstMsg("a1"), userMsg("q2")}
-	opts := RunOptions{
-		Provider: &steerProvider{}, Model: "x",
-		Compaction: &config.Compaction{KeepLastN: cptr(6), KeepFirst: cptr(true)},
-	}
-	maybeAutoCompact(context.Background(), opts, msgs, 0, 32768,
-		func(e providers.Event) { evs = append(evs, e) }, "auto")
-	d := declinesFrom(evs)
-	if len(d) != 1 {
-		t.Fatalf("want one decline, got %+v", d)
-	}
-	if !strings.Contains(d[0].Message, "compaction.keep_last_n") {
-		t.Errorf("message does not qualify the key: %q", d[0].Message)
-	}
-}
-
 // ⚠️ THE GUARANTEE: the window is either reclaimed, or the run says clearly
 // that it cannot be.
 //
@@ -1003,55 +867,19 @@ func TestMaybeAutoCompact_SplitDeclineNamesTheCompactionKey(t *testing.T) {
 // message, so the split declines and no amount of retrying changes it.
 func TestRun_ExhaustionIsReportedWhenNothingCanReclaim(t *testing.T) {
 	prov := &recapCountingProvider{firstIn: 30000, maxCtx: 32768}
-	q := make(chan steer.Message, 8)
-	parked := make(chan struct{}, 16)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	m := config.ContextModeRecap
-	var mu sync.Mutex
-	var evs []providers.Event
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_, _ = Run(ctx, RunOptions{
-			Provider: prov, Model: "x",
-			Tools:      []tools.Tool{noopTool{}},
-			Dispatcher: tools.NewDispatcher([]tools.Tool{noopTool{}}),
-			Segments:   steerSegs(),
-			SteerQueue: q, Interactive: true,
-			// keep_last_n 99 pins everything → permanently declining split.
-			Context: &config.Context{Mode: &m, KeepLastN: cptr(99), AutoRecapAtPct: cptr(50)},
-			// 30000/32768 = 91%, above the 80 default backstop.
-			MaxContextTokens: 32768,
-			OnEvent: func(ev providers.Event) {
-				mu.Lock()
-				evs = append(evs, ev)
-				mu.Unlock()
-				if ev.Type == providers.EventAwaitingInput {
-					parked <- struct{}{}
-				}
-			},
-		})
-	}()
-	waitPark := func(what string) {
-		t.Helper()
-		select {
-		case <-parked:
-		case <-time.After(3 * time.Second):
-			t.Fatalf("%s: timed out", what)
-		}
-	}
-	waitPark("initial park")
-	for i := 0; i < 3; i++ {
-		q <- steer.Message{Text: "continue"}
-		waitPark("re-park")
-	}
-	cancel()
-	<-done
+	evs := driveTurns(t, 3, RunOptions{
+		Provider: prov, Model: "x",
+		Tools:      []tools.Tool{noopTool{}},
+		Dispatcher: tools.NewDispatcher([]tools.Tool{noopTool{}}),
+		Segments:   steerSegs(),
+		// keep_last_n 99 pins everything → permanently declining split.
+		Context: &config.Context{Mode: &m, KeepLastN: cptr(99), AutoRecapAtPct: cptr(50)},
+		// 30000/32768 = 91%, above the 80 default backstop.
+		MaxContextTokens: 32768,
+	})
 
-	mu.Lock()
 	ex := exhaustedFrom(evs)
-	mu.Unlock()
 	if len(ex) == 0 {
 		t.Fatal("the window was never reclaimed and the run said nothing — this is the " +
 			"silent climb the whole line exists to remove")
@@ -1099,50 +927,16 @@ func TestRun_ExhaustionIsReportedWhenNothingCanReclaim(t *testing.T) {
 // that matters gets ignored.
 func TestRun_NoExhaustionBelowTheBackstop(t *testing.T) {
 	prov := &recapCountingProvider{firstIn: 1000, maxCtx: 200000} // 0.5%
-	q := make(chan steer.Message, 8)
-	parked := make(chan struct{}, 16)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	m := config.ContextModeRecap
-	var mu sync.Mutex
-	var evs []providers.Event
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_, _ = Run(ctx, RunOptions{
-			Provider: prov, Model: "x",
-			Tools:      []tools.Tool{noopTool{}},
-			Dispatcher: tools.NewDispatcher([]tools.Tool{noopTool{}}),
-			Segments:   steerSegs(),
-			SteerQueue: q, Interactive: true,
-			Context: &config.Context{Mode: &m, KeepLastN: cptr(99), AutoRecapAtPct: cptr(50)},
-			OnEvent: func(ev providers.Event) {
-				mu.Lock()
-				evs = append(evs, ev)
-				mu.Unlock()
-				if ev.Type == providers.EventAwaitingInput {
-					parked <- struct{}{}
-				}
-			},
-		})
-	}()
-	select {
-	case <-parked:
-	case <-time.After(3 * time.Second):
-		t.Fatal("initial park: timed out")
-	}
-	q <- steer.Message{Text: "continue"}
-	select {
-	case <-parked:
-	case <-time.After(3 * time.Second):
-		t.Fatal("re-park: timed out")
-	}
-	cancel()
-	<-done
+	evs := driveTurns(t, 1, RunOptions{
+		Provider: prov, Model: "x",
+		Tools:      []tools.Tool{noopTool{}},
+		Dispatcher: tools.NewDispatcher([]tools.Tool{noopTool{}}),
+		Segments:   steerSegs(),
+		Context:    &config.Context{Mode: &m, KeepLastN: cptr(99), AutoRecapAtPct: cptr(50)},
+	})
 
-	mu.Lock()
 	ex := exhaustedFrom(evs)
-	mu.Unlock()
 	if len(ex) != 0 {
 		t.Errorf("reported exhaustion at 0.5%% of the window: %+v", ex[0])
 	}
@@ -1516,28 +1310,5 @@ func TestDistillDeclines_EveryVerdictCarriesTheFootprint(t *testing.T) {
 	if total < 5 {
 		t.Fatalf("only found %d decline literals; the construction form changed and "+
 			"this sweep is reading nothing", total)
-	}
-}
-
-// The behavioural half: the field does not merely appear in the source, it
-// arrives on the wire with the run's real footprint.
-func TestDistillDeclines_TheFootprintReachesTheEvent(t *testing.T) {
-	opts := RunOptions{Provider: &errProvider{}, Model: "x",
-		Context: &config.Context{KeepLastN: cptr(99)}}
-	var got []*providers.ContextDistillDeclinedInfo
-	collect := func(ev providers.Event) {
-		if ev.Type == providers.EventContextDistillDeclined && ev.ContextDistill != nil {
-			got = append(got, ev.ContextDistill)
-		}
-	}
-	maybeRecap(context.Background(), opts, distillableConvo(), 12345, 32768, collect, "auto")
-	maybeAutoCompact(context.Background(), opts, distillableConvo(), 12345, 32768, collect, "auto")
-	if len(got) != 2 {
-		t.Fatalf("expected a decline from each distiller, got %d", len(got))
-	}
-	for _, d := range got {
-		if d.UsedTokens != 12345 {
-			t.Errorf("%s decline carries used_tokens=%d, want 12345", d.Mode, d.UsedTokens)
-		}
 	}
 }

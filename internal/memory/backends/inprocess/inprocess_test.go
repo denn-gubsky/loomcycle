@@ -16,7 +16,7 @@ import (
 	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
 	"github.com/denn-gubsky/loomcycle/internal/runident"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -32,7 +32,7 @@ import (
 
 func newStore(t *testing.T) (store.Store, func()) {
 	t.Helper()
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -1169,7 +1169,7 @@ func mustJSON(t *testing.T, v string) json.RawMessage {
 // facts carried a session, and all 8 came from the harness's own agents rather
 // than from the corpus under test.
 func TestAdd_EnqueuesWithTheSessionSoTheFactCanBeFollowedBack(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

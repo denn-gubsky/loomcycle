@@ -6,19 +6,19 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/erasure"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // Erasing a subject clears what they asked for from the generated pictures in
 // the tenant's shared documents, and keeps the pictures and what made them. A
 // scope whose pictures predate the record is no error.
 func TestService_ErasureClearsAPicturesRequest(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}

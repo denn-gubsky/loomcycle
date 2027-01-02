@@ -1525,8 +1525,8 @@ func (t *TeamDef) execRun(ctx context.Context, in teamDefInput) (tools.Result, e
 		return runStartDetached(w)
 	}
 
-	endWait := providers.BeginWait(ctx) // the caller's run is parked while the team works
-	defer endWait()                     // idempotent; closes the wait on every exit
+	endWait := beginRunWait(ctx) // the caller's run is parked while the team works
+	defer endWait()              // idempotent; closes the wait on every exit
 	trace, walkErr := w.walk()
 	endWait()
 

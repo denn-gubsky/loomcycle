@@ -25,7 +25,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/postgres"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -49,7 +49,7 @@ func canaryBackends() []canaryBackend {
 	return []canaryBackend{
 		{"sqlite", func(t *testing.T) (store.Store, func(t *testing.T) []string) {
 			path := filepath.Join(t.TempDir(), "canary.db")
-			st, err := storesqlite.Open(path)
+			st, err := teststore.Open(t, path)
 			if err != nil {
 				t.Fatal(err)
 			}

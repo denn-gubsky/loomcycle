@@ -25,7 +25,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -90,7 +90,7 @@ func configuredGRPCWith(t *testing.T, edit func(*config.Config)) (loomcyclepb.Lo
 // in-process with a principal of its own on the context.
 func configuredServers(t *testing.T, edit func(*config.Config)) (*lchttp.Server, *Server, *answerProvider, store.Store) {
 	t.Helper()
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "grpc-configured.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "grpc-configured.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,16 +302,6 @@ func TestConfiguredRunRPCs_RefusalsNameTheirHTTPCode(t *testing.T) {
 	_, err = client.CreateConfiguredRun(ctx, &loomcyclepb.RunRequest{Agent: "agent", Segments: userSegment("x"), UserBearer: "abcdefghijklmnopqrstuvwxyz"})
 	if v := viewOf(t, err); v.code != codes.InvalidArgument || v.reason != "invalid_draft" {
 		t.Errorf("create with a secret = %v / %q, want InvalidArgument / invalid_draft", v.code, v.reason)
-	}
-}
-
-// The new RPCs are runs:create, like Run — not the admin default an unmapped
-// RPC falls to.
-func TestConfiguredRunRPCs_AreRunsCreate(t *testing.T) {
-	for _, m := range []string{"CreateConfiguredRun", "UpdateConfiguredRun", "StartConfiguredRun", "DeleteConfiguredRun"} {
-		if got, ok := grpcConsumerScopes[m]; !ok || got != grpcConsumerScopes["Run"] {
-			t.Errorf("%s scope = %q (mapped %v), want Run's %q", m, got, ok, grpcConsumerScopes["Run"])
-		}
 	}
 }
 

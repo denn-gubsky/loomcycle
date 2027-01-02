@@ -12,7 +12,7 @@ fails the build when one names a metric that is no longer emitted.
 | `grafana/dashboards/loomcycle-genai.json` | Model calls: the OpenTelemetry GenAI semantic-convention histograms (`gen_ai.client.operation.duration`, `gen_ai.client.token.usage`, OTLP only) beside loomcycle's own time-to-first-token and model-call series. |
 | `grafana/provisioning/dashboards.yaml` | Grafana provisioning for the two dashboards. |
 | `prometheus/prometheus.yml` | Scrapes `/metrics` with a `metrics:read` token from a file (`credentials_file`), and loads the rules. |
-| `prometheus/rules/loomcycle-alerts.yml` | Replica not scraped, run failure rate, provider error ratio, provider rate-limited ratio, a change with no audit record, queue saturated for 5 minutes, database pool waits, consolidation lag, dropped spans, token budget at 90 %. |
+| `prometheus/rules/loomcycle-alerts.yml` | Replica not scraped, HTTP and gRPC error ratios, run failure rate, provider error ratio, provider rate-limited ratio, a change with no audit record, queue saturated for 5 minutes, database pool waits, consolidation lag, dropped spans, token budget at 90 %. Each links to its section of the [alert runbook](#alert-runbook). |
 | `alloy/config.alloy` | Grafana Alloy receiving OTLP from loomcycle behind a bearer check, tail-sampling traces (keep every failed run and every run slower than 30 s, 10 % of the rest) into Tempo, and forwarding OTLP metrics to Prometheus. |
 
 ## Metrics: /metrics or OTLP
@@ -105,6 +105,119 @@ trace, so `num_traces` must cover `expected_new_traces_per_sec` x
 oldest traces are judged early. The
 remote-write target must accept writes (Prometheus:
 `--web.enable-remote-write-receiver`).
+
+## Alert runbook
+
+What to do first when an alert of `prometheus/rules/loomcycle-alerts.yml`
+fires. Each alert's `runbook_url` opens its section.
+
+### LoomcycleReplicaDown
+
+Prometheus cannot read `/metrics`. Ask the replica directly:
+
+- `/healthz` does not answer: the process is down or unreachable. Read its
+  last log lines and the container's or service's exit reason.
+- `/healthz` answers and `/readyz` does not: it is up but cannot serve yet,
+  most often because the database is unreachable.
+- Both answer: the scrape is refused. Check the scrape token (retired or
+  expired) and the address in `prometheus.yml`.
+
+### LoomcycleHTTPErrorRateHigh
+
+One class of routes answers many 5xx. See which statuses:
+
+```promql
+sum by (route, status) (rate(loomcycle_http_requests_total{status=~"5.."}[10m]))
+```
+
+- `503` on `runs`: the runtime is paused (`POST /v1/_resume` ends a pause), or
+  what the route needs is not available. Before a planned pause of more than a
+  few minutes, silence this alert and
+  [LoomcycleGRPCErrorRateHigh](#loomcyclegrpcerrorratehigh) for its length.
+- `500`: a fault in the server or its database. The log line at that time has
+  the cause; `panic recovered in HTTP handler` is a bug to report.
+- `502` or `504` on `llm`: a model provider. See
+  [LoomcycleProviderErrorRateHigh](#loomcycleprovidererrorratehigh).
+
+Several classes at once point at the database: see
+[LoomcycleDBPoolWaiting](#loomcycledbpoolwaiting).
+
+### LoomcycleGRPCErrorRateHigh
+
+As above, for gRPC callers. The method and the code say where to look:
+
+```promql
+sum by (method, code) (rate(loomcycle_grpc_requests_total{code!="OK"}[10m]))
+```
+
+`Internal` with `grpc: handler panicked` in the log is a bug to report.
+`Unavailable` on the calls that start runs: the runtime is paused, as for HTTP.
+
+### LoomcycleRunFailureRateHigh
+
+Open a few of the tenant's failed runs (the runs list, or traces with status
+ERROR) and compare their errors. One provider in all of them: see the next
+section. One agent: its definition or its tools. Every tenant at once: the
+provider, the database or a new release.
+
+### LoomcycleProviderErrorRateHigh
+
+Check the provider's status page, then the network path from the replica. A
+fallback candidate in the model's tier keeps runs going; without one, add it
+or move the affected agents to another model.
+
+### LoomcycleProviderRateLimited
+
+Runs wait on retries. Raise the quota at the provider, lower what loomcycle
+sends at once (`providers.<id>.max_concurrent`), or add a fallback.
+
+### LoomcycleQueueSaturated
+
+Runs wait for a slot. If the active runs are healthy, raise
+`concurrency.max_concurrent_runs` or add a replica. If they do not end, look
+for a slow provider or a stuck tool in the longest ones first.
+
+### LoomcycleDBPoolWaiting
+
+Requests wait for a database connection. Look for slow or blocked queries
+(`pg_stat_activity`) before raising the pool size, and keep the sum over all
+replicas under the database's own connection limit.
+
+### LoomcycleConsolidationLagging
+
+Memory consolidation has work and is not getting through it. Look in the log
+for failed passes, and check the model it uses. Chats are not lost: they are
+folded in when passes complete again.
+
+### LoomcycleAuditUnrecorded
+
+Someone's access was taken away and the audit store failed at that moment. The
+change itself was made. Check the database, then that the audit trail holds the
+change: its record is retried afterwards. The alert stays until the replica
+restarts.
+
+### LoomcycleSpansDropped
+
+The trace collector is unreachable or slow. Traces have gaps; runs and metrics
+are not affected.
+
+### LoomcycleTokenBudgetNearlyUsed
+
+At the hard limit the tenant's new runs are refused with 429. Raise the limit
+(`PUT /v1/_limits`) or tell the tenant.
+
+### Not covered: the age of a backup
+
+Backups run outside loomcycle ([docs/BACKUP.md](../../docs/BACKUP.md)), so it
+has no series for them. Let the backup job report its own success, for example
+through node_exporter's textfile collector, and alert on that:
+
+```yaml
+- alert: LoomcycleBackupTooOld
+  # Write my_loomcycle_backup_success_timestamp_seconds as the last step of
+  # the backup job, after it checked the files.
+  expr: time() - my_loomcycle_backup_success_timestamp_seconds > 36 * 3600 or absent(my_loomcycle_backup_success_timestamp_seconds)
+```
 
 ## A demo stack
 

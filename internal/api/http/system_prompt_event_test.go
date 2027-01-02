@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // v0.9.x — system_prompt transcript event tests. Pin the contract
@@ -47,7 +47,7 @@ func TestSystemPromptEvent_PersistedOnRunsWhenAgentHasPrompt(t *testing.T) {
 		{Type: providers.EventText, Text: "ok"},
 		{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{InputTokens: 5, OutputTokens: 1}},
 	}}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestSystemPromptEvent_NotEmittedWhenAgentHasNoPrompt(t *testing.T) {
 		{Type: providers.EventText, Text: "ok"},
 		{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{InputTokens: 5, OutputTokens: 1}},
 	}}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestEmitSystemPromptEvent_NoOpOnEmptyInputs(t *testing.T) {
 	// no panic = pass.
 
 	// store set but empty runID.
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestEmitSystemPromptEvent_NoOpOnEmptyInputs(t *testing.T) {
 // but the surface broken. So this test pins the helper contract;
 // the HTTP-level test pins the integration. Both are needed.
 func TestEmitSystemPromptEvent_AgentDefIDPersistedInPayload(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

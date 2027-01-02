@@ -48,27 +48,28 @@ import (
 // the same work twice.
 
 // captureMemoryPending reads every undrained row, every tenant's and target's.
-func captureMemoryPending(ctx context.Context, s store.Store, out *MemoryPendingSection) error {
+func captureMemoryPending(ctx context.Context, s store.Store, m *sizeMeter, out *MemoryPendingSection) error {
 	out.Version = SectionVersion
-	rows, err := s.SnapshotReadMemoryPending(ctx)
+	rows, err := s.SnapshotReadMemoryPending(ctx, metered(m, memoryPendingEntry))
 	if err != nil {
 		return fmt.Errorf("snapshot memory_pending: %w", err)
 	}
-	out.Entries = make([]MemoryPendingEntry, 0, len(rows))
-	for _, r := range rows {
-		out.Entries = append(out.Entries, MemoryPendingEntry{
-			ID:              r.ID,
-			TenantID:        r.TenantID,
-			Scope:           string(r.Scope),
-			ScopeID:         r.ScopeID,
-			Payload:         r.Payload,
-			Origin:          r.Origin,
-			SourceSessionID: r.SourceSessionID,
-			SourceRunID:     r.SourceRunID,
-			CreatedAt:       r.CreatedAt.UTC(),
-		})
-	}
+	out.Entries = entriesOf(rows, memoryPendingEntry)
 	return nil
+}
+
+func memoryPendingEntry(r store.MemoryPendingRow) MemoryPendingEntry {
+	return MemoryPendingEntry{
+		ID:              r.ID,
+		TenantID:        r.TenantID,
+		Scope:           string(r.Scope),
+		ScopeID:         r.ScopeID,
+		Payload:         r.Payload,
+		Origin:          r.Origin,
+		SourceSessionID: r.SourceSessionID,
+		SourceRunID:     r.SourceRunID,
+		CreatedAt:       r.CreatedAt.UTC(),
+	}
 }
 
 // pendingScopes are the scopes a queue row can be enqueued under: the Memory

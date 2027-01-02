@@ -1,9 +1,6 @@
 package config
 
 import (
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/codeauthor"
@@ -38,20 +35,10 @@ func TestCodeAuthoring_DefaultFollowsThePrincipals(t *testing.T) {
 }
 
 func TestCodeAuthoring_AnUnknownValueStopsTheLoad(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "c.yaml")
-	if err := os.WriteFile(p, []byte("agents: {}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	t.Setenv(codeauthor.EnvVar, "members")
-	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), codeauthor.EnvVar) {
-		t.Errorf("load with an unknown value: %v, want an error naming the setting", err)
-	}
+	refuseYAML(t, yamlDefaults, codeauthor.EnvVar)
 	t.Setenv(codeauthor.EnvVar, "tenant")
-	c, err := Load(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := c.CodeAuthoring(); got != codeauthor.Tenant {
+	if got := mustLoadYAML(t, yamlDefaults).CodeAuthoring(); got != codeauthor.Tenant {
 		t.Errorf("CodeAuthoring = %q, want tenant", got)
 	}
 }

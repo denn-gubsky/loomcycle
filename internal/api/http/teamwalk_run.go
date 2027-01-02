@@ -291,6 +291,27 @@ func (s *Server) openTeamWalkRun(ctx context.Context, spec builtin.WalkRunSpec) 
 	return walkCtx, runID, finish, nil
 }
 
+// walkInfoOf is what a walk's run_end says about the walk, or nil for any
+// other run. Read from the row, not from the live walk: a walk nothing holds
+// any more is ended by a cancel or a resume pass, which have only the row.
+func walkInfoOf(run store.Run) *hooks.WalkInfo {
+	team := store.WalkTeam(run.AgentID)
+	if team == "" {
+		return nil
+	}
+	info := &hooks.WalkInfo{Team: team, Started: true, Terminal: connector.WalkTerminal(run.Result)}
+	if run.ParentContext != nil {
+		info.Labels = run.ParentContext.Labels
+	}
+	if rec, ok := decodeRunConfig(run.RunConfig); ok && rec.Team != nil {
+		info.DefID = rec.Team.DefID
+		if b := rec.Team.Board; b != nil {
+			info.BoardChunkID, info.BoardScope = b.ChunkID, b.Scope
+		}
+	}
+	return info
+}
+
 // withOwnRunTree makes runID the root of the run tree started under ctx, with
 // the state a top-level run gives its tree: one ephemeral volume set and one
 // file inbox, shared by every run below it. A walk is never interactive, so its

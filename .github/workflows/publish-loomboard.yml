@@ -15,7 +15,7 @@ name: Publish @loomcycle/loomboard to npm
 # repository and this workflow file as its trusted publisher; npm exchanges the
 # job's GitHub OIDC token (id-token: write) for a short-lived publish token, so
 # no npm token is stored in the repository. Trusted Publishing needs npm CLI
-# 11.5.1 or later, hence the upgrade step below.
+# 11.5.1 or later, which the Node.js release the publish job pins carries.
 #
 # Provenance: `npm publish --provenance` works with token auth too. npm signs a
 # SLSA provenance statement through the job's GitHub OIDC token (id-token: write)
@@ -37,18 +37,18 @@ permissions:
   contents: read
 
 jobs:
-  publish:
-    name: Publish @loomcycle/loomboard
+  # The dependencies' own code (npm ci, the build, the tests) runs here, with a
+  # read-only token and outside the release environment. The publish job below
+  # holds the OIDC token and runs none of it: it uploads the tarball this job
+  # packed. scripts/ci/workflowcheck fails a publishing job that installs or
+  # builds a package.
+  build:
+    name: Build @loomcycle/loomboard
     runs-on: ubuntu-latest
-    # Protected: the owner approves each publish (release.yml header).
-    environment: release
-    permissions:
-      contents: read
-      # npm publish --provenance signs its provenance statement through the
-      # job's GitHub OIDC token, which also authenticates the publish (Trusted Publishing).
-      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # A tag on a commit that is not on main publishes nothing.
       - name: The tagged commit is on main
@@ -59,13 +59,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "20"
-          registry-url: "https://registry.npmjs.org"
           cache: npm
           cache-dependency-path: packages/loomboard/package-lock.json
-
-      - name: Upgrade npm CLI for Trusted Publishing
-        # npm 11.5.1+ negotiates the OIDC exchange; npm 11 still runs on Node 20.
-        run: npm install -g npm@^11.5.1
 
       - name: Verify package version matches tag
         working-directory: packages/loomboard
@@ -96,9 +91,86 @@ jobs:
         working-directory: packages/loomboard
         run: npm test
 
-      - name: Publish
+      - name: Pack
         working-directory: packages/loomboard
-        # --access public for the scoped package. prepack rebuilds dist from a
-        # clean tree, so the published tarball is fresh regardless. --provenance
-        # attaches the signed build provenance (see the header).
-        run: npm publish --access public --provenance
+        # npm pack runs prepack where the package has one, so the tarball is
+        # built from a clean dist.
+        run: |
+          mkdir -p "$RUNNER_TEMP/package"
+          npm pack --pack-destination "$RUNNER_TEMP/package"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/package/*.tgz
+          if-no-files-found: error
+
+  publish:
+    name: Publish @loomcycle/loomboard
+    needs: build
+    runs-on: ubuntu-latest
+    # Protected: the owner approves each publish (release.yml header).
+    environment: release
+    permissions:
+      contents: read
+      # npm publish --provenance signs its provenance statement through the
+      # job's GitHub OIDC token, which also authenticates the publish (Trusted Publishing).
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: package
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # Pinned to the patch, because it pins the npm that publishes (11.21.3;
+          # Trusted Publishing needs 11.5.1 or later): no npm is installed here.
+          # Dependabot does not bump it; bump it by hand.
+          node-version: "24.24.0"
+          registry-url: "https://registry.npmjs.org"
+          # No cache in the job that can publish.
+          package-manager-cache: false
+
+      - name: Publish
+        env:
+          TAG_REF: ${{ github.ref_name }}
+        # Publishes the tarball only if it is the package and version expected.
+        # --access public for the scoped package. --provenance attaches the
+        # signed build provenance. A tarball publish runs no lifecycle script;
+        # --ignore-scripts says so.
+        run: |
+          set -euo pipefail
+          TARBALLS=(package/*.tgz)
+          if [ "${#TARBALLS[@]}" -ne 1 ]; then
+            echo "::error::expected one tarball, got: ${TARBALLS[*]}"
+            exit 1
+          fi
+          if [ ! -f "${TARBALLS[0]}" ] || [ -L "${TARBALLS[0]}" ]; then
+            echo "::error::the tarball is not a regular file"
+            exit 1
+          fi
+          # A name of our own, and one spec for the check and the publish: npm
+          # reads some file names as a git address.
+          cp -- "${TARBALLS[0]}" "$RUNNER_TEMP/publish.tgz"
+          TARBALL="file:$RUNNER_TEMP/publish.tgz"
+          WANT="@loomcycle/loomboard@${TAG_REF#loomboard-v}"
+          export WANT
+          # Read with the parser `npm publish` uses (npm's own pacote): tar can be
+          # shown another package.json than npm takes from the same file. npm also
+          # merges the tarball's publishConfig into its options, where a registry,
+          # a tag or a proxy would change where and how this publishes. A
+          # top-level "tag" is the only other field it takes as an option.
+          node -e '
+            const pacote = require(process.argv[1] + "/npm/node_modules/pacote");
+            const fail = (m) => { console.log("::error::" + m); process.exit(1); };
+            pacote.manifest(process.argv[2], { fullMetadata: true, fullReadJson: true }).then((m) => {
+              const got = m.name + "@" + m.version;
+              if (got !== process.env.WANT) fail("the tarball is " + JSON.stringify(got) + "; this run publishes " + process.env.WANT);
+              const extra = Object.entries(m.publishConfig ?? {}).filter(([k, v]) => k !== "access" || v !== "public");
+              if (extra.length) fail("the tarball sets publishConfig options other than access: public: " + JSON.stringify(extra.map(([k]) => k)));
+              if (m.tag !== undefined) fail("the tarball sets a tag, which npm would publish under");
+              console.log("checked " + got);
+            }).catch((e) => fail("npm cannot read the tarball: " + JSON.stringify(String(e.message))));
+          ' "$(npm root -g)" "$TARBALL"
+          npm publish "$TARBALL" --access public --provenance --ignore-scripts

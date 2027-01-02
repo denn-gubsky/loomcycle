@@ -17,7 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 const testTokenPepper = "pep-rfcl"
@@ -27,7 +27,7 @@ const testTokenPepper = "pep-rfcl"
 // the principal-stamping middleware.
 func tokenAuthServer(t *testing.T, legacy string) (*Server, store.Store) {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

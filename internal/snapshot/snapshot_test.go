@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // newTestStore builds a per-test SQLite store under t.TempDir().
@@ -22,7 +22,7 @@ import (
 func newTestStore(t *testing.T) (store.Store, func()) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "snapshot_test.db")
-	s, err := sqlite.Open(path)
+	s, err := teststore.Open(t, path)
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

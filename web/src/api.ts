@@ -597,7 +597,7 @@ export interface TranscriptionEventInfo {
 export interface AdmissionEventInfo {
   // on queued: the user's cap, or every slot taken; on call_queued: "lane"
   // (every slot of the call lane taken) or "models_in_flight"
-  reason?: "user_cap" | "tenant_cap" | "global_cap" | "lane" | "models_in_flight" | string;
+  reason?: "user_cap" | "tenant_cap" | "global_cap" | "sub_run_cap" | "lane" | "models_in_flight" | string;
   position?: number; // on queued / call_queued: place when queued, 1 = next
   wait_ms?: number; // on admitted / call_admitted: how long it waited
   provider?: string; // on call_*: the provider id the call waits on

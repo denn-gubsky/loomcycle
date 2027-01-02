@@ -14,6 +14,8 @@ const (
 	// QueueReasonTenantCap: the run's tenant has its cap of runs working, over
 	// all replicas. It waits for one of them to end, or to wait for a person.
 	QueueReasonTenantCap = "tenant_cap"
+	// QueueReasonSubRunCap: a sub-agent waits for a sub-run slot (subrun.go).
+	QueueReasonSubRunCap = "sub_run_cap"
 	// QueueReasonGlobalCap: every run slot of the runtime is taken.
 	QueueReasonGlobalCap = "global_cap"
 )

@@ -25,7 +25,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -127,7 +127,7 @@ func newReviewHarnessWith(t *testing.T, edit func(*config.Config)) *reviewHarnes
 	if edit != nil {
 		edit(cfg)
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "review.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "review.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -449,7 +449,7 @@ func TestReview_AbandonedHoldIsCancelledNotCompleted(t *testing.T) {
 		Agents:      map[string]config.AgentDef{"writer": {Model: "stub-model", SystemPrompt: "write"}},
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "abandon.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "abandon.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

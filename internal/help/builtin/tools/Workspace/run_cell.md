@@ -61,8 +61,10 @@ trust variables that are gone. Files the cells wrote are still there.
 ## Errors
 
 - `kernel_unavailable` — the worker has no such interpreter.
-- `workspace_over_quota` — the workspace holds more than its disk quota;
-  remove files first, as for `exec`.
+- `workspace_over_quota` — the workspace holds more than its disk quota, or
+  the cell was stopped because its files passed it while it ran (its output
+  is not returned, and the interpreter may have ended with it); remove files
+  first, as for `exec`.
 - `not_granted` — a cell needs the `exec` grant.
 
 ## Examples

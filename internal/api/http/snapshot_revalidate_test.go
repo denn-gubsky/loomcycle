@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools/mcp/mcptest"
 )
 
@@ -30,7 +30,7 @@ import (
 func captureWithSource(t *testing.T, plant func(ctx context.Context, src store.Store)) []byte {
 	t.Helper()
 	ctx := context.Background()
-	src, err := storesqlite.Open(filepath.Join(t.TempDir(), "source.db"))
+	src, err := teststore.Open(t, filepath.Join(t.TempDir(), "source.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

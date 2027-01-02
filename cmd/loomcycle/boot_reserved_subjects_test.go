@@ -12,7 +12,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // A live token minted before subjects starting with "_" were refused is
@@ -22,7 +22,7 @@ import (
 // neither the token nor its hash.
 func TestWarnReservedSubjects_NamesEachLiveReservedTokenAndUser(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "store.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "store.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

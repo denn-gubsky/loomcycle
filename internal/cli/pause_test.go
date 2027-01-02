@@ -2,10 +2,11 @@ package cli
 
 import (
 	"bytes"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -31,167 +32,123 @@ func stubServer(t *testing.T, expectMethod, expectPath string, status int, respB
 	}))
 }
 
-// TestRunPause_HappyPath — exit 0, prints summary to stdout, sends
-// {"timeout_ms":N} when --timeout-ms is given.
-func TestRunPause_HappyPath(t *testing.T) {
-	var body []byte
-	srv := stubServer(t, "POST", "/v1/_pause", 200, `{"state":"paused","duration_ms":123,"force_cancelled_count":0,"paused_runs_count":2}`, &body)
-	defer srv.Close()
+// The one-request commands: what each sends, what it prints, and its exit
+// code. 0 is done, 2 a request the server calls wrong, and 1 a right request
+// it cannot serve now. A 409 is 1 too: pausing a paused runtime is no bad
+// invocation, and a script under set -e around an idempotent pause would bail
+// on 2.
+func TestAdminCommands_RequestOutputAndExitCode(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "snap.json")
+	type command func([]string, io.Writer, io.Writer) int
+	for _, tc := range []struct {
+		name   string
+		run    command
+		args   []string
+		want   string // the request
+		body   []string
+		status int
+		reply  string
+		rc     int
+		prints []string // on stdout, or on stderr when rc is not 0
+		warns  string   // on stderr
+	}{
+		{name: "pause", run: RunPause, args: []string{"--timeout-ms", "5000"}, want: "POST /v1/_pause", body: []string{`{"timeout_ms":5000}`},
+			status: 200, reply: `{"state":"paused","duration_ms":123,"force_cancelled_count":0,"paused_runs_count":2}`,
+			prints: []string{"state=paused", "duration_ms=123", "paused_runs=2"}},
+		// Not {"timeout_ms":0}: the server then uses its configured default.
+		{name: "pause with no timeout sends no body", run: RunPause, want: "POST /v1/_pause", status: 200, reply: `{"state":"paused"}`, prints: []string{"state=paused"}},
+		{name: "pause when already pausing", run: RunPause, want: "POST /v1/_pause", status: 409,
+			reply: `{"error":"already_pausing","message":"runtime is already pausing or paused"}`, rc: 1, prints: []string{"already_pausing", "already pausing or paused"}},
+		{name: "pause not configured", run: RunPause, want: "POST /v1/_pause", status: 503, reply: `{"error":"pause_not_configured"}`, rc: 1, prints: []string{"pause_not_configured"}},
+		{name: "pause with a refused token", run: RunPause, want: "POST /v1/_pause", status: 403, reply: `{"error":"insufficient_scope"}`, rc: 2, prints: []string{"insufficient_scope"}},
+		{name: "resume", run: RunResume, want: "POST /v1/_resume", status: 200, reply: `{"state":"running","resumed_runs_count":3}`, prints: []string{"state=running", "resumed_runs=3"}},
+		{name: "resume when not paused", run: RunResume, want: "POST /v1/_resume", status: 409, reply: `{"error":"not_paused"}`, rc: 1, prints: []string{"not_paused"}},
+		{name: "state", run: RunState, want: "GET /v1/_state", status: 200, reply: `{"state":"paused","paused_runs_count":5}`, prints: []string{"state=paused", "paused_runs=5"}},
+		{name: "snapshot", run: RunSnapshot, args: []string{"--description", "before-backup"}, want: "POST /v1/_snapshots", body: []string{`"label":"before-backup"`},
+			status: 201, reply: `{"id":"snap_123","created_at":"2026-05-18T00:00:00Z","schema_version":1,"byte_size":1024,"label":"before-backup"}`,
+			prints: []string{"id=snap_123", "byte_size=1024", `label="before-backup"`}},
+		{name: "snapshot with history", run: RunSnapshot, args: []string{"--include-history", "--since", "2026-05-01T00:00:00Z"}, want: "POST /v1/_snapshots",
+			body: []string{`"include_history":true`, `"include_history_since":"2026-05-01T00:00:00Z"`}, status: 201, reply: `{"id":"x","schema_version":1,"byte_size":1}`, prints: []string{"id=x"}},
+		{name: "snapshot with a capture warning", run: RunSnapshot, want: "POST /v1/_snapshots", body: []string{"{"}, status: 201,
+			reply:  `{"id":"snap_w","schema_version":1,"byte_size":10,"warnings":["mcp_server_defs x: headers.Authorization holds a literal value"]}`,
+			prints: []string{"id=snap_w"}, warns: "warning: mcp_server_defs x: headers.Authorization"},
+		{name: "snapshots export to a file", run: RunSnapshotsExport, args: []string{"--out", file, "snap_x"}, want: "GET /v1/_snapshots/snap_x/export",
+			status: 200, reply: `{"schema_version":1,"sections":{}}`, warns: "bytes to " + file},
+		{name: "snapshots delete", run: RunSnapshotsDelete, args: []string{"snap_x"}, want: "DELETE /v1/_snapshots/snap_x", status: 204, prints: []string{"deleted id=snap_x"}},
+		{name: "health", run: RunHealth, want: "GET /healthz", status: 200, reply: `{"ok":true}`, prints: []string{"200", `{"ok":true}`}},
+		{name: "health of a sick server", run: RunHealth, want: "GET /healthz", status: 503, reply: "down for maintenance", rc: 1, prints: []string{"non-OK status: 503"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("LOOMCYCLE_AUTH_TOKEN", "s3cret") // the --token default
+			var got, auth string
+			var body []byte
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got, auth = r.Method+" "+r.URL.Path, r.Header.Get("Authorization")
+				body, _ = io.ReadAll(r.Body)
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.reply)
+			}))
+			defer srv.Close()
 
-	var stdout, stderr bytes.Buffer
-	rc := RunPause([]string{"--target", srv.URL, "--timeout-ms", "5000"}, &stdout, &stderr)
-	if rc != 0 {
-		t.Fatalf("rc = %d, stderr = %q", rc, stderr.String())
+			var stdout, stderr bytes.Buffer
+			if rc := tc.run(append([]string{"--target", srv.URL}, tc.args...), &stdout, &stderr); rc != tc.rc {
+				t.Fatalf("rc = %d, want %d; stderr = %q", rc, tc.rc, stderr.String())
+			}
+			if got != tc.want {
+				t.Errorf("request = %q, want %q", got, tc.want)
+			}
+			if wantAuth := "Bearer s3cret"; auth != wantAuth && !strings.HasSuffix(got, "/healthz") {
+				t.Errorf("Authorization = %q, want %q", auth, wantAuth)
+			}
+			if len(tc.body) == 0 && len(body) != 0 {
+				t.Errorf("request body = %q, want none", body)
+			}
+			for _, want := range tc.body {
+				if !strings.Contains(string(body), want) {
+					t.Errorf("request body = %q, want it to hold %q", body, want)
+				}
+			}
+			out := stdout.String()
+			if tc.rc != 0 {
+				out = stderr.String()
+			}
+			for _, want := range tc.prints {
+				if !strings.Contains(out, want) {
+					t.Errorf("output = %q, want it to hold %q", out, want)
+				}
+			}
+			if !strings.Contains(stderr.String(), tc.warns) {
+				t.Errorf("stderr = %q, want it to hold %q", stderr.String(), tc.warns)
+			}
+		})
 	}
-	if !strings.Contains(stdout.String(), "state=paused") {
-		t.Errorf("stdout = %q, expected to contain state=paused", stdout.String())
-	}
-	if !strings.Contains(string(body), `"timeout_ms":5000`) {
-		t.Errorf("request body = %q, expected timeout_ms=5000", body)
-	}
-}
-
-// TestRunPause_NoTimeoutSendsEmptyBody — when --timeout-ms is omitted,
-// the request body is empty (not {"timeout_ms":0}) so the server
-// uses its configured default.
-func TestRunPause_NoTimeoutSendsEmptyBody(t *testing.T) {
-	var body []byte
-	srv := stubServer(t, "POST", "/v1/_pause", 200, `{"state":"paused"}`, &body)
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	rc := RunPause([]string{"--target", srv.URL}, &stdout, &stderr)
-	if rc != 0 {
-		t.Fatalf("rc = %d", rc)
-	}
-	if len(body) != 0 {
-		t.Errorf("request body = %q, want empty", body)
-	}
-}
-
-// TestRunPause_409ReturnsOpErrorExit — server 409 (already_pausing)
-// maps to exit 1 (operational), NOT exit 2 (user error). The verb
-// itself is well-formed; the server's runtime state means it can't
-// be honoured right now. Scripts using `set -e` around idempotent
-// pause loops bail incorrectly on exit 2.
-func TestRunPause_409ReturnsOpErrorExit(t *testing.T) {
-	srv := stubServer(t, "POST", "/v1/_pause", 409, `{"error":"already_pausing","message":"runtime is already pausing or paused"}`, nil)
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	rc := RunPause([]string{"--target", srv.URL}, &stdout, &stderr)
-	if rc != 1 {
-		t.Errorf("rc = %d, want 1 (409 → operational, not user-error)", rc)
-	}
-	if !strings.Contains(stderr.String(), "already_pausing") {
-		t.Errorf("stderr = %q, expected to mention already_pausing", stderr.String())
-	}
-}
-
-// TestRunPause_5xxReturnsOpErrorExit — server 503 maps to exit 1.
-func TestRunPause_5xxReturnsOpErrorExit(t *testing.T) {
-	srv := stubServer(t, "POST", "/v1/_pause", 503, `{"error":"pause_not_configured"}`, nil)
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	rc := RunPause([]string{"--target", srv.URL}, &stdout, &stderr)
-	if rc != 1 {
-		t.Errorf("rc = %d, want 1 (5xx → operational)", rc)
-	}
-}
-
-func TestRunResume_HappyPath(t *testing.T) {
-	srv := stubServer(t, "POST", "/v1/_resume", 200, `{"state":"running","resumed_runs_count":3}`, nil)
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	rc := RunResume([]string{"--target", srv.URL}, &stdout, &stderr)
-	if rc != 0 {
-		t.Fatalf("rc = %d, stderr = %q", rc, stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "state=running") || !strings.Contains(stdout.String(), "resumed_runs=3") {
-		t.Errorf("stdout = %q, expected state=running + resumed_runs=3", stdout.String())
-	}
-}
-
-func TestRunResume_409NotPaused(t *testing.T) {
-	srv := stubServer(t, "POST", "/v1/_resume", 409, `{"error":"not_paused"}`, nil)
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	rc := RunResume([]string{"--target", srv.URL}, &stdout, &stderr)
-	// 409 is runtime-state, not user error → exit 1 (operational).
-	if rc != 1 {
-		t.Errorf("rc = %d, want 1", rc)
-	}
-}
-
-func TestRunState_HappyPath(t *testing.T) {
-	srv := stubServer(t, "GET", "/v1/_state", 200, `{"state":"paused","paused_runs_count":5}`, nil)
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	rc := RunState([]string{"--target", srv.URL}, &stdout, &stderr)
-	if rc != 0 {
-		t.Fatalf("rc = %d, stderr = %q", rc, stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "state=paused") || !strings.Contains(stdout.String(), "paused_runs=5") {
-		t.Errorf("stdout = %q", stdout.String())
+	if data, _ := os.ReadFile(file); string(data) != `{"schema_version":1,"sections":{}}` {
+		t.Errorf("exported file = %q, want the server's envelope as sent", data)
 	}
 }
 
-// TestRunPause_BadFlagReturns2 — invalid flag triggers a parse error;
-// flag.ContinueOnError returns it; RunPause returns 2.
-func TestRunPause_BadFlagReturns2(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	rc := RunPause([]string{"--bogus"}, &stdout, &stderr)
-	if rc != 2 {
-		t.Errorf("rc = %d, want 2", rc)
-	}
-}
-
-// TestRunPause_SendsBearer — the --token flag lands in the
-// Authorization header.
-func TestRunPause_SendsBearer(t *testing.T) {
-	var gotAuth string
+// --token wins over the environment's.
+func TestAdminCommands_TheTokenFlagBeatsTheEnvironment(t *testing.T) {
+	t.Setenv("LOOMCYCLE_AUTH_TOKEN", "from-env")
+	var auth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAuth = r.Header.Get("Authorization")
-		w.WriteHeader(200)
+		auth = r.Header.Get("Authorization")
 		_, _ = io.WriteString(w, `{"state":"paused"}`)
 	}))
 	defer srv.Close()
-
 	var stdout, stderr bytes.Buffer
-	rc := RunPause([]string{"--target", srv.URL, "--token", "s3cret"}, &stdout, &stderr)
-	if rc != 0 {
-		t.Fatalf("rc = %d", rc)
-	}
-	if gotAuth != "Bearer s3cret" {
-		t.Errorf("Authorization = %q, want Bearer s3cret", gotAuth)
+	if rc := RunPause([]string{"--target", srv.URL, "--token", "s3cret"}, &stdout, &stderr); rc != 0 || auth != "Bearer s3cret" {
+		t.Errorf("rc = %d, Authorization = %q, want 0 and the flag's token", rc, auth)
 	}
 }
 
-// TestParseTimeoutMs validates the shared timeout-clamp helper. Not
-// used by the CLI handlers directly today (they read JSON body) but
-// exercises the helper in case future verbs adopt it.
-func TestParseTimeoutMs(t *testing.T) {
-	for _, tc := range []struct {
-		in    string
-		wantD int64
-		wantE bool
-	}{
-		{"", 0, false},
-		{"100", 100, false},
-		{"-1", 0, true},
-		{"abc", 0, true},
-	} {
-		// parseTimeoutMs is in the http package; not testable from cli.
-		// This test instead verifies the JSON encoding via a round trip.
-		body, _ := json.Marshal(map[string]int64{"timeout_ms": tc.wantD})
-		if tc.in != "" && tc.wantD > 0 {
-			if !strings.Contains(string(body), `"timeout_ms":100`) {
-				t.Errorf("encoded body = %q", body)
-			}
+// Nothing listens there: the invocation was right, so 1.
+func TestAdminCommands_AnUnreachableServerIsOperational(t *testing.T) {
+	type command func([]string, io.Writer, io.Writer) int
+	for name, run := range map[string]command{"GET ": RunHealth, "POST ": RunPause} {
+		var stdout, stderr bytes.Buffer
+		if rc := run([]string{"--target", "http://127.0.0.1:1"}, &stdout, &stderr); rc != 1 || !strings.Contains(stderr.String(), name+"http://127.0.0.1:1/") {
+			t.Errorf("rc = %d, stderr = %q; want 1 and the %srequest named", rc, stderr.String(), name)
 		}
 	}
 }

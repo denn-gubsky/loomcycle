@@ -78,7 +78,7 @@ func TestDocumentSearch_TenantResultsUnchangedByTheMigration(t *testing.T) {
 	for _, tenant := range []string{"tnt", ""} {
 		t.Run(fmt.Sprintf("tenant %q", tenant), func(t *testing.T) {
 			st, raw := pgVectorStoreOrSkip(t)
-			mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+			mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 			if err != nil {
 				t.Fatal(err)
 			}

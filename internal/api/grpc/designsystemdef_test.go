@@ -12,7 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
 
@@ -31,7 +31,7 @@ func (c *designToolConnector) DesignSystemDef(ctx context.Context, in json.RawMe
 // tenant from its principal, so a tenant operator writes its own designs and
 // never reads another tenant's, even by def_id.
 func TestGrpcDesignSystemDef_ConfinesEachTenantOperatorToItsOwnDesigns(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

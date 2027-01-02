@@ -11,6 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
+	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -686,4 +687,25 @@ func (s *Server) subRunCleanup(subRunID string, releaseCancel func(), deregSubGa
 		subCancelFn(nil)
 	}
 	return cleanup
+}
+
+// withSubRunSlot puts on a new child's ctx the sub-run slot it takes at its
+// first turn, and returns release with the slot's end added. Without
+// concurrency.max_concurrent_sub_runs there is no slot: the child works under
+// the global one its tree holds.
+func (s *Server) withSubRunSlot(ctx context.Context, child store.RunIdentity, release func()) (context.Context, func()) {
+	if !s.subRunsCapped() {
+		return concurrency.WithRunSlot(ctx, nil), release
+	}
+	rs := &concurrency.RunSlot{}
+	end := s.subRuns.StartSubRun(rs, child.TenantID, child.UserID)
+	return concurrency.WithRunSlot(ctx, rs), func() {
+		release()
+		end()
+	}
+}
+
+func (s *Server) subRunsCapped() bool {
+	c := s.cfg()
+	return s.subRuns != nil && c != nil && c.Concurrency.MaxConcurrentSubRuns > 0
 }

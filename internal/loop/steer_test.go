@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -259,50 +260,52 @@ func TestRun_Interactive_CancelWhileParked(t *testing.T) {
 // While parked, the run pulses OnHeartbeat so the staleness sweeper doesn't
 // reap it. Lower the interval so the test doesn't wait the production 30s.
 func TestRun_Interactive_HeartbeatFiresWhileParked(t *testing.T) {
-	orig := parkHeartbeatInterval
-	parkHeartbeatInterval = 5 * time.Millisecond
-	defer func() { parkHeartbeatInterval = orig }()
+	synctest.Test(t, func(t *testing.T) {
+		orig := parkHeartbeatInterval
+		parkHeartbeatInterval = 5 * time.Millisecond
+		defer func() { parkHeartbeatInterval = orig }()
 
-	q := make(chan steer.Message, 1)
-	parked := make(chan struct{}, 1)
-	var hb int32
-	ctx, cancel := context.WithCancel(context.Background())
-	prov := &endTurnProvider{}
-	done := make(chan struct{})
-	go func() {
-		_, _ = Run(ctx, RunOptions{
-			Provider:    prov,
-			Model:       "x",
-			Tools:       []tools.Tool{noopTool{}},
-			Dispatcher:  tools.NewDispatcher([]tools.Tool{noopTool{}}),
-			Segments:    steerSegs(),
-			SteerQueue:  q,
-			Interactive: true,
-			OnHeartbeat: func() { atomic.AddInt32(&hb, 1) },
-			OnEvent: func(ev providers.Event) {
-				if ev.Type == providers.EventAwaitingInput {
-					select {
-					case parked <- struct{}{}:
-					default:
+		q := make(chan steer.Message, 1)
+		parked := make(chan struct{}, 1)
+		var hb int32
+		ctx, cancel := context.WithCancel(context.Background())
+		prov := &endTurnProvider{}
+		done := make(chan struct{})
+		go func() {
+			_, _ = Run(ctx, RunOptions{
+				Provider:    prov,
+				Model:       "x",
+				Tools:       []tools.Tool{noopTool{}},
+				Dispatcher:  tools.NewDispatcher([]tools.Tool{noopTool{}}),
+				Segments:    steerSegs(),
+				SteerQueue:  q,
+				Interactive: true,
+				OnHeartbeat: func() { atomic.AddInt32(&hb, 1) },
+				OnEvent: func(ev providers.Event) {
+					if ev.Type == providers.EventAwaitingInput {
+						select {
+						case parked <- struct{}{}:
+						default:
+						}
 					}
-				}
-			},
-		})
-		close(done)
-	}()
-	select {
-	case <-parked:
-	case <-time.After(2 * time.Second):
-		t.Fatal("run did not park")
-	}
-	// Give the park heartbeat ticker a few cycles.
-	time.Sleep(60 * time.Millisecond)
-	cancel()
-	<-done
-	// At least the per-iteration heartbeat (1) plus several park ticks.
-	if got := atomic.LoadInt32(&hb); got < 2 {
-		t.Errorf("heartbeat fired %d times, want ≥2 (park ticker not pulsing)", got)
-	}
+				},
+			})
+			close(done)
+		}()
+		select {
+		case <-parked:
+		case <-time.After(2 * time.Second):
+			t.Fatal("run did not park")
+		}
+		// Give the park heartbeat ticker a few cycles.
+		time.Sleep(60 * time.Millisecond)
+		cancel()
+		<-done
+		// At least the per-iteration heartbeat (1) plus several park ticks.
+		if got := atomic.LoadInt32(&hb); got < 2 {
+			t.Errorf("heartbeat fired %d times, want ≥2 (park ticker not pulsing)", got)
+		}
+	})
 }
 
 func hasUserText(msgs []providers.Message, text string) bool {

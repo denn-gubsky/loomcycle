@@ -12,7 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // TestAudit_IsOnByDefaultWithAGateConfigured: a gate, strict mode or a
@@ -24,9 +24,9 @@ func TestAudit_IsOnByDefaultWithAGateConfigured(t *testing.T) {
 	ctx := context.Background()
 	key := testSecretKey()
 	gate := []config.AuthGate{{Name: "paste", Kind: config.AuthGateKindToken}}
-	open := func(t *testing.T) *sqlite.Store {
+	open := func(t *testing.T) teststore.Store {
 		t.Helper()
-		s, err := sqlite.Open(filepath.Join(t.TempDir(), "store.db"))
+		s, err := teststore.Open(t, filepath.Join(t.TempDir(), "store.db"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -116,9 +116,9 @@ func TestAudit_IsOnByDefaultWithAGateConfigured(t *testing.T) {
 // A retired token does not count.
 func TestAudit_AStoredOperatorTokenMakesTheStreamRequired(t *testing.T) {
 	ctx := context.Background()
-	open := func(t *testing.T, retired bool) *sqlite.Store {
+	open := func(t *testing.T, retired bool) teststore.Store {
 		t.Helper()
-		s, err := sqlite.Open(filepath.Join(t.TempDir(), "store.db"))
+		s, err := teststore.Open(t, filepath.Join(t.TempDir(), "store.db"))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -22,7 +22,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -201,7 +201,7 @@ func TestResume_RecordsARefusedDefinitionOp(t *testing.T) {
 	cfg.Env.AuthToken = "legacy-admin-secret"
 	cfg.Env.OperatorTokenPepper = testTokenPepper
 	cfg.Agents = map[string]config.AgentDef{"worker": {Model: "stub-model", Tools: []string{"DefProbe"}, SystemPrompt: "role:worker."}}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "defop.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "defop.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

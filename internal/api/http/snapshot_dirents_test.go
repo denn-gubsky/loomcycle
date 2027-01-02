@@ -9,7 +9,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -56,12 +56,12 @@ func docCall(t *testing.T, d *builtin.Document, ctx context.Context, in map[stri
 }
 
 func TestRestore_EveryCallSiteBringsDocumentsBackAtTheirPaths(t *testing.T) {
-	src, err := storesqlite.Open(filepath.Join(t.TempDir(), "source.db"))
+	src, err := teststore.Open(t, filepath.Join(t.TempDir(), "source.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = src.Close() })
-	srcMem, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	srcMem, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestRestore_EveryCallSiteBringsDocumentsBackAtTheirPaths(t *testing.T) {
 	for _, via := range []string{"connector", "http"} {
 		t.Run(via, func(t *testing.T) {
 			srv, _ := makeServer(t, completingProvider(), makeBaseConfig())
-			mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+			mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -168,12 +168,12 @@ func TestRestore_EveryCallSiteBringsDocumentsBackAtTheirPaths(t *testing.T) {
 // A document named twice keeps both names on restore: set_path adds a name, it
 // does not move the first one.
 func TestRestore_DocumentKeepsEveryNameItHad(t *testing.T) {
-	src, err := storesqlite.Open(filepath.Join(t.TempDir(), "source.db"))
+	src, err := teststore.Open(t, filepath.Join(t.TempDir(), "source.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = src.Close() })
-	srcMem, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	srcMem, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestRestore_DocumentKeepsEveryNameItHad(t *testing.T) {
 	}
 
 	srv, _ := makeServer(t, completingProvider(), makeBaseConfig())
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}

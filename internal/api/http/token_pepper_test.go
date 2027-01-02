@@ -19,7 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // RFC ES #6 / D2 — the derived token pepper and the older-form lookups.
@@ -33,7 +33,7 @@ func pepperKey(b byte) string {
 // resolve goes to the store, which is what these tests observe.
 func derivedPepperServer(t *testing.T, env config.Env) (*Server, store.Store) {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

@@ -578,8 +578,8 @@ func TestSCIM_OnlyAnOperatorsUnlinkHoldsTheJoinsOfAGroupPush(t *testing.T) {
 }
 
 // Whether one member's account is unlinked cannot be read: that member only
-// loses what an unlinked one would, every other member syncs (the stored SCIM
-// membership leaves a repeated push nothing to do), and the push says so.
+// loses what an unlinked one would, every other member syncs, and the push says
+// so.
 func TestSCIM_AMemberWhoseAccountCannotBeReadHoldsNobodyElseUp(t *testing.T) {
 	f := newSCIMFixture(t, scimOpts{trusted: true, groups: true})
 	ctx := context.Background()

@@ -44,7 +44,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/decision"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -167,7 +167,7 @@ func newEnv(t *testing.T, o envOptions) *env {
 			"ollama/nimble": {Input: 2, Output: 10},
 		}}
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "decide.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "decide.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

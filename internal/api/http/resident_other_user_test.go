@@ -12,7 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -28,7 +28,7 @@ func residentScopeServer(t *testing.T) (*Server, *scopeRecorder) {
 		{Type: providers.EventText, Text: "ok"},
 		{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{InputTokens: 1, OutputTokens: 1}},
 	}}}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "resident-scope.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "resident-scope.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

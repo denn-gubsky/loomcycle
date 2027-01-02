@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // parkWhenPaused simulates a run's pause gate: once a pause is declared it
@@ -244,7 +244,7 @@ func (s replicaStampedStore) ListPausedRuns(ctx context.Context) ([]store.Run, e
 // held here (restored from a snapshot, or left by this replica's previous
 // process) is no different.
 func TestManager_ResumeFlipsOnlyThisReplicasPausedRows(t *testing.T) {
-	base, err := sqlite.Open(":memory:")
+	base, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +397,7 @@ func (h *holdFirstResumeFlip) SetRunPauseState(ctx context.Context, runID, state
 // before Resume reaches its row: which rows are held is decided before any
 // gate is woken, alongside the paused-list snapshot.
 func TestManager_ResumeCountsAWokenRunThatEndsBeforeItsRowIsReached(t *testing.T) {
-	base, err := sqlite.Open(":memory:")
+	base, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

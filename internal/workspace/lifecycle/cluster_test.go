@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/clustertest"
 )
 
@@ -13,7 +13,7 @@ import (
 // job runs the same suite (internal/store/postgres).
 func TestCluster_SQLite(t *testing.T) {
 	clustertest.Run(t, func(t *testing.T) store.Store {
-		st, err := storesqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
+		st, err := teststore.Open(t, filepath.Join(t.TempDir(), "ws.db"))
 		if err != nil {
 			t.Fatal(err)
 		}

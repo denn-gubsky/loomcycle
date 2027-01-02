@@ -1,7 +1,7 @@
 package sqlite
 
 // sessionActivitySection: when something last happened in a chat (RFC JM phase
-// 5). Mirrors postgres 0205, where the rules are explained.
+// 5). Mirrors postgres 0207, where the rules are explained.
 func sessionActivitySection() schemaPlan {
 	return schemaPlan{columns: []string{
 		`ALTER TABLE sessions ADD COLUMN last_activity_at INTEGER`,

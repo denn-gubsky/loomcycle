@@ -17,7 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -239,7 +239,7 @@ func TestResumedRun_KeepsItsOwnSampling(t *testing.T) {
 	cfg.Env.AuthToken = ""
 
 	prov := &recordingScriptedProvider{defaultS: endTurn()}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "runcfg.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "runcfg.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestResumedRun_KeepsItsContextWindow(t *testing.T) {
 	cfg.Env.AuthToken = ""
 
 	prov := &recordingScriptedProvider{defaultS: endTurn()}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "runcfg_ctx.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "runcfg_ctx.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,7 +394,7 @@ func TestResumedRun_KeepsItsCallerHostNarrowing(t *testing.T) {
 		HostAllowlist:        cfg.Env.HTTPHostAllowlist,
 		PrivateHostAllowlist: cfg.Env.HTTPPrivateHostAllowlist,
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "runcfg_hosts.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "runcfg_hosts.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -569,7 +569,7 @@ func TestMessages_RecordsThatTheRunIsInteractive(t *testing.T) {
 		"chatty": {Model: "stub-model", Tools: []string{}, SystemPrompt: "you chat"},
 	}
 	prov := &recordingScriptedProvider{defaultS: endTurn()}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "msg_interactive.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "msg_interactive.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

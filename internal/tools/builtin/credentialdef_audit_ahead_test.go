@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync/atomic"
@@ -436,6 +437,7 @@ func oauthOnFaults(t *testing.T) (placedFixture, *writeFaults, *oauthtest.Server
 // the credential here did half of its work: the trail says so, and does not
 // say that nothing happened. One that revoked nothing failed.
 func TestCredentialDefAudit_AStopAfterTheRevocationIsRecordedAsPartial(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		op, action string
 		serverDown bool
@@ -446,18 +448,21 @@ func TestCredentialDefAudit_AStopAfterTheRevocationIsRecordedAsPartial(t *testin
 		{"oauth_disconnect", "oauth_disconnect", true, "failed"},
 		{"delete", "oauth_delete", true, "failed"},
 	} {
-		f, st, srv := oauthOnFaults(t)
-		srv.Set(func(s *oauthtest.Server) { s.Revoke500 = tc.serverDown })
-		st.fault = func() (bool, error) { return false, errors.New("disk full") }
-		from := len(f.audit.actions())
-		if _, res := credExec(t, f.tool, f.tenantOp(), `{"op":"`+tc.op+`","scope":"tenant","name":"docs"}`); !res.IsError {
-			t.Fatalf("%s: %s, want the store's fault", tc.op, res.Text)
-		}
-		evs := f.audit.actions()[from:]
-		if len(evs) != 2 || changeStatus(t, evs[0]) != tc.action+" intent" || changeStatus(t, evs[1]) != tc.action+" "+tc.want+" failed" ||
-			(evs[1].ChangeCounts["grants_revoked"] == 1) != (tc.want == "partial") {
-			t.Errorf("%s with the server down %v: recorded %+v, want an intent, then %s", tc.op, tc.serverDown, evs, tc.want)
-		}
+		t.Run(fmt.Sprintf("%s, server down %v", tc.op, tc.serverDown), func(t *testing.T) {
+			t.Parallel() // the connect polls for a second
+			f, st, srv := oauthOnFaults(t)
+			srv.Set(func(s *oauthtest.Server) { s.Revoke500 = tc.serverDown })
+			st.fault = func() (bool, error) { return false, errors.New("disk full") }
+			from := len(f.audit.actions())
+			if _, res := credExec(t, f.tool, f.tenantOp(), `{"op":"`+tc.op+`","scope":"tenant","name":"docs"}`); !res.IsError {
+				t.Fatalf("%s: %s, want the store's fault", tc.op, res.Text)
+			}
+			evs := f.audit.actions()[from:]
+			if len(evs) != 2 || changeStatus(t, evs[0]) != tc.action+" intent" || changeStatus(t, evs[1]) != tc.action+" "+tc.want+" failed" ||
+				(evs[1].ChangeCounts["grants_revoked"] == 1) != (tc.want == "partial") {
+				t.Errorf("%s with the server down %v: recorded %+v, want an intent, then %s", tc.op, tc.serverDown, evs, tc.want)
+			}
+		})
 	}
 }
 
@@ -475,18 +480,22 @@ func (s *leavingAudit) Record(e audit.Event) error {
 // A caller that leaves after its intent is written, while the grant is being
 // revoked, leaves a change that was made and is recorded as made.
 func TestCredentialDefAudit_ADisconnectOrDeleteOutlivesItsCaller(t *testing.T) {
+	t.Parallel()
 	for _, op := range []string{"oauth_disconnect", "delete"} {
-		f, _, _ := oauthOnFaults(t)
-		ctx, cancel := context.WithCancel(f.tenantOp())
-		defer cancel()
-		sink := &leavingAudit{leave: cancel}
-		f.tool.Audit = sink
-		if _, res := credExec(t, f.tool, ctx, `{"op":"`+op+`","scope":"tenant","name":"docs"}`); res.IsError {
-			t.Errorf("%s: %s, want it done", op, res.Text)
-		}
-		if evs := sink.actions(); len(evs) != 1 || evs[0].ChangeStatus != audit.ChangeIntent {
-			t.Errorf("%s: recorded %+v, want its intent alone", op, evs)
-		}
+		t.Run(op, func(t *testing.T) {
+			t.Parallel() // the connect polls for a second
+			f, _, _ := oauthOnFaults(t)
+			ctx, cancel := context.WithCancel(f.tenantOp())
+			defer cancel()
+			sink := &leavingAudit{leave: cancel}
+			f.tool.Audit = sink
+			if _, res := credExec(t, f.tool, ctx, `{"op":"`+op+`","scope":"tenant","name":"docs"}`); res.IsError {
+				t.Errorf("%s: %s, want it done", op, res.Text)
+			}
+			if evs := sink.actions(); len(evs) != 1 || evs[0].ChangeStatus != audit.ChangeIntent {
+				t.Errorf("%s: recorded %+v, want its intent alone", op, evs)
+			}
+		})
 	}
 }
 
@@ -557,6 +566,7 @@ func TestCredentialDefAudit_AnUnsettledIntentStopsTheRetry(t *testing.T) {
 // change of its own. What the first one did is recorded, once, and a caller
 // told of a refusal is not told that nothing happened.
 func TestCredentialDefAudit_ARetryAfterTheRevocationRecordsItAsPartial(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		// second is what the store answers to the delete of the secret.
@@ -572,49 +582,52 @@ func TestCredentialDefAudit_ARetryAfterTheRevocationRecordsItAsPartial(t *testin
 		{"replaced twice, not deleted", errors.New("disk full"), false, true, []string{"oauth_delete intent", "oauth_delete partial failed",
 			"credential_deleted intent", "credential_deleted failed", "oauth_delete intent", "oauth_delete failed failed"}},
 	} {
-		f, st, _ := oauthOnFaults(t)
-		var sink interface {
-			audit.Sink
-			actions() []audit.Event
-		} = &placedAudit{}
-		if tc.settleDown {
-			sink = &settleFaults{}
-		}
-		f.tool.Audit = sink
-		writes := []credentialdef.Row{{TenantID: "tnt", Scope: "tenant", Name: "docs", Backend: "inline", Definition: json.RawMessage(`{"value":{}}`)}}
-		if tc.again {
-			rows, err := f.st.CredentialDefListAll(f.admin)
-			must(t, err)
-			if len(rows) != 1 {
-				t.Fatalf("%s: %d credentials stored, want the OAuth one alone", tc.name, len(rows))
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel() // the connect polls for a second
+			f, st, _ := oauthOnFaults(t)
+			var sink interface {
+				audit.Sink
+				actions() []audit.Event
+			} = &placedAudit{}
+			if tc.settleDown {
+				sink = &settleFaults{}
 			}
-			writes = append(writes, rows[0])
-		}
-		st.fault = func() (bool, error) {
-			if len(writes) == 0 {
-				return tc.second == nil, tc.second
+			f.tool.Audit = sink
+			writes := []credentialdef.Row{{TenantID: "tnt", Scope: "tenant", Name: "docs", Backend: "inline", Definition: json.RawMessage(`{"value":{}}`)}}
+			if tc.again {
+				rows, err := f.st.CredentialDefListAll(f.admin)
+				must(t, err)
+				if len(rows) != 1 {
+					t.Fatalf("%s: %d credentials stored, want the OAuth one alone", tc.name, len(rows))
+				}
+				writes = append(writes, rows[0])
 			}
-			_, err := f.st.CredentialDefPut(f.admin, writes[0])
-			writes = writes[1:]
-			return false, err
-		}
-		_, res := credExec(t, f.tool, f.tenantOp(), `{"op":"delete","scope":"tenant","name":"docs"}`)
-		if res.IsError != (tc.second != nil || tc.settleDown) {
-			t.Errorf("%s: %s", tc.name, res.Text)
-		}
-		if tc.settleDown && (!strings.HasPrefix(res.Text, tools.AuditUnavailablePrefix) || !strings.Contains(res.Text, "revoked") || strings.Contains(res.Text, "the change was not made")) {
-			t.Errorf("%s: %q, want it refused for its record, and the revocation told", tc.name, res.Text)
-		}
-		var got []string
-		for _, e := range sink.actions() {
-			got = append(got, changeStatus(t, e))
-			if (e.ChangeCounts["grants_revoked"] == 1) != (e.ChangeStatus == audit.ChangePartial) {
-				t.Errorf("%s: %s counts %v, want the revocation on the partial record alone", tc.name, changeStatus(t, e), e.ChangeCounts)
+			st.fault = func() (bool, error) {
+				if len(writes) == 0 {
+					return tc.second == nil, tc.second
+				}
+				_, err := f.st.CredentialDefPut(f.admin, writes[0])
+				writes = writes[1:]
+				return false, err
 			}
-		}
-		if strings.Join(got, ", ") != strings.Join(tc.want, ", ") {
-			t.Errorf("%s: recorded %v, want %v", tc.name, got, tc.want)
-		}
+			_, res := credExec(t, f.tool, f.tenantOp(), `{"op":"delete","scope":"tenant","name":"docs"}`)
+			if res.IsError != (tc.second != nil || tc.settleDown) {
+				t.Errorf("%s: %s", tc.name, res.Text)
+			}
+			if tc.settleDown && (!strings.HasPrefix(res.Text, tools.AuditUnavailablePrefix) || !strings.Contains(res.Text, "revoked") || strings.Contains(res.Text, "the change was not made")) {
+				t.Errorf("%s: %q, want it refused for its record, and the revocation told", tc.name, res.Text)
+			}
+			var got []string
+			for _, e := range sink.actions() {
+				got = append(got, changeStatus(t, e))
+				if (e.ChangeCounts["grants_revoked"] == 1) != (e.ChangeStatus == audit.ChangePartial) {
+					t.Errorf("%s: %s counts %v, want the revocation on the partial record alone", tc.name, changeStatus(t, e), e.ChangeCounts)
+				}
+			}
+			if strings.Join(got, ", ") != strings.Join(tc.want, ", ") {
+				t.Errorf("%s: recorded %v, want %v", tc.name, got, tc.want)
+			}
+		})
 	}
 }
 

@@ -16,7 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -133,7 +133,7 @@ func TestContinuation_AfterCancelMidTool_AnswersEveryCancelledToolCall(t *testin
 			cfg.Defaults.Provider = "scripted"
 			cfg.Agents = map[string]config.AgentDef{"default": {Model: "stub-model", Tools: []string{"BlockingCall"}}}
 			prov := &toolTurnThenRecordProvider{ids: ids}
-			st, err := storesqlite.Open(filepath.Join(t.TempDir(), "orphan.db"))
+			st, err := teststore.Open(t, filepath.Join(t.TempDir(), "orphan.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -210,7 +210,7 @@ func TestContinuation_StoredOrphanToolCall_ReplaysIntoValidHistory(t *testing.T)
 	cfg.Defaults.Provider = "scripted"
 	prov := &toolTurnThenRecordProvider{}
 	prov.reqs = []providers.Request{{}} // past the tool turn: answer end_turn
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "stored.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "stored.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

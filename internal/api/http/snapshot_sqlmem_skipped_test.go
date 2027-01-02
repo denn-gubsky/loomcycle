@@ -19,7 +19,7 @@ import (
 func TestRestoreSnapshot_BothCallSitesNameTheSkippedSqlMemScopes(t *testing.T) {
 	ctx := context.Background()
 	srv, _ := makeServer(t, completingProvider(), makeBaseConfig())
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestRestoreSnapshot_BothCallSitesNameTheSkippedSqlMemScopes(t *testing.T) {
 // the log.
 func TestRestoreSnapshot_GoesOnWhenTheCallerIsGone(t *testing.T) {
 	ctx := context.Background()
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestRestoreSnapshot_GoesOnWhenTheCallerIsGone(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv, _ := makeServer(t, completingProvider(), makeBaseConfig())
-			dst, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+			dst, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 			if err != nil {
 				t.Fatal(err)
 			}

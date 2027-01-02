@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // An operator loses documents and restores yesterday's snapshot into the live
@@ -61,7 +61,7 @@ func TestDocumentPlane_ASnapshotRestoreIntoALiveScopeIsReportedNotCounted(t *tes
 		if _, err := d.SqlMem.DropScope(context.Background(), key); err != nil {
 			t.Fatal(err)
 		}
-		st, err := sqlite.Open(":memory:")
+		st, err := teststore.Open(t, ":memory:")
 		if err != nil {
 			t.Fatal(err)
 		}

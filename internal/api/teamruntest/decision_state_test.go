@@ -18,7 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/decision"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -164,7 +164,7 @@ func newDecisionEnv(t *testing.T, configured bool) *decisionEnv {
 		Agents:      map[string]config.AgentDef{"desk": {Model: "stub-model", SystemPrompt: "you staff a desk"}},
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "decision-state.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "decision-state.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

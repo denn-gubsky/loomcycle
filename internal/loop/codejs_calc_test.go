@@ -5,12 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -30,31 +27,6 @@ func (c *countingCalc) Execute(ctx context.Context, in json.RawMessage) (tools.R
 	return c.Calc.Execute(ctx, in)
 }
 
-func runCalcAgent(t *testing.T, js string, h *hooks.Dispatcher) (loop.RunResult, *countingCalc) {
-	t.Helper()
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "calculator"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "calculator", "index.js"), []byte(js), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	calc := &countingCalc{}
-	res, err := loop.Run(context.Background(), loop.RunOptions{
-		Provider:   codejs.New(codejs.Config{CodeRoot: root, RunTimeout: 5 * time.Second}),
-		Model:      "code-js",
-		AgentName:  "calculator",
-		Tools:      []tools.Tool{calc},
-		Dispatcher: tools.NewDispatcher([]tools.Tool{calc}),
-		Hooks:      h,
-		Segments:   []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "go"}}}},
-	})
-	if err != nil {
-		t.Fatalf("loop.Run: %v", err)
-	}
-	return res, calc
-}
-
 // A code agent calls Calc through the loop, and the replay that re-runs its
 // script on each turn feeds back the recorded results: three calls evaluate
 // three times, not once per call per turn (1+2+3).
@@ -66,7 +38,8 @@ function run(input) {
   var c = JSON.parse(Calc({ expr: "x + y", vars: { x: a, y: b } })).text;
   return { final_text: "total=" + c };
 }`
-	res, calc := runCalcAgent(t, js, nil)
+	calc := &countingCalc{}
+	res := runScript(t, js, []loop.PromptContentBlock{{Type: "trusted-text", Text: "go"}}, calc)
 	if res.FinalText != "total=4499.96" {
 		t.Errorf("final text = %q, want total=4499.96", res.FinalText)
 	}
@@ -99,7 +72,11 @@ function run(input) {
   try { Calc({ expr: "2 + 2" }); return { final_text: "ran" }; }
   catch (e) { return { final_text: "refused: " + e }; }
 }`
-	res, calc := runCalcAgent(t, js, hooks.NewDispatcher(reg, nil))
+	calc := &countingCalc{}
+	res, _, err := runCode(t, context.Background(), js, func(_ *codejs.Config, o *loop.RunOptions) { o.Hooks = hooks.NewDispatcher(reg, nil) }, calc)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
 	if !strings.Contains(res.FinalText, "Calc is closed for maintenance") {
 		t.Errorf("final text = %q, want the hook's refusal", res.FinalText)
 	}

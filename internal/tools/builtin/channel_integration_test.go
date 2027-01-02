@@ -9,7 +9,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -30,7 +30,7 @@ import (
 // (user-scope shares cursor across agents); this test pins the
 // opposite invariant for the agent-scope case.
 func TestChannelIntegration_AgentScopeIsolatesPerAgent(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -116,7 +116,7 @@ func TestChannelIntegration_AgentScopeIsolatesPerAgent(t *testing.T) {
 // "researcher writes findings; analyst drains them" canonical
 // hand-off pattern from the RFC.
 func TestChannelIntegration_UserScopedQueueSharedAcrossAgents(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -198,7 +198,7 @@ func TestChannelIntegration_UserScopedQueueSharedAcrossAgents(t *testing.T) {
 // promptly with the new message instead of waiting out the full
 // budget.
 func TestChannelIntegration_LongPollWakesOnPublish(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

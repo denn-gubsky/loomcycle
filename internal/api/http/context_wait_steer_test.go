@@ -19,7 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -57,7 +57,7 @@ func TestContextWait_ASteerEndsTheWaitAndReachesTheNextCall(t *testing.T) {
 			{Type: providers.EventDone, StopReason: "end_turn", Usage: usage},
 		},
 	}}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "wait.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "wait.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestContextWait_ASubAgentDoesNotSeeItsParentsInput(t *testing.T) {
 			{Type: providers.EventDone, StopReason: "end_turn", Usage: usage},
 		},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "wait.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "wait.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func waitServer(t *testing.T) (*Server, *recordingScriptedProvider) {
 		}},
 		defaultS: endTurn(),
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "wait.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "wait.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

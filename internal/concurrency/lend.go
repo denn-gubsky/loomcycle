@@ -101,6 +101,11 @@ type RunSlot struct {
 	holds int
 	// pending is the one wait to take the slot back, nil while none waits.
 	pending *slotWait
+	// A sub-run's own slot (subrun.go): own says it is one, working and waiting
+	// count its turn's tool calls by what they do now.
+	own              bool
+	working, waiting int
+	onQueue          func(waiting bool)
 }
 
 // slotWait is a lent slot's place in the queue. The goroutine that queued it
@@ -236,6 +241,12 @@ func (rs *RunSlot) LendParkedUnless(inUse func() bool) bool {
 	if inUse != nil && inUse() {
 		return false
 	}
+	return rs.lendParkedLocked()
+}
+
+// lendParkedLocked lends the slot, or moves a lent one, to the parked count.
+// Caller holds rs.mu, with the slot bound, not ended and nothing pending.
+func (rs *RunSlot) lendParkedLocked() bool {
 	s := rs.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -302,6 +313,9 @@ func (rs *RunSlot) Hold(ctx context.Context) (release func(), waited bool, err e
 	count := func(n int) {
 		rs.mu.Lock()
 		rs.holds += n
+		if n < 0 {
+			rs.lendIdle()
+		}
 		rs.mu.Unlock()
 	}
 	// Counted before the wait: a slot granted to it is not lent again before
@@ -468,8 +482,12 @@ type runSlotKey struct{}
 // WithRunSlot puts the run's slot on the ctx its loop makes its own model calls
 // under, so the lane those calls wait in can lend it. nil clears it: a
 // sub-agent's calls run under its parent's ctx, and the parent's slot is not
-// the child's to lend.
+// the child's to lend. Nor is the tool call the child was started from its own
+// (LendWhileWaiting), so that is cleared always.
 func WithRunSlot(ctx context.Context, rs *RunSlot) context.Context {
+	if ctx.Value(slotCallKey{}) != nil {
+		ctx = context.WithValue(ctx, slotCallKey{}, (*slotCall)(nil))
+	}
 	return context.WithValue(ctx, runSlotKey{}, rs)
 }
 

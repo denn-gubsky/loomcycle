@@ -16,7 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -82,7 +82,7 @@ func newConsolidationEnv(t *testing.T, scripts [][]providers.Event, tune ...func
 	}
 	cfg.Env.AuthToken = ""
 
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "consolidation.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "consolidation.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func setOp(key, text, class, sessionID, runID string) string {
 // in a finished chat come out the other side as durable memory rows, written by
 // a real run through the real tool dispatch under the real grants.
 func TestConsolidate_PlantedFactsWritten(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "seed.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "seed.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

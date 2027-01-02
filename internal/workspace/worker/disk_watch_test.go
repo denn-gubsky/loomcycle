@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/engine"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/kernel"
 )
 
@@ -101,4 +103,83 @@ func TestDiskWatch_ACellPastTheQuotaIsStopped(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantStoppedShort(t, big)
+}
+
+// The refusal of a stopped command ends with the last of what it printed,
+// within the 1024 bytes the core keeps of a detail.
+func TestDiskWatch_AStoppedCommandsOutputEndIsReturned(t *testing.T) {
+	w, _ := quotaWorker(t, 500<<10)
+	a := runOp(t, w, workspace.OpExec, workspace.ExecArgs{Command: "head -c 5000 /dev/zero | tr '\\0' x; echo step-two; " + slowWriter, TimeoutMS: 60000})
+	if a.class != workspace.ClassOverQuota || !strings.HasSuffix(a.detail, "xxx"+"step-two\n") {
+		t.Errorf("the writer = %q %q, want its output's end", a.class, a.detail)
+	}
+	if len(a.detail) > 1024 {
+		t.Errorf("the detail is %d bytes, over what the core keeps", len(a.detail))
+	}
+}
+
+// forgets counts the sessions ended, on a worker of engine name.
+func forgets(w *worker, name string) *int {
+	n := 0
+	w.opt.Engine = name
+	w.engine = &countForget{Engine: w.engine, n: &n}
+	return &n
+}
+
+type countForget struct {
+	engine.Engine
+	n *int
+}
+
+func (e *countForget) Forget(context.Context, string) error { *e.n++; return nil }
+
+// A command that ends over the quota may have left a process writing, and
+// the next command is refused before it is watched: on the container engine
+// the session ends before the command answers. The host engine has none.
+func TestDiskWatch_TheSessionEndsWithAFullWorkspace(t *testing.T) {
+	for _, c := range []struct {
+		name, engine, command string
+		want                  int
+	}{
+		{"over the quota", workspace.EngineContainer, "head -c 600000 /dev/zero > big", 1},
+		{"within it", workspace.EngineContainer, "head -c 6000 /dev/zero > big", 0},
+		{"over it on the host engine", workspace.EngineHost, "head -c 600000 /dev/zero > big", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w, _ := quotaWorker(t, 500<<10)
+			n := forgets(w, c.engine)
+			if a := runOp(t, w, workspace.OpExec, workspace.ExecArgs{Command: c.command, TimeoutMS: 20000}); a.class != "" {
+				t.Fatalf("the command = %q %q", a.class, a.detail)
+			}
+			if *n != c.want {
+				t.Errorf("sessions ended = %d, want %d", *n, c.want)
+			}
+		})
+	}
+}
+
+// A panic in what runs must not leave the workspace measured for ever.
+func TestDiskWatch_APanicLeavesNoWatch(t *testing.T) {
+	w, big := quotaWorker(t, 500<<10)
+	func() {
+		defer func() { _ = recover() }()
+		w.commandInQuota(context.Background(), "ws1", filepath.Dir(big), func(context.Context) answer { panic("boom") })
+	}()
+	w.disk.mu.Lock()
+	defer w.disk.mu.Unlock()
+	if len(w.disk.by) != 0 {
+		t.Error("the workspace is still measured")
+	}
+}
+
+func TestDiskWatch_TheRestBetweenWalksIsBounded(t *testing.T) {
+	for took, want := range map[time.Duration]time.Duration{
+		0:                      time.Second,
+		500 * time.Millisecond: 4500 * time.Millisecond,
+		10 * time.Second:       10 * time.Second,
+	} {
+		if got := diskRest(took); got != want {
+			t.Errorf("after a walk of %v the next waits %v, want %v", took, got, want)
+		}
+	}
 }

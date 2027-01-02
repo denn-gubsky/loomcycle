@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -31,7 +31,7 @@ func slowUsage(provider, model string, queueMs int64) *providers.Usage {
 // row carries the call's timing, the live estimate learns from it, and a fresh
 // server on the same store (a restart) seeds the same estimate back.
 func TestRecordCallUsage_PersistsTheTimingAndASeedRestoresTheEstimate(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "usage.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "usage.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

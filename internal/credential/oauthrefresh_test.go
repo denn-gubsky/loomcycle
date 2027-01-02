@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/credential/credentialdef"
 	"github.com/denn-gubsky/loomcycle/internal/credential/oauthtest"
 	"github.com/denn-gubsky/loomcycle/internal/netguard"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // sub substitutes "Bearer $oauth:<name>" for tenant t's run (agent and user
@@ -121,7 +121,7 @@ func (s *failingStore) CredentialDefPutIf(ctx context.Context, row credentialdef
 }
 
 func TestOAuthRefresh_PersistFailureSetsNeedsReauth(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestOAuthRefresh_ConcurrentCallersMakeOneTokenCall(t *testing.T) {
 // Two replicas over one store: the one that takes the lease refreshes, the
 // other waits for its write instead of spending the refresh token again.
 func TestOAuthRefresh_TwoManagersOneStoreMakeOneTokenCall(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

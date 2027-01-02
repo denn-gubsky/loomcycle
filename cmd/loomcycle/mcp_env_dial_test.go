@@ -13,7 +13,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 )
@@ -244,7 +244,7 @@ func TestMCPPoolBuild_AClientBuiltBeforeTheResolverStillUsesIt(t *testing.T) {
 // and tenant only: the user's own credential of the name, which wins for any
 // other run, is not used.
 func TestSubstituteForRun_NoUserScopeSkipsTheUsersOwnCredential(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

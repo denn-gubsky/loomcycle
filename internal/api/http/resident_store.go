@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/attempts"
+	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
@@ -177,6 +178,7 @@ func (s *Server) readStoredResident(ctx context.Context, runID string) (storedRe
 // and every residentOwnerCheckEvery after, so a wait does not outlast the
 // replica it waits on.
 func (s *Server) awaitStoredResident(ctx context.Context, runID string, sinceSeq int64, timeout time.Duration, blockWhenZero bool) (storedResident, error) {
+	defer concurrency.LendWhileWaiting(ctx)()
 	defer providers.BeginWait(ctx)()
 	var deadline <-chan time.Time
 	if timeout > 0 {
