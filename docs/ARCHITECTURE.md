@@ -137,6 +137,8 @@ An import the test refuses is fixed, not allowlisted. `knownViolations` recorded
 
 References: `internal/archtest/layers.go` (the map, its rules and their reasons), `internal/archtest/layers_test.go`, `scripts/ci/gomodules`.
 
+**The Go cache holds dependencies only.** The `go-deps` job, off pull requests, compiles the modules we depend on (`scripts/ci/build-deps.sh`) and saves them; every other Go job restores that set and saves nothing. `go test` keeps its results in the same cache, so a job that ran tests must never save it: the nightly run would then report a test as passed without running it. `TestCIGoCache_OnlyGoDepsSavesIt` checks this.
+
 ## How CI chooses what to run
 
 A pull request runs the jobs and the Go tests its change can reach, with the costliest of them narrowed further to the change's own area (see "What only the nightly run tests"). A push to `main` that lands one squash-merged pull request is selected the same way. The nightly run (02:17 UTC) and a manual dispatch run everything. On `main` the CI wall time is about 6 minutes, set by the slowest race shard. Before RFC EX Phase 1 it was about 20.
