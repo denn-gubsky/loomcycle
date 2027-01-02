@@ -4,9 +4,22 @@ name: Publish @loomcycle/client to npm
 # The Go binary's release tags use v0.8.x; this workflow piggy-backs
 # on the same tag so the TS adapter version stays in lockstep.
 #
-# Safety: the workflow refuses to publish if package.json's version
-# doesn't match the tag. Tagging without bumping package.json fails
-# loudly without touching npm.
+# Safety: every run publishes from a `v<x.y.z>` tag, and only when
+# adapters/ts/package.json holds the tag's version. A pushed tag whose version
+# differs skips the publish and stays green, because many releases do not
+# change the adapter.
+#
+# Recovery: when a v* tag's publish run was lost (an infrastructure failure,
+# say), start this workflow by hand FROM THAT TAG. Re-tagging would disturb the
+# goreleaser release:
+#
+#   gh workflow run publish-ts-adapter.yml --ref v1.2.3
+#
+# A manual run is held to the same tag and version match and the same approval.
+# Nobody starts one to skip, so it fails, before anything is installed or
+# built, when it was started from a branch or when the versions differ. GitHub
+# runs the workflow file of the chosen tag, so a tag older than this rule still
+# follows the file it was cut with.
 #
 # Auth: npm Trusted Publisher (OIDC) — no NPM_TOKEN secret required.
 # Configure the trust relationship at
@@ -16,19 +29,15 @@ name: Publish @loomcycle/client to npm
 # `id-token: write` on the publish job is the permission setup-node needs to mint
 # the OIDC token that npm exchanges for a short-lived publish token.
 #
-# Inputs reaching `run` steps are limited to GITHUB_REF_NAME (from a
-# git tag — git rejects metacharacters in ref names) and constants.
-# Per the GitHub workflow-injection guide we route the tag through
-# `env:` rather than direct template expansion as defence in depth.
+# Inputs reaching `run` steps are limited to the ref's name and type, the
+# event's name and constants. Per the GitHub workflow-injection guide they go
+# through `env:` rather than direct template expansion, and the tag is matched
+# against a strict pattern before use.
 on:
   push:
     tags:
       - "v*"
-  # Manual escape hatch: publish adapters/ts's current version from the
-  # dispatched ref regardless of a tag. Used when a v* tag's publish run was
-  # lost (e.g. an infra failure) and re-tagging would disturb the goreleaser
-  # release. On dispatch the version-match gate is skipped and package.json's
-  # version is published as-is.
+  # From a v* tag only: see "Recovery" above.
   workflow_dispatch: {}
 
 # Run JavaScript-based actions (checkout, setup-node) on Node.js 24. GitHub
@@ -52,8 +61,23 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       should_publish: ${{ steps.verify.outputs.should_publish }}
-      version: ${{ steps.verify.outputs.version }}
     steps:
+      # First, so that a manual run from a branch stops here.
+      - name: The run is for a version tag
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          TAG_REF: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" != "tag" ]; then
+            echo "::error::this run is for the $REF_TYPE '$TAG_REF'. @loomcycle/client publishes only from a v* tag: start it again with the release's tag as the ref (gh workflow run publish-ts-adapter.yml --ref v<x.y.z>)."
+            exit 1
+          fi
+          if [[ ! "$TAG_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag '$TAG_REF' is not v<x.y.z> or v<x.y.z>-<prerelease>"
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -81,7 +105,8 @@ jobs:
         # on those releases turned every quiet Web-UI bump into a
         # noisy red CI badge with no actionable remediation. The
         # job now succeeds-and-skips when versions don't match, and
-        # publishes only when they do.
+        # publishes only when they do. A manual run exists only to
+        # publish, so there a mismatch is an error.
         #
         # Strip leading `v` because npm tags don't carry it; git
         # tags do.
@@ -91,16 +116,11 @@ jobs:
         run: |
           set -euo pipefail
           PKG_VER=$(node -p "require('./package.json').version")
-          echo "version=$PKG_VER" >> "$GITHUB_OUTPUT"
-          # Manual dispatch: publish package.json's version as-is (the tag-match
-          # gate doesn't apply — the ref may be a branch, not a v* tag).
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            echo "::notice::Manual dispatch — publishing @loomcycle/client@$PKG_VER from $TAG_REF"
-            echo "should_publish=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           TAG_VER="${TAG_REF#v}"
-          if [ "$PKG_VER" != "$TAG_VER" ]; then
+          if [ "$PKG_VER" != "$TAG_VER" ] && [ "$EVENT_NAME" != "push" ]; then
+            echo "::error::adapters/ts/package.json version ($PKG_VER) does not match tag ($TAG_VER), so this tag has no adapter to publish. Start the run from the tag v$PKG_VER, if that release's publish was lost."
+            exit 1
+          elif [ "$PKG_VER" != "$TAG_VER" ]; then
             echo "::notice::Skipping publish — adapters/ts/package.json version ($PKG_VER) does not match tag ($TAG_VER). This is expected for Web-UI-only or binary-only releases. Bump adapters/ts/package.json to match the tag if you want to publish the adapter."
             echo "should_publish=false" >> "$GITHUB_OUTPUT"
           else
@@ -170,15 +190,20 @@ jobs:
 
       - name: Publish
         env:
-          # On a tag the tag decides, not the build job, which ran the
-          # dependencies' code. A dispatch has no tag to go by.
-          VERSION: ${{ github.event_name == 'push' && github.ref_name || needs.build.outputs.version }}
+          # The tag decides the version, on a manual run too: not the build
+          # job, which ran the dependencies' code.
+          REF_TYPE: ${{ github.ref_type }}
+          TAG_REF: ${{ github.ref_name }}
         # Publishes the tarball only if it is the package and version expected.
         # --access public for the scoped package. --provenance attaches the
         # signed build provenance. A tarball publish runs no lifecycle script;
         # --ignore-scripts says so.
         run: |
           set -euo pipefail
+          if [ "$REF_TYPE" != "tag" ] || [[ ! "$TAG_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::'$TAG_REF' ($REF_TYPE) is not a v<x.y.z> tag"
+            exit 1
+          fi
           TARBALLS=(package/*.tgz)
           if [ "${#TARBALLS[@]}" -ne 1 ]; then
             echo "::error::expected one tarball, got: ${TARBALLS[*]}"
@@ -192,7 +217,7 @@ jobs:
           # reads some file names as a git address.
           cp -- "${TARBALLS[0]}" "$RUNNER_TEMP/publish.tgz"
           TARBALL="file:$RUNNER_TEMP/publish.tgz"
-          WANT="@loomcycle/client@${VERSION#v}"
+          WANT="@loomcycle/client@${TAG_REF#v}"
           export WANT
           # Read with the parser `npm publish` uses (npm's own pacote): tar can be
           # shown another package.json than npm takes from the same file. npm also
