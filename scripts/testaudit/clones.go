@@ -23,6 +23,8 @@ type testBody struct {
 	name     string
 	pos      token.Position
 	shingles map[shingle]bool
+	// copyReason is what the doc comment says after copyMark.
+	copyReason string
 }
 
 // clones prints, per package directory, the groups of tests that are near
@@ -66,19 +68,29 @@ func testBodies(dir string) ([]testBody, error) {
 		if err != nil {
 			return nil, err
 		}
-		fset := token.NewFileSet()
-		f, err := parser.ParseFile(fset, file, src, parser.SkipObjectResolution)
+		in, err := fileTests(file, src)
 		if err != nil {
 			return nil, err
 		}
-		for _, d := range f.Decls {
-			fn, ok := d.(*ast.FuncDecl)
-			if !ok || fn.Recv != nil || fn.Body == nil || !strings.HasPrefix(fn.Name.Name, "Test") || fn.Name.Name == "TestMain" {
-				continue
-			}
-			start, end := offset(fset, fn.Body.Lbrace)+1, offset(fset, fn.Body.Rbrace)
-			tests = append(tests, testBody{fn.Name.Name, fset.PositionFor(fn.Pos(), false), shingles(src[start:end])})
+		tests = append(tests, in...)
+	}
+	return tests, nil
+}
+
+func fileTests(file string, src []byte) ([]testBody, error) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, file, src, parser.SkipObjectResolution|parser.ParseComments)
+	if err != nil {
+		return nil, err
+	}
+	var tests []testBody
+	for _, d := range f.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Body == nil || !strings.HasPrefix(fn.Name.Name, "Test") || fn.Name.Name == "TestMain" {
+			continue
 		}
+		start, end := offset(fset, fn.Body.Lbrace)+1, offset(fset, fn.Body.Rbrace)
+		tests = append(tests, testBody{fn.Name.Name, fset.PositionFor(fn.Pos(), false), shingles(src[start:end]), copyReason(fn.Doc)})
 	}
 	return tests, nil
 }
