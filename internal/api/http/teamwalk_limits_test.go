@@ -53,7 +53,7 @@ func TestTeamDefRun_LimitsForOneWalkAreAppliedKeptAndCounted(t *testing.T) {
 		len(p.Takes) != 1 || p.Takes[0] != (providers.TeamTakes{From: "b", On: "success", To: "a", Taken: 1, MaxTakes: 1}) {
 		t.Errorf("run read = %s, want completed at done, sent there by b's transition used up at 1", got)
 	}
-	if want := `{"states":{"a":5},"transitions":[{"from":"b","on":"success","max_takes":1}]}`; string(read.Spec.Team.Limits) != want {
+	if want := `{"states":{"a":5},"transitions":[{"from":"b","on":"success","max_takes":1}]}`; canonJSON(t, read.Spec.Team.Limits) != canonJSON(t, want) {
 		t.Errorf("recorded limits = %s, want %s", read.Spec.Team.Limits, want)
 	}
 	var rounds []string

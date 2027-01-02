@@ -32,7 +32,7 @@ func canaryBody(agent, agentID, extra string) string {
 }
 
 func TestNoTraceWire_TheRequestFieldMakesANoTraceRun(t *testing.T) {
-	srv, dbPath := makeServer(t, canaryAnswer(), noTraceConfig())
+	srv, dbPath := makeSQLiteServer(t, canaryAnswer(), noTraceConfig())
 	code, body := postStrictRun(t, srv, canaryBody("child", "a_req", `,"retention":"none"`))
 	if code != 200 || !strings.Contains(body, "answer "+canary) {
 		t.Fatalf("status %d, or the caller did not get its answer: %s", code, body)
@@ -226,7 +226,7 @@ func TestNoTraceWire_TheAgentDefinitionField(t *testing.T) {
 	def := cfg.Agents["child"]
 	def.Retention = "none"
 	cfg.Agents["child"] = def
-	srv, dbPath := makeServer(t, canaryAnswer(), cfg)
+	srv, dbPath := makeSQLiteServer(t, canaryAnswer(), cfg)
 	if code, body := postStrictRun(t, srv, canaryBody("child", "a_def", `,"retention":"default"`)); code != 200 {
 		t.Fatalf("status %d: %s", code, body)
 	}
