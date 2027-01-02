@@ -264,9 +264,19 @@ func (s *Server) handleListSnapshots(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, snapshotListResponse{Entries: entries})
 }
 
+// storedSnapshot reads a snapshot to hand out or restore (snapshot.Stored).
+func (s *Server) storedSnapshot(ctx context.Context, id string) (store.SnapshotRow, error) {
+	row, err := s.store.SnapshotGet(ctx, id)
+	if err != nil {
+		return row, err
+	}
+	row.JSONContent, err = snapshot.Stored(row.JSONContent)
+	return row, err
+}
+
 func (s *Server) handleGetSnapshot(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	row, err := s.store.SnapshotGet(r.Context(), id)
+	row, err := s.storedSnapshot(r.Context(), id)
 	if err != nil {
 		var nf *store.ErrNotFound
 		if errors.As(err, &nf) {
@@ -378,7 +388,7 @@ func (s *Server) handleRestoreSnapshot(w http.ResponseWriter, r *http.Request) {
 	if len(req.JSON) > 0 {
 		rawBytes = req.JSON
 	} else {
-		row, err := s.store.SnapshotGet(r.Context(), id)
+		row, err := s.storedSnapshot(r.Context(), id)
 		if err != nil {
 			var nf *store.ErrNotFound
 			if errors.As(err, &nf) {
@@ -851,7 +861,7 @@ func (s *Server) restoreFailed(ctx context.Context, result *snapshot.RestoreResu
 
 func (s *Server) handleExportSnapshot(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	row, err := s.store.SnapshotGet(r.Context(), id)
+	row, err := s.storedSnapshot(r.Context(), id)
 	if err != nil {
 		var nf *store.ErrNotFound
 		if errors.As(err, &nf) {
