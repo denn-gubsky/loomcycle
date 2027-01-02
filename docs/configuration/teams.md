@@ -871,10 +871,13 @@ on a subscribed source becomes a wave of agent runs. Arrive at it deliberately.
   it is not run again. Answer within a day, or set `interactive_ttl_seconds`.
 
   ⚠️ **Nothing counts these repeats.** A message whose walk reaches the limit
-  every time is run again about once a day, billed each time, until the message
-  expires on its channel or you retire the team. The backoff does not stop it: it
-  is at most 10 minutes, and each replica keeps its own, so in a cluster another
-  replica may start the walk sooner.
+  every time is run again about once a day, billed each time, until the message is
+  acknowledged or removed, or you retire the team. A message expires only if it
+  was published with a TTL: the default is none, and one delivered by a webhook
+  has none even when its channel sets `default_ttl`. Retiring the team stops later
+  walks, not the one already running: cancel that one too. The backoff does not
+  stop the repeats: it is at most 10 minutes, and each replica keeps its own, so
+  in a cluster another replica may start the walk sooner.
 - **Each walk pins a database connection until it ends** in a cluster without
   `cluster.session_lock: lease`, so 4 walks hold 4. Their members' runs pin none,
   but need connections from the same pool to record their work: a small
