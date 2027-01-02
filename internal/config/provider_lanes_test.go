@@ -9,7 +9,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// lanesBlock is the documented shape, every new key set.
+// lanesBlock is the documented shape, every lane key set. Its two capped models,
+// one named by an alias, run one request at a time beside others that run four.
 const lanesBlock = `
 providers:
   ollama-local:
@@ -19,9 +20,11 @@ providers:
     models_in_flight_exempt_kinds: [embedder]
     model_switch_max_wait_ms: 30000
     lanes:
-      chat:     { max_concurrent: 4, quantum_calls: 4, affinity_hold_ms: 5000 }
+      chat:     { max_concurrent: 4, quantum_calls: 4, affinity_hold_ms: 5000, model_caps: { qwen3.6:latest: 1, ornith: 1 } }
       decision: { max_concurrent: 2 }
       embedder: { max_concurrent: 2, background_share: 0.25 }
+models:
+  ornith: { provider: ollama-local, model: "ornith-1.5:35b" }
 `
 
 func wantLanesBlock() ProviderConfig {
@@ -32,7 +35,7 @@ func wantLanesBlock() ProviderConfig {
 		ModelSwitchMaxWaitMS:      30000,
 		ModelsInFlightExemptKinds: []string{ModelKindEmbedder},
 		Lanes: map[string]ProviderLane{
-			ModelKindChat:     {MaxConcurrent: 4, QuantumCalls: 4, AffinityHoldMS: 5000},
+			ModelKindChat:     {MaxConcurrent: 4, QuantumCalls: 4, AffinityHoldMS: 5000, ModelCaps: map[string]int{"qwen3.6:latest": 1, "ornith": 1}},
 			ModelKindDecision: {MaxConcurrent: 2},
 			ModelKindEmbedder: {MaxConcurrent: 2, BackgroundShare: 0.25},
 		},
@@ -44,21 +47,14 @@ func laneCfg(pc ProviderConfig) *Config {
 	if pc.Driver == "" {
 		pc.Driver = "ollama"
 	}
-	return &Config{
-		Defaults:    Defaults{Provider: "anthropic", Model: "x"},
-		Concurrency: Concurrency{MaxConcurrentRuns: 1},
-		Providers:   map[string]ProviderConfig{"ollama-local": pc},
-	}
+	return providersCfg(map[string]ProviderConfig{"ollama-local": pc})
 }
 
 // The documented block loads through the real loader (so it also validates),
-// and survives a marshal back to yaml and to json — the two encodings the
+// keeps an alias key as written, and survives a marshal back to yaml and to json — the two encodings the
 // reload diff and an admin surface use.
 func TestProviderLanes_RoundTripKeepsEveryKey(t *testing.T) {
-	cfg, err := LoadLayers(Layer{Name: "op", Data: []byte(lanesBlock)})
-	if err != nil {
-		t.Fatalf("LoadLayers: %v", err)
-	}
+	cfg := mustLoadOn(t, lanesBlock, "")
 	want := wantLanesBlock()
 	got := cfg.Providers["ollama-local"]
 	if !reflect.DeepEqual(got, want) {
@@ -82,7 +78,8 @@ func TestProviderLanes_RoundTripKeepsEveryKey(t *testing.T) {
 		t.Fatalf("json marshal: %v", err)
 	}
 	for _, key := range []string{`"max_models_in_flight":1`, `"model_switch_max_wait_ms":30000`, `"models_in_flight_exempt_kinds":["embedder"]`, `"lanes":{`,
-		`"quantum_calls":4`, `"affinity_hold_ms":5000`, `"background_share":0.25`} {
+		`"quantum_calls":4`, `"affinity_hold_ms":5000`, `"background_share":0.25`,
+		`"model_caps":{"ornith":1,"qwen3.6:latest":1}`} {
 		if !strings.Contains(string(j), key) {
 			t.Errorf("json %s is missing %s", j, key)
 		}
@@ -96,21 +93,29 @@ func TestProviderLanes_RoundTripKeepsEveryKey(t *testing.T) {
 	}
 }
 
-// An entry that sets none of the new keys serialises exactly as before, so the
-// reload diff does not see a change in configs that never mention lanes.
+// An entry that sets none of the lane keys, and a lane that sets no model_caps,
+// serialise without them, so the reload diff does not see a change in configs
+// that never mention them.
 func TestProviderLanes_UnsetKeysAreNotSerialised(t *testing.T) {
-	pc := ProviderConfig{Driver: "ollama", MaxConcurrent: 4}
-	y, err := yaml.Marshal(pc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	j, err := json.Marshal(pc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []string{"lanes", "max_models_in_flight", "model_switch_max_wait_ms", "models_in_flight_exempt_kinds"} {
-		if strings.Contains(string(y), key) || strings.Contains(string(j), key) {
-			t.Errorf("%s serialised on an entry that does not set it:\nyaml: %sjson: %s", key, y, j)
+	for _, c := range []struct {
+		pc  ProviderConfig
+		not []string
+	}{
+		{ProviderConfig{Driver: "ollama", MaxConcurrent: 4}, []string{"lanes", "max_models_in_flight", "model_switch_max_wait_ms", "models_in_flight_exempt_kinds"}},
+		{ProviderConfig{Driver: "ollama", Lanes: map[string]ProviderLane{ModelKindChat: {MaxConcurrent: 4}}}, []string{"model_caps"}},
+	} {
+		y, err := yaml.Marshal(c.pc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		j, err := json.Marshal(c.pc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range c.not {
+			if strings.Contains(string(y), key) || strings.Contains(string(j), key) {
+				t.Errorf("%s serialised on an entry that does not set it:\nyaml: %sjson: %s", key, y, j)
+			}
 		}
 	}
 }
@@ -181,41 +186,34 @@ func TestProviderConfig_ModelSwitchMaxWaitDefaultsOnlyWhenModelsAreCapped(t *tes
 	}
 }
 
-func TestValidate_ProviderLanesAccepted(t *testing.T) {
-	cases := []struct {
-		name string
-		pc   ProviderConfig
-	}{
-		{"the documented block", wantLanesBlock()},
-		{"max_concurrent equal to lanes.chat.max_concurrent",
-			ProviderConfig{MaxConcurrent: 4, Lanes: map[string]ProviderLane{ModelKindChat: {MaxConcurrent: 4}}}},
-		{"chat tuning capped by the max_concurrent shorthand",
-			ProviderConfig{MaxConcurrent: 4, Lanes: map[string]ProviderLane{ModelKindChat: {QuantumCalls: 4, AffinityHoldMS: 5000, BackgroundShare: 0.5}}}},
-		{"an empty lane",
-			ProviderConfig{Lanes: map[string]ProviderLane{ModelKindDecision: {}}}},
-		{"model_switch_max_wait_ms without max_models_in_flight",
-			ProviderConfig{ModelSwitchMaxWaitMS: 1000}},
-		{"every kind exempt from max_models_in_flight",
-			ProviderConfig{MaxModelsInFlight: 1, ModelsInFlightExemptKinds: []string{ModelKindChat, ModelKindDecision, ModelKindEmbedder}}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := validate(laneCfg(tc.pc)); err != nil {
-				t.Errorf("rejected: %v", err)
-			}
-		})
-	}
+var laneModels = map[string]ModelRef{
+	"ornith":  {Provider: "ollama-local", Model: "ornith-1.5:35b"},
+	"newest":  {Provider: "ollama-local", ModelPattern: "qwen*"},
+	"cloud-q": {Provider: "anthropic", Model: "claude-x"},
 }
 
-func TestValidate_ProviderLanesRejected(t *testing.T) {
+// Each rule of the lane keys is checked per provider entry, and its refusal
+// names the entry, the lane and the key.
+func TestValidate_ProviderLanes(t *testing.T) {
 	lanes := func(kind string, l ProviderLane) ProviderConfig {
 		return ProviderConfig{Lanes: map[string]ProviderLane{kind: l}}
 	}
-	cases := []struct {
+	for _, tc := range []struct {
 		name string
 		pc   ProviderConfig
-		want []string // every substring must appear
+		want []string // every phrase must appear; nil = accepted
 	}{
+		{"the documented block", wantLanesBlock(), nil},
+		{"max_concurrent equal to lanes.chat.max_concurrent", ProviderConfig{MaxConcurrent: 4, Lanes: map[string]ProviderLane{ModelKindChat: {MaxConcurrent: 4}}}, nil},
+		{"chat tuning capped by the max_concurrent shorthand", ProviderConfig{MaxConcurrent: 4, Lanes: map[string]ProviderLane{ModelKindChat: {QuantumCalls: 4, AffinityHoldMS: 5000, BackgroundShare: 0.5}}}, nil},
+		{"an empty lane", ProviderConfig{Lanes: map[string]ProviderLane{ModelKindDecision: {}}}, nil},
+		{"model_switch_max_wait_ms without max_models_in_flight", ProviderConfig{ModelSwitchMaxWaitMS: 1000}, nil},
+		{"every kind exempt from max_models_in_flight", ProviderConfig{MaxModelsInFlight: 1, ModelsInFlightExemptKinds: []string{ModelKindChat, ModelKindDecision, ModelKindEmbedder}}, nil},
+		{"plain names on a capped lane", lanes(ModelKindChat, ProviderLane{MaxConcurrent: 4, ModelCaps: map[string]int{"qwen3.6:latest": 1, "gpt-oss:20b": 4}}), nil},
+		{"the chat lane capped by the max_concurrent shorthand", ProviderConfig{MaxConcurrent: 4, Lanes: map[string]ProviderLane{ModelKindChat: {ModelCaps: map[string]int{"qwen3.6:latest": 1}}}}, nil},
+		{"an alias of this provider", lanes(ModelKindChat, ProviderLane{MaxConcurrent: 4, ModelCaps: map[string]int{"ornith": 1}}), nil},
+		{"a decision lane", ProviderConfig{Lanes: map[string]ProviderLane{ModelKindDecision: {MaxConcurrent: 2, ModelCaps: map[string]int{"nimble": 1}}}}, nil},
+
 		{"unknown lane key",
 			lanes("rerank", ProviderLane{MaxConcurrent: 1}),
 			[]string{"providers.ollama-local", `unknown lane "rerank"`, "[chat decision embedder image_generator audio_generator]"}},
@@ -265,25 +263,75 @@ func TestValidate_ProviderLanesRejected(t *testing.T) {
 		{"max_concurrent and lanes.chat.max_concurrent differ",
 			ProviderConfig{MaxConcurrent: 4, Lanes: map[string]ProviderLane{ModelKindChat: {MaxConcurrent: 2}}},
 			[]string{"providers.ollama-local: max_concurrent (4)", "lanes.chat.max_concurrent (2)", "differ"}},
-	}
-	for _, tc := range cases {
+		{"a cap of 0",
+			lanes(ModelKindChat, ProviderLane{MaxConcurrent: 4, ModelCaps: map[string]int{"m": 0}}),
+			[]string{"providers.ollama-local.lanes.chat: model_caps.m must be >= 1"}},
+		{"a negative cap",
+			lanes(ModelKindChat, ProviderLane{MaxConcurrent: 4, ModelCaps: map[string]int{"m": -1}}),
+			[]string{"model_caps.m must be >= 1"}},
+		{"a cap above the lane's",
+			lanes(ModelKindChat, ProviderLane{MaxConcurrent: 2, ModelCaps: map[string]int{"m": 3}}),
+			[]string{"model_caps.m (3) is above the lane's max_concurrent (2)"}},
+		{"a cap above the shorthand's",
+			ProviderConfig{MaxConcurrent: 2, Lanes: map[string]ProviderLane{ModelKindChat: {ModelCaps: map[string]int{"m": 3}}}},
+			[]string{"model_caps.m (3) is above the lane's max_concurrent (2)"}},
+		{"model_caps on an uncapped lane",
+			lanes(ModelKindChat, ProviderLane{ModelCaps: map[string]int{"m": 1}}),
+			[]string{"providers.ollama-local.lanes.chat: model_caps is set but the lane has no max_concurrent"}},
+		{"model_caps on a lane the shorthand does not reach",
+			ProviderConfig{MaxConcurrent: 4, Lanes: map[string]ProviderLane{ModelKindDecision: {ModelCaps: map[string]int{"m": 1}}}},
+			[]string{"providers.ollama-local.lanes.decision: model_caps is set but the lane has no max_concurrent"}},
+		{"an empty key",
+			lanes(ModelKindChat, ProviderLane{MaxConcurrent: 4, ModelCaps: map[string]int{" ": 1}}),
+			[]string{"model_caps: a key is empty"}},
+		{"a model_pattern alias",
+			lanes(ModelKindChat, ProviderLane{MaxConcurrent: 4, ModelCaps: map[string]int{"newest": 1}}),
+			[]string{"model_caps.newest is a model_pattern alias"}},
+		{"an alias of another provider",
+			lanes(ModelKindChat, ProviderLane{MaxConcurrent: 4, ModelCaps: map[string]int{"cloud-q": 1}}),
+			[]string{`model_caps.cloud-q is an alias of provider "anthropic", not "ollama-local"`}},
+		{"an alias and its model both capped",
+			lanes(ModelKindChat, ProviderLane{MaxConcurrent: 4, ModelCaps: map[string]int{"ornith": 1, "ornith-1.5:35b": 1}}),
+			[]string{"model_caps.ornith and model_caps.ornith-1.5:35b both name model \"ornith-1.5:35b\""}},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validate(laneCfg(tc.pc))
-			if err == nil {
-				t.Fatalf("accepted, want an error containing %q", tc.want)
-			}
-			for _, sub := range tc.want {
-				if !strings.Contains(err.Error(), sub) {
-					t.Errorf("error %q does not contain %q", err, sub)
-				}
-			}
+			cfg := laneCfg(tc.pc)
+			cfg.Models = laneModels
+			checkRefusal(t, validate(cfg), tc.want...)
 		})
 	}
 }
 
-// builtinLanes stands in for the embedded default-providers layer: operator
-// entries merge over it key by key, before the typed decode.
-const builtinLanes = `
+// ResolveModelCaps keys each cap by the concrete model: an alias of this
+// provider becomes its model, a plain name stays.
+func TestResolveModelCaps_ResolvesThisProvidersAliases(t *testing.T) {
+	models := map[string]ModelRef{
+		"ornith":  {Provider: "ollama-local", Model: "ornith-1.5:35b"},
+		"bare":    {Model: "gemma4:latest"},
+		"cloud-q": {Provider: "ollama", Model: "qwen3.6:cloud"},
+	}
+	got := ResolveModelCaps(models, "ollama-local", map[string]int{"ornith": 1, "bare": 2, "qwen3.6:latest": 1})
+	want := map[string]int{"ornith-1.5:35b": 1, "gemma4:latest": 2, "qwen3.6:latest": 1}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ResolveModelCaps = %v, want %v", got, want)
+	}
+	if got := ResolveModelCaps(models, "ollama-local", nil); got != nil {
+		t.Errorf("ResolveModelCaps(nil) = %v, want nil", got)
+	}
+	// Two keys naming one model (refused at load) resolve to the lower cap, in
+	// whichever order the map gives them.
+	for range 50 {
+		if got := ResolveModelCaps(models, "ollama-local", map[string]int{"ornith": 3, "ornith-1.5:35b": 2}); got["ornith-1.5:35b"] != 2 {
+			t.Fatalf("colliding keys = %v, want the lower cap 2", got)
+		}
+	}
+}
+
+// Operator entries merge over the embedded default-providers layer key by key,
+// before the typed decode: a lane, or one field of a lane, the operator writes
+// leaves what the built-in layer said beside it.
+func TestLoadLayers_OperatorLanesMergeOverTheBuiltinEntry(t *testing.T) {
+	const builtin = `
 providers:
   ollama-local:
     driver: ollama
@@ -291,51 +339,23 @@ providers:
     lanes:
       chat: { max_concurrent: 4, quantum_calls: 4 }
 `
-
-func TestLoadLayers_OperatorLaneKeepsBuiltinSiblingLanes(t *testing.T) {
-	op := `
-providers:
-  ollama-local:
-    lanes:
-      embedder: { max_concurrent: 2 }
-`
-	cfg, err := LoadLayers(Layer{Name: "builtin", Data: []byte(builtinLanes)}, Layer{Name: "op", Data: []byte(op)})
-	if err != nil {
-		t.Fatalf("LoadLayers: %v", err)
-	}
-	got := cfg.Providers["ollama-local"]
-	want := map[string]ProviderLane{
-		ModelKindChat:     {MaxConcurrent: 4, QuantumCalls: 4},
-		ModelKindEmbedder: {MaxConcurrent: 2},
-	}
-	if !reflect.DeepEqual(got.Lanes, want) {
-		t.Errorf("lanes = %+v, want %+v", got.Lanes, want)
-	}
-	if got.Driver != "ollama" || got.MaxModelsInFlight != 1 {
-		t.Errorf("built-in driver/max_models_in_flight lost: %+v", got)
-	}
-}
-
-func TestLoadLayers_OperatorLaneFieldKeepsBuiltinLaneCap(t *testing.T) {
-	op := `
+	cfg, err := LoadLayers(Layer{Name: "builtin", Data: []byte(builtin)}, Layer{Name: "op", Data: []byte(`
 providers:
   ollama-local:
     model_switch_max_wait_ms: 10000
     lanes:
-      chat:
-        quantum_calls: 8
-`
-	cfg, err := LoadLayers(Layer{Name: "builtin", Data: []byte(builtinLanes)}, Layer{Name: "op", Data: []byte(op)})
+      chat: { quantum_calls: 8 }
+      embedder: { max_concurrent: 2 }
+`)})
 	if err != nil {
 		t.Fatalf("LoadLayers: %v", err)
 	}
-	got := cfg.Providers["ollama-local"]
-	want := map[string]ProviderLane{ModelKindChat: {MaxConcurrent: 4, QuantumCalls: 8}}
-	if !reflect.DeepEqual(got.Lanes, want) {
-		t.Errorf("lanes = %+v, want %+v", got.Lanes, want)
-	}
-	if got.MaxModelsInFlight != 1 || got.ModelSwitchMaxWaitMS != 10000 {
-		t.Errorf("max_models_in_flight/model_switch_max_wait_ms = %d/%d, want 1/10000", got.MaxModelsInFlight, got.ModelSwitchMaxWaitMS)
+	want := ProviderConfig{Driver: "ollama", MaxModelsInFlight: 1, ModelSwitchMaxWaitMS: 10000, Lanes: map[string]ProviderLane{
+		ModelKindChat:     {MaxConcurrent: 4, QuantumCalls: 8},
+		ModelKindEmbedder: {MaxConcurrent: 2},
+	}}
+	if got := cfg.Providers["ollama-local"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("merged entry = %+v, want %+v", got, want)
 	}
 }
 
@@ -346,9 +366,7 @@ func TestLoadLayers_ShorthandAndChatLaneCapAcrossLayersMustAgree(t *testing.T) {
 	builtin := "providers:\n  ollama-local:\n    driver: ollama\n    max_concurrent: 4\n"
 	op := "providers:\n  ollama-local:\n    lanes:\n      chat: { max_concurrent: 2 }\n"
 	_, err := LoadLayers(Layer{Name: "builtin", Data: []byte(builtin)}, Layer{Name: "op", Data: []byte(op)})
-	if err == nil || !strings.Contains(err.Error(), "max_concurrent (4)") || !strings.Contains(err.Error(), "lanes.chat.max_concurrent (2)") {
-		t.Errorf("got %v, want an error naming both caps", err)
-	}
+	wantError(t, err, "max_concurrent (4)", "lanes.chat.max_concurrent (2)")
 }
 
 // A hot reload decides what to apply from the section diff, so a lanes-only
