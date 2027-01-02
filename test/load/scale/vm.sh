@@ -26,7 +26,7 @@ export SCALE_RESULTS="$DIR/results"
 # then, which would be measured as loomcycle's delay. A directory and not a
 # container's own tmpfs, which would be empty after run 4 restarts Postgres.
 WAL=""
-[ ! -d /dev/shm ] || WAL="/dev/shm/$NAME-wal"
+[ ! -d /dev/shm ] || WAL="/dev/shm/$NAME/wal"
 mkdir -p "$SCALE_RESULTS"
 
 die() { echo "vm.sh: $*" >&2; exit 1; }
@@ -43,12 +43,30 @@ pg_sql() { docker exec -i "$NAME" psql -U postgres -v ON_ERROR_STOP=1 -q "$@"; }
 
 pg_stop() { docker rm -f "$NAME" "$NAME-pooler" >/dev/null 2>&1 || true; }
 
+# wal_dir makes the WAL's directory in one only this user can enter. Everyone may
+# write to /dev/shm, and root in a container empties the WAL: a link somebody
+# else left under this name would have it empty another directory.
+wal_dir() {
+    [ -n "$WAL" ] || return 0
+    local own="${WAL%/*}"
+    mkdir -m 700 "$own" 2>/dev/null || true
+    [ ! -L "$own" ] && [ -d "$own" ] && [ -O "$own" ] || die "$own is not a directory of this user's; remove it first"
+    chmod 700 "$own"
+    mkdir -p "$WAL"
+}
+
 # wal_drop removes the WAL, whose files are not this user's.
-wal_drop() { [ -z "$WAL" ] || docker run --rm -v /dev/shm:/shm "$PG_IMAGE" rm -rf "/shm/$NAME-wal"; }
+wal_drop() {
+    [ -n "$WAL" ] || return 0
+    wal_dir
+    docker run --rm -v "${WAL%/*}:/own" "$PG_IMAGE" rm -rf /own/wal
+    rmdir "${WAL%/*}"
+}
 
 # pg_start CONNECTIONS, on the volume this script works with.
 pg_start() {
     docker rm -f "$NAME" >/dev/null 2>&1 || true
+    wal_dir
     docker run -d --name "$NAME" -p "127.0.0.1:$PG_PORT:5432" --shm-size 1g \
         -e POSTGRES_PASSWORD=scale -v "$NAME-data:/var/lib/postgresql/data" \
         ${WAL:+-v "$WAL:/wal" -e POSTGRES_INITDB_WALDIR=/wal} "$PG_IMAGE" \
@@ -73,6 +91,7 @@ copy() {
     docker stop -t 300 "$NAME" >/dev/null 2>&1 || true
     docker rm -f "$NAME" >/dev/null 2>&1 || true
     docker volume rm -f "$2" >/dev/null
+    wal_dir
     docker run --rm -v "$1:/from:ro" -v "$2:/to" ${WAL:+-v "$WAL:/wal"} "$PG_IMAGE" sh -ec '
         cp -a /from/. /to/
         if [ -L /from/pg_wal ]; then
