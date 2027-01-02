@@ -7,6 +7,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem/sqlmemtest"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -16,7 +17,7 @@ import (
 // tenant document rows at scope_id "".
 func TestMemorySearch_DocumentsScopeOnPostgres(t *testing.T) {
 	st, _ := pgVectorStoreOrSkip(t)
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
+	mgr, err := sqlmemtest.New(sqlmem.Config{Root: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}

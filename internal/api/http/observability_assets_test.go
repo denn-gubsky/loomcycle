@@ -13,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
 	"gopkg.in/yaml.v3"
 
+	"github.com/denn-gubsky/loomcycle/internal/api/reqmetrics"
 	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
@@ -50,6 +52,8 @@ func emittedMetrics(t *testing.T) map[string]map[string]bool {
 	call.End()
 	lcotel.RecordProviderRetry(ctx, "p", "header")
 	lcotel.RecordProviderFallback(ctx, "p", "m", "q", "n")
+	lcotel.RecordHTTPRequest(ctx, reqmetrics.RouteRuns, "500")
+	lcotel.RecordGRPCRequest(ctx, "/loomcycle.v1.Loomcycle/Run", "Internal")
 	lcotel.RecordToolCallMetric(ctx, "Read", lcotel.ToolOutcomeOK, time.Millisecond)
 	lcotel.RegisterDBPool("store", func() lcotel.DBPoolStats { return lcotel.DBPoolStats{Open: 1, WaitCount: 1, WaitDuration: time.Second} })
 	lcotel.RecordConsolidationWatermark(lcotel.ConsolidationBackendInProcess, time.Now().Add(-time.Minute))
@@ -221,6 +225,10 @@ func labelValues() map[string]map[string]map[string]bool {
 			"outcome": set(lcotel.ProviderOutcomeOK, lcotel.ErrorTypeRateLimited, lcotel.ErrorTypeOverloaded, lcotel.ErrorTypeTimeout,
 				lcotel.ErrorTypeNetwork, lcotel.ErrorTypeCancelled, lcotel.ErrorTypeClientError, lcotel.ErrorTypeServerError),
 		},
+		"loomcycle_grpc_requests_total": {
+			"code": set(codes.OK.String(), codes.Canceled.String(), codes.Internal.String(), codes.Unknown.String(),
+				codes.Unavailable.String(), codes.DataLoss.String(), codes.DeadlineExceeded.String()),
+		},
 		"loomcycle_tool_calls_total": {
 			"outcome": set(lcotel.ToolOutcomeOK, lcotel.ToolOutcomeError, lcotel.ToolOutcomeIsError),
 		},
@@ -333,5 +341,55 @@ func TestQueryLabelProblems_FindsAWrongLabelOrValue(t *testing.T) {
 		if got := queryLabelProblems(q, emitted); len(got) != want {
 			t.Errorf("%s: problems %v, want %d", q, got, want)
 		}
+	}
+}
+
+// Every shipped alert links to a section of the runbook that exists, so the
+// person on call lands on what to do and not at the top of a page.
+func TestObservabilityAssets_EveryAlertHasARunbookSection(t *testing.T) {
+	const base = "https://github.com/denn-gubsky/loomcycle/blob/main/deploy/observability/README.md#"
+	readme, err := os.ReadFile(filepath.Join(observabilityDir, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sections := map[string]bool{}
+	for _, l := range strings.Split(string(readme), "\n") {
+		if h, ok := strings.CutPrefix(l, "### "); ok {
+			sections[strings.ToLower(h)] = true
+		}
+	}
+	rules, _ := filepath.Glob(filepath.Join(observabilityDir, "prometheus", "rules", "*.yml"))
+	alerts := 0
+	for _, f := range rules {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Groups []struct {
+				Rules []struct {
+					Alert       string            `yaml:"alert"`
+					Annotations map[string]string `yaml:"annotations"`
+				} `yaml:"rules"`
+			} `yaml:"groups"`
+		}
+		if err := yaml.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		for _, g := range doc.Groups {
+			for _, r := range g.Rules {
+				if r.Alert == "" {
+					continue
+				}
+				alerts++
+				want := strings.ToLower(r.Alert)
+				if r.Annotations["runbook_url"] != base+want || !sections[want] {
+					t.Errorf("%s: %s: runbook_url %q, section in the README %v", filepath.Base(f), r.Alert, r.Annotations["runbook_url"], sections[want])
+				}
+			}
+		}
+	}
+	if alerts < 10 {
+		t.Fatalf("read only %d alerts; the walk is broken", alerts)
 	}
 }

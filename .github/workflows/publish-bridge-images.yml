@@ -132,7 +132,12 @@ jobs:
         with:
           # binfmt pinned by digest like the base images (dependabot cannot bump it).
           image: tonistiigi/binfmt:latest@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          # On by default: it loads the image from a cache entry that a job
+          # running npm packages' code on the same ref can write.
+          cache-image: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cache-binary: false # on by default; see cache-image
       - name: Log in to Docker Hub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:

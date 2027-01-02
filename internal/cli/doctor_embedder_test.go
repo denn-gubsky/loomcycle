@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -11,21 +10,6 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 )
-
-// runDoctorWith runs doctor over stub and returns its output and exit code.
-func runDoctorWith(t *testing.T, stub *stubConfig) (string, int) {
-	t.Helper()
-	withTempHome(t)
-	stub.backend, stub.dataDir, stub.listen = "sqlite", t.TempDir(), freePort(t)
-	withStubLoader(t, stub)
-	withEnv(t, "LOOMCYCLE_AUTH_TOKEN", "x")
-	configDir := filepath.Join(os.Getenv("HOME"), ".config", "loomcycle")
-	_ = os.MkdirAll(configDir, 0o755)
-	_ = os.WriteFile(filepath.Join(configDir, "loomcycle.yaml"), []byte("p"), 0o644)
-	var stdout, stderr bytes.Buffer
-	code := RunDoctor(nil, &stdout, &stderr)
-	return stdout.String(), code
-}
 
 func withListModels(t *testing.T, ids []string, err error) *[]AWSAuthProvider {
 	t.Helper()

@@ -111,6 +111,7 @@ func TestCredentialDefOAuth_StatusIsUseVerbOthersManage(t *testing.T) {
 }
 
 func TestCredentialDefOAuth_GetListShowStatusNotSecrets(t *testing.T) {
+	t.Parallel() // the connect polls for a second
 	c, ctx, f := oauthToolFixture(t)
 	if _, res := credExec(t, c, ctx, oauthCreateBody(f, "tenant", "docs")); res.IsError {
 		t.Fatalf("create: %s", res.Text)

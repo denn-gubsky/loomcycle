@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
 
 // A run ended with no loop behind it — by a cancel that found nothing holding
@@ -155,6 +157,39 @@ func TestRunEnd_ARunEndedWithNoLoopReportsItsEndOnce(t *testing.T) {
 				t.Errorf("a second cancel rewrote the reason: %q", got.StopReason)
 			}
 		})
+	}
+}
+
+// A walk's row nothing holds, ended by a cancel, still says which walk it was;
+// an agent's run says nothing of a walk.
+func TestRunEnd_AWalkEndedWithNoProcessNamesTheWalk(t *testing.T) {
+	ctx := context.Background()
+	f := newOrphanEnds(t)
+	sess, err := f.srv.store.CreateSession(ctx, "", "team:triage", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := runConfigRecord{Team: teamWalkRecordOf(nil, builtin.WalkRunSpec{Name: "triage", DefID: "tdf_1",
+		Board: &builtin.WalkBoard{Scope: "user", ChunkID: "c9"}})}
+	run, err := f.srv.store.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "team:triage", UserID: "alice", RunConfig: rec.marshal(),
+		ParentContext: &store.ParentContext{Labels: map[string]string{"project": "p-17"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.srv.finishUnheldRun(ctx, runNow(t, f.srv.store, run.ID), "stop it") {
+		t.Fatal("a row nothing holds was not finished")
+	}
+	walk, _ := endedWalk(t, f.ops, run.ID)
+	want := map[string]any{"team": "triage", "def_id": "tdf_1", "started": true, "board_chunk_id": "c9", "board_scope": "user",
+		"labels": map[string]any{"project": "p-17"}}
+	if !reflect.DeepEqual(walk, want) {
+		t.Errorf("walk = %v, want %v", walk, want)
+	}
+
+	agent := f.left(t, "plain", "a_plain", "")
+	f.srv.finishUnheldRun(ctx, agent, "stop it")
+	if walk, raw := endedWalk(t, f.ops, agent.ID); walk != nil {
+		t.Errorf("an agent's run reported a walk: %s", raw)
 	}
 }
 

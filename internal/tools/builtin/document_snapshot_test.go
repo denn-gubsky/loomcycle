@@ -14,6 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem/sqlmemtest"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -456,7 +457,7 @@ func docFixtureWithRowCap(t *testing.T, maxRows int) (*Document, context.Context
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true, MaxRows: maxRows})
+	mgr, err := sqlmemtest.New(sqlmem.Config{Root: t.TempDir(), MaxRows: maxRows})
 	if err != nil {
 		t.Fatal(err)
 	}

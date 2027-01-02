@@ -59,8 +59,6 @@ const (
 	maxDeclaredID = 128
 	// maxCapacity bounds the workspaces a worker may say it holds at most.
 	maxCapacity = 10000
-	// maxHeld bounds the held_workspaces list of a Hello.
-	maxHeld = 10000
 	// maxListed bounds the toolchains and labels of a Hello.
 	maxListed = 64
 	// lowWater is the idle streams under which the core asks a worker for
@@ -835,7 +833,7 @@ func (d *Dispatcher) admit(owner string, att auth.WorkerAttach, h *workspacepb.H
 		// refusal, which the worker reads as final.
 		return nil, nil, status.Error(codes.PermissionDenied, "a shared worker must use an isolating engine; the host engine can serve one tenant only")
 	}
-	if len(h.GetToolchains()) > maxListed || len(h.GetLabels()) > maxListed || len(h.GetHeldWorkspaces()) > maxHeld {
+	if len(h.GetToolchains()) > maxListed || len(h.GetLabels()) > maxListed || len(h.GetHeldWorkspaces()) > workspace.MaxHeldWorkspaces {
 		return nil, nil, status.Error(codes.InvalidArgument, "the Hello lists too many toolchains, labels or workspaces")
 	}
 	// A guard against a broken or hostile worker, not an authority (RFC HH

@@ -487,35 +487,37 @@ func TestVolumeDefTool_CreateEphemeralDerivesPathAndRegisters(t *testing.T) {
 	}
 }
 
-// create ephemeral refuses when no RootRunID is on ctx (no active run).
-func TestVolumeDefTool_CreateEphemeralRefusesWithoutRootRun(t *testing.T) {
+// An ephemeral volume belongs to a run and is resolved first by effectiveRoot:
+// one named like a static or a persistent volume would shadow it, and writes
+// meant for the durable volume would be purged at the run's end.
+func TestVolumeDefTool_CreateEphemeralRefusals(t *testing.T) {
 	tool, base, _, cleanup := volumeDefFixture(t)
 	defer cleanup()
-	// RootRunID="" but a set IS attached — the missing run id is the refusal.
-	ctx := tools.WithRunIdentity(base, tools.RunIdentityValue{AgentID: "a"})
-	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.VolumeDef = tools.VolumeDefPolicyValue{Scopes: []string{"any"}} })
-	ctx = tools.WithEphemeralVolumes(ctx, tools.NewEphemeralVolumeSet())
-	if _, res := vdExec(t, tool, ctx, `{"op":"create","name":"work","ephemeral":true}`); !res.IsError || !strings.Contains(res.Text, "active run") {
-		t.Errorf("ephemeral create without root run id must refuse; got %s", res.Text)
+	run1, _ := ephemeralCtx(base, "run-1")
+	run2, _ := ephemeralCtx(base, "run-2")
+	noRun, _ := ephemeralCtx(base, "")
+	ephemeral := func(name string) string { return `{"op":"create","name":"` + name + `","ephemeral":true}` }
+	for _, body := range []string{ephemeral("work"), `{"op":"create","name":"durable","mode":"rw"}`} {
+		if _, res := vdExec(t, tool, run1, body); res.IsError {
+			t.Fatalf("%s: %s", body, res.Text)
+		}
 	}
-}
-
-// create ephemeral refuses a duplicate name within the SAME run tree, but a
-// DIFFERENT run's identically-named ephemeral volume is fine (run-scoped).
-func TestVolumeDefTool_CreateEphemeralRefusesDuplicateInRun(t *testing.T) {
-	tool, base, _, cleanup := volumeDefFixture(t)
-	defer cleanup()
-	ctx1, _ := ephemeralCtx(base, "run-1")
-	if _, res := vdExec(t, tool, ctx1, `{"op":"create","name":"work","ephemeral":true}`); res.IsError {
-		t.Fatalf("first create: %s", res.Text)
+	for _, tc := range []struct {
+		rule     string
+		ctx      context.Context
+		name     string
+		mentions string
+	}{
+		{"no active run", noRun, "other", "active run"},
+		{"a name the run has", run1, "work", "already exists"},
+		{"a static volume's name", run1, "static", "static volumes"},
+		{"a persistent volume's name", run1, "durable", "collides"},
+	} {
+		_, res := vdExec(t, tool, tc.ctx, ephemeral(tc.name))
+		wantRefused(t, res, tc.rule, tc.mentions)
 	}
-	if _, res := vdExec(t, tool, ctx1, `{"op":"create","name":"work","ephemeral":true}`); !res.IsError || !strings.Contains(res.Text, "already exists") {
-		t.Errorf("duplicate ephemeral name in same run must refuse; got %s", res.Text)
-	}
-	// A different run can create the same name — fresh set, no collision.
-	ctx2, _ := ephemeralCtx(base, "run-2")
-	if _, res := vdExec(t, tool, ctx2, `{"op":"create","name":"work","ephemeral":true}`); res.IsError {
-		t.Errorf("different run's ephemeral `work` must succeed; got %s", res.Text)
+	if _, res := vdExec(t, tool, run2, ephemeral("work")); res.IsError {
+		t.Errorf("another run may use the same name: %s", res.Text)
 	}
 }
 
@@ -553,34 +555,6 @@ func TestVolumeDefTool_ARecordedDuplicateIsPlacedOnThisReplica(t *testing.T) {
 	}
 	if ref, ok := set.Get("near"); !ok || ref.Root != nearRoot || !ref.ReadOnly {
 		t.Errorf("near = %+v (in set %v), want it at %s, read-only", ref, ok, nearRoot)
-	}
-}
-
-// create ephemeral refuses a name colliding with a static volume (static is
-// ground truth — an ephemeral volume must never shadow it).
-func TestVolumeDefTool_CreateEphemeralRefusesStaticCollision(t *testing.T) {
-	tool, base, _, cleanup := volumeDefFixture(t)
-	defer cleanup()
-	ctx, _ := ephemeralCtx(base, "run-1")
-	if _, res := vdExec(t, tool, ctx, `{"op":"create","name":"static","ephemeral":true}`); !res.IsError || !strings.Contains(res.Text, "static volumes") {
-		t.Errorf("ephemeral name colliding with a static volume must refuse; got %s", res.Text)
-	}
-}
-
-// create ephemeral refuses a name colliding with a PERSISTENT DYNAMIC volume —
-// else the ephemeral (resolved first by effectiveRoot) would silently shadow
-// the durable one and writes meant for it would be purged at run end.
-func TestVolumeDefTool_CreateEphemeralRefusesPersistentDynamicCollision(t *testing.T) {
-	tool, base, _, cleanup := volumeDefFixture(t)
-	defer cleanup()
-	ctx, _ := ephemeralCtx(base, "run-1")
-	// A persistent dynamic volume "durable" in the same (shared) tenant.
-	if _, res := vdExec(t, tool, ctx, `{"op":"create","name":"durable","mode":"rw"}`); res.IsError {
-		t.Fatalf("persistent create: %s", res.Text)
-	}
-	// An ephemeral volume of the same name must be refused (would shadow it).
-	if _, res := vdExec(t, tool, ctx, `{"op":"create","name":"durable","ephemeral":true}`); !res.IsError || !strings.Contains(res.Text, "collides") {
-		t.Errorf("ephemeral name colliding with a persistent dynamic volume must refuse; got %s", res.Text)
 	}
 }
 

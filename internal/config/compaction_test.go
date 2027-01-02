@@ -5,165 +5,120 @@ import (
 	"testing"
 )
 
-func ptrB(b bool) *bool     { return &b }
-func ptrI2(i int) *int      { return &i }
-func ptrS(s string) *string { return &s }
-
-// MergeCompaction overlays `over` onto `base` per field — and is the building
-// block for the spawn precedence blend (per-spawn > parent-inherited > child def).
+// MergeCompaction overlays `over` onto `base` per field, the building block for
+// the spawn precedence blend (per-spawn > parent-inherited > child def).
 func TestMergeCompaction_PerFieldAndPrecedence(t *testing.T) {
-	childDef := &Compaction{KeepLastN: ptrI2(8), TargetPercentage: ptrI2(20), KeepFirst: ptrB(false)}
-	parent := &Compaction{Enabled: ptrB(true), KeepLastN: ptrI2(4)} // parent sets enabled + keep_last_n
-	override := &Compaction{TargetPercentage: ptrI2(30)}            // per-spawn changes target
-
-	// "child def as fallback": parent-set wins, child fills the gaps the parent
-	// left unset, the per-spawn override wins over both.
-	eff := MergeCompaction(MergeCompaction(childDef, parent), override)
-	if eff.Enabled == nil || !*eff.Enabled {
-		t.Errorf("enabled: parent-set should win, got %v", eff.Enabled)
+	childDef := &Compaction{KeepLastN: new(8), TargetPercentage: new(20), KeepFirst: new(false)}
+	parent := &Compaction{Enabled: new(true), KeepLastN: new(4)}
+	override := &Compaction{TargetPercentage: new(30)}
+	// What the parent set wins, the child fills the gaps the parent left unset,
+	// the per-spawn override wins over both.
+	want := &Compaction{Enabled: new(true), KeepLastN: new(4), KeepFirst: new(false), TargetPercentage: new(30)}
+	if got := MergeCompaction(MergeCompaction(childDef, parent), override); !reflect.DeepEqual(got, want) {
+		t.Errorf("merged = %+v, want %+v", got, want)
 	}
-	if eff.KeepLastN == nil || *eff.KeepLastN != 4 {
-		t.Errorf("keep_last_n: parent-set (4) should win over child (8), got %v", eff.KeepLastN)
-	}
-	if eff.KeepFirst == nil || *eff.KeepFirst != false {
-		t.Errorf("keep_first: parent unset → child def (false) fills the gap, got %v", eff.KeepFirst)
-	}
-	if eff.TargetPercentage == nil || *eff.TargetPercentage != 30 {
-		t.Errorf("target_percentage: per-spawn override (30) should win, got %v", eff.TargetPercentage)
-	}
-}
-
-func TestMergeCompaction_NilInputs(t *testing.T) {
-	if MergeCompaction(nil, nil) != nil {
-		t.Error("merge(nil,nil) should be nil")
-	}
-	out := MergeCompaction(nil, &Compaction{KeepLastN: ptrI2(3)})
-	if out == nil || out.KeepLastN == nil || *out.KeepLastN != 3 {
-		t.Errorf("merge(nil, x) should be x: %+v", out)
+	if MergeCompaction(nil, nil) != nil || !reflect.DeepEqual(MergeCompaction(nil, parent), parent) {
+		t.Error("nil must merge as nothing set: merge(nil, nil) = nil, merge(nil, x) = x")
 	}
 }
 
 func TestCompaction_Validate(t *testing.T) {
-	bad := []*Compaction{
-		{TargetPercentage: ptrI2(5)},  // < 10
-		{TargetPercentage: ptrI2(60)}, // > 50
-		{AutoCompactAtPct: ptrI2(40)}, // < 50
-		{AutoCompactAtPct: ptrI2(99)}, // > 95
-		{KeepLastN: ptrI2(-1)},        // < 0
-	}
-	for i, c := range bad {
-		if err := c.Validate(); err == nil {
-			t.Errorf("case %d (%+v): expected a validation error", i, c)
-		}
-	}
-	ok := &Compaction{Enabled: ptrB(true), TargetPercentage: ptrI2(10), KeepLastN: ptrI2(4), AutoCompactAtPct: ptrI2(80), Model: ptrS("haiku")}
-	if err := ok.Validate(); err != nil {
-		t.Errorf("valid compaction rejected: %v", err)
-	}
-	if (*Compaction)(nil).Validate() != nil {
-		t.Error("nil compaction should validate")
+	for _, c := range []struct {
+		in   *Compaction
+		want string // "" = accepted
+	}{
+		{nil, ""},
+		{&Compaction{Enabled: new(true), TargetPercentage: new(10), KeepLastN: new(4), AutoCompactAtPct: new(80), Model: new("haiku")}, ""},
+		{&Compaction{TargetPercentage: new(5)}, "compaction.target_percentage 5 out of range [10,50]"},
+		{&Compaction{TargetPercentage: new(60)}, "compaction.target_percentage 60 out of range"},
+		{&Compaction{AutoCompactAtPct: new(40)}, "compaction.autocompact_at_pct 40 out of range [50,95]"},
+		{&Compaction{AutoCompactAtPct: new(99)}, "compaction.autocompact_at_pct 99 out of range"},
+		{&Compaction{KeepLastN: new(-1)}, "compaction.keep_last_n -1 must be >= 0"},
+	} {
+		checkRefusal(t, c.in.Validate(), c.want)
 	}
 }
 
-// nonZeroCompaction sets EVERY field to a non-zero value via reflection, so a
-// newly added field is populated without anyone remembering to add it here. That
-// is the whole point: a hand-written literal is exactly what goes stale.
-func nonZeroCompaction(t *testing.T) *Compaction {
+// allFieldsSet sets EVERY field of T to a non-zero value that validates, by
+// reflection, so a newly added field is populated without anyone remembering to
+// add it here. A hand-written literal is exactly what goes stale. enums names
+// the value of a string field that takes one of a few.
+func allFieldsSet[T any](t *testing.T, enums map[string]string) *T {
 	t.Helper()
-	c := &Compaction{}
-	v := reflect.ValueOf(c).Elem()
+	out := new(T)
+	v := reflect.ValueOf(out).Elem()
 	for i := 0; i < v.NumField(); i++ {
-		f := v.Field(i)
-		if f.Kind() != reflect.Ptr {
-			t.Fatalf("Compaction.%s is not a pointer; this test's non-zero strategy assumes the all-pointer shape that makes unset distinguishable from zero",
-				v.Type().Field(i).Name)
-		}
-		elem := reflect.New(f.Type().Elem())
-		switch elem.Elem().Kind() {
-		case reflect.Bool:
-			elem.Elem().SetBool(true)
-		case reflect.Int:
-			// In-range for every int field (target_percentage 10..50,
-			// autocompact_at_pct 50..95) so Validate() passes too.
-			elem.Elem().SetInt(50)
-		case reflect.String:
-			elem.Elem().SetString("x")
+		f, name := v.Field(i), v.Type().Field(i).Name
+		switch f.Kind() {
+		case reflect.Pointer:
+			elem := reflect.New(f.Type().Elem())
+			switch elem.Elem().Kind() {
+			case reflect.Bool:
+				elem.Elem().SetBool(true)
+			case reflect.Int:
+				elem.Elem().SetInt(50) // in range for every int field, percentages included
+			case reflect.Float64:
+				elem.Elem().SetFloat(0.5) // in range for every sampling field
+			case reflect.String:
+				value := "x"
+				if enums[name] != "" {
+					value = enums[name]
+				}
+				elem.Elem().SetString(value)
+			case reflect.Struct:
+				// An empty block: its presence is the setting.
+			default:
+				t.Fatalf("%T.%s is a pointer to a %s: extend this helper", *out, name, elem.Elem().Kind())
+			}
+			f.Set(elem)
+		case reflect.Slice: // stop sequences
+			f.Set(reflect.ValueOf([]string{"x"}))
+		case reflect.Map: // a JSON schema
+			f.Set(reflect.ValueOf(map[string]any{"type": "object", "properties": map[string]any{"x": map[string]any{"type": "string"}}}))
 		default:
-			t.Fatalf("Compaction.%s has unhandled kind %s — extend this helper", v.Type().Field(i).Name, elem.Elem().Kind())
+			t.Fatalf("%T.%s is a %s, which cannot tell unset from zero: extend this helper if that is meant", *out, name, f.Kind())
 		}
-		f.Set(elem)
 	}
-	return c
+	return out
 }
 
-// TestCompaction_CloneAndMergeCoverEveryField guards the sub-struct drift the
-// AgentDef-level coverage test cannot see. mergeAgentDef and
-// lookup.SubstrateAgentDef both carry *Compaction WHOLESALE, so a field added to
-// the struct but forgotten in Clone or MergeCompaction is silently dropped on
-// every fork and every spawn-inherited override — with no compile error and no
-// warning, which is the failure mode that cost twelve AgentDef fields once.
-//
-// Reflective on purpose: it fails for a field nobody remembered to add.
+// coversEveryField guards the sub-struct drift the AgentDef-level coverage test
+// cannot see. mergeAgentDef and lookup.SubstrateAgentDef carry the sub-struct
+// WHOLESALE, so a field added to it but forgotten in Clone, the merge or IsZero
+// is silently dropped on every fork and every spawn-inherited override, with no
+// compile error and no warning: the failure mode that cost twelve AgentDef
+// fields once.
+func coversEveryField[T any](t *testing.T, full *T, clone func(*T) *T, merge func(base, over *T) *T, isZero func(*T) bool) {
+	t.Helper()
+	want := reflect.ValueOf(full).Elem()
+	cloned, merged := reflect.ValueOf(clone(full)).Elem(), reflect.ValueOf(merge(new(T), full)).Elem()
+	for i := 0; i < want.NumField(); i++ {
+		name, w := want.Type().Field(i).Name, want.Field(i)
+		if got := cloned.Field(i); !reflect.DeepEqual(got.Interface(), w.Interface()) {
+			t.Errorf("Clone gives %s = %v, want %v: a fork of an agent setting it loses the setting", name, got, w)
+		} else if got.Pointer() == w.Pointer() {
+			t.Errorf("Clone aliases %s instead of copying it", name)
+		}
+		if got := merged.Field(i); !reflect.DeepEqual(got.Interface(), w.Interface()) {
+			t.Errorf("the merge gives %s = %v, want %v: an override of it is SILENTLY DISCARDED", name, got, w)
+		}
+		// Each field ALONE must defeat IsZero, or a def that sets only it collapses
+		// to nil, hashes as one without the block, and deduplicates away.
+		only := new(T)
+		reflect.ValueOf(only).Elem().Field(i).Set(w)
+		if isZero(only) {
+			t.Errorf("IsZero ignores %s", name)
+		}
+	}
+	if !isZero(new(T)) || !isZero(nil) {
+		t.Error("an all-unset or nil block must be zero, or every agent without one re-hashes")
+	}
+}
+
 func TestCompaction_CloneAndMergeCoverEveryField(t *testing.T) {
-	full := nonZeroCompaction(t)
-	ft := reflect.TypeOf(Compaction{})
-
-	t.Run("Clone", func(t *testing.T) {
-		got := reflect.ValueOf(full.Clone()).Elem()
-		want := reflect.ValueOf(full).Elem()
-		for i := 0; i < ft.NumField(); i++ {
-			name := ft.Field(i).Name
-			g, w := got.Field(i), want.Field(i)
-			if g.IsNil() {
-				t.Errorf("Clone() dropped Compaction.%s — a fork of an agent setting it loses the setting", name)
-				continue
-			}
-			if !reflect.DeepEqual(g.Elem().Interface(), w.Elem().Interface()) {
-				t.Errorf("Clone() Compaction.%s = %v, want %v", name, g.Elem(), w.Elem())
-			}
-			// Deep copy, not aliased: mutating the clone must not reach the source.
-			if g.Pointer() == w.Pointer() {
-				t.Errorf("Clone() aliased Compaction.%s instead of copying it", name)
-			}
-		}
-	})
-
-	t.Run("MergeCompaction", func(t *testing.T) {
-		got := reflect.ValueOf(MergeCompaction(&Compaction{}, full)).Elem()
-		want := reflect.ValueOf(full).Elem()
-		for i := 0; i < ft.NumField(); i++ {
-			name := ft.Field(i).Name
-			g := got.Field(i)
-			if g.IsNil() {
-				t.Errorf("MergeCompaction() never overlays Compaction.%s — an override of it is SILENTLY DISCARDED", name)
-				continue
-			}
-			if !reflect.DeepEqual(g.Elem().Interface(), want.Field(i).Elem().Interface()) {
-				t.Errorf("MergeCompaction() Compaction.%s = %v, want %v", name, g.Elem(), want.Field(i).Elem())
-			}
-		}
-	})
-
-	t.Run("IsZero", func(t *testing.T) {
-		// Each field ALONE must defeat IsZero. A field missing from IsZero collapses
-		// a def that sets only that field to nil, so it hashes as a no-compaction
-		// def and a create changing only it deduplicates away.
-		fv := reflect.ValueOf(full).Elem()
-		for i := 0; i < ft.NumField(); i++ {
-			only := &Compaction{}
-			reflect.ValueOf(only).Elem().Field(i).Set(fv.Field(i))
-			if only.IsZero() {
-				t.Errorf("IsZero() ignores Compaction.%s — a def setting only that field collapses to nil", ft.Field(i).Name)
-			}
-		}
-		if !(&Compaction{}).IsZero() || !(*Compaction)(nil).IsZero() {
-			t.Error("an all-unset / nil Compaction must be zero, or every pre-feature agent re-hashes")
-		}
-	})
-
-	t.Run("Validate accepts the all-set form", func(t *testing.T) {
-		if err := full.Validate(); err != nil {
-			t.Errorf("the all-fields-set Compaction failed Validate: %v", err)
-		}
-	})
+	full := allFieldsSet[Compaction](t, nil)
+	coversEveryField(t, full, (*Compaction).Clone, MergeCompaction, (*Compaction).IsZero)
+	if err := full.Validate(); err != nil {
+		t.Errorf("the all-fields-set Compaction failed Validate: %v", err)
+	}
 }

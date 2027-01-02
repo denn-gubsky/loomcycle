@@ -133,7 +133,7 @@ func Baselines() map[string]ACL {
 		BaselineTenantOperator: {Name: BaselineTenantOperator, Description: "substrate:tenant — every verb in its own tenant except the operator plane",
 			Rules: append(allowAll("agent", "volume", "tool", "skill", "mcp", "a2a", "client", "localapi",
 				"memory", "sqlmem", "document", "history", "channel", "team", "credential", "crypto", "model", "tier",
-				"gateway", "evaluation", "run", "transport", "git", "surface"),
+				"gateway", "evaluation", "run", "transport", "git", "surface", "walk"),
 				// Two rules, because one holds at most MaxResourcesPerRule tools.
 				Rule{Effect: Allow, Actions: []string{"invoke"}, Resources: mcpTools(memberMCPTools...)},
 				Rule{Effect: Allow, Actions: []string{"invoke"}, Resources: mcpTools(tenantMCPTools...)},

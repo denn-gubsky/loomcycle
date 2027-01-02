@@ -388,6 +388,19 @@ resume it, also reports its end: `cancelled`, with the reason and no
 failed never reaches run_end, and neither does a team walk ended that way for
 the TeamDef's own hooks.
 
+The `run_end` of a **team walk** also carries `walk`, which says what the walk
+was about:
+
+```json
+"walk": {"team": "dev-team", "def_id": "tdf_1", "started": true, "terminal": "done",
+         "board_chunk_id": "c1", "board_scope": "tenant", "labels": {"project": "p-17"}}
+```
+
+`terminal` is the end state and is there only when the walk completed. The board
+fields are there only for a walk bound to a chunk, `labels` only when it has
+some. A code hook reads `ev.walk`. The call is made once and not repeated after
+a failure, so treat it as a hint and read `GET /v1/walks` for what is true.
+
 A code hook returns the same shapes (`ev.event` is the phase name), and can
 ask before deciding — an automated reviewer for the clear cases, a person for
 the rest. A `post_compact` or `run_end` code hook may `notify` but not `ask`:

@@ -2,7 +2,6 @@ package config
 
 import (
 	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -17,16 +16,13 @@ func loadPromptCache(t *testing.T, agents string) (*Config, error) {
 }
 
 func TestPromptCache_LoadsFromYAML(t *testing.T) {
-	cfg, err := loadPromptCache(t, `
+	cfg := mustLoadOn(t, promptCacheBase, `
   slow:
     prompt_cache: { ttl: 1h }
   plain-cache:
     prompt_cache: { conversation: off }
   plain: {}
 `)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
 	if got, want := cfg.Agents["slow"].PromptCache, (&PromptCache{TTL: "1h"}); !reflect.DeepEqual(got, want) {
 		t.Errorf("slow prompt_cache = %+v, want %+v", got, want)
 	}
@@ -40,40 +36,26 @@ func TestPromptCache_LoadsFromYAML(t *testing.T) {
 }
 
 func TestPromptCache_RefusesBadValues(t *testing.T) {
-	for _, c := range []struct{ name, block, want string }{
-		{"conversation", "{ conversation: always }", `prompt_cache.conversation must be "auto" or "off"`},
-		{"ttl", "{ ttl: 30m }", `prompt_cache.ttl must be "5m" or "1h"`},
-		{"unknown key", "{ keep_alive: 30m }", `prompt_cache: unknown key "keep_alive"`},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			_, err := loadPromptCache(t, "  a:\n    prompt_cache: "+c.block+"\n")
-			if err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Errorf("err = %v, want it to contain %q", err, c.want)
-			}
-		})
-	}
+	refuseTexts(t, promptCacheBase+"  a:\n    prompt_cache: ", [][2]string{
+		{"{ conversation: always }", `prompt_cache.conversation must be "auto" or "off"`},
+		{"{ ttl: 30m }", `prompt_cache.ttl must be "5m" or "1h"`},
+		{"{ keep_alive: 30m }", `prompt_cache: unknown key "keep_alive"`},
+	})
 }
 
 func TestMergePromptCache_PerField(t *testing.T) {
 	base := &PromptCache{Conversation: "off", TTL: "1h"}
+	want := &PromptCache{Conversation: "auto", TTL: "1h"}
 	got := MergePromptCache(base, &PromptCache{Conversation: "auto"})
-	if want := (&PromptCache{Conversation: "auto", TTL: "1h"}); !reflect.DeepEqual(got, want) {
-		t.Errorf("merged = %+v, want %+v", got, want)
-	}
-	if got == base {
-		t.Error("the merge aliases its base")
+	if !reflect.DeepEqual(got, want) || got == base {
+		t.Errorf("merged = %+v (the base itself: %v), want a new %+v", got, got == base, want)
 	}
 	if got := MergePromptCache(nil, &PromptCache{}); got != nil {
 		t.Errorf("merging two empty blocks = %+v, want nil", got)
 	}
-}
-
-func TestMergeAgentDef_CarriesPromptCache(t *testing.T) {
-	out := mergeAgentDef(
-		AgentDef{PromptCache: &PromptCache{TTL: "1h"}},
-		AgentDef{PromptCache: &PromptCache{Conversation: "off"}},
-	)
-	if want := (&PromptCache{Conversation: "off", TTL: "1h"}); !reflect.DeepEqual(out.PromptCache, want) {
-		t.Errorf("merged = %+v, want %+v", out.PromptCache, want)
+	// The agent-level merge carries the block, per field.
+	def := mergeAgentDef(AgentDef{PromptCache: &PromptCache{TTL: "1h"}}, AgentDef{PromptCache: &PromptCache{Conversation: "auto"}})
+	if !reflect.DeepEqual(def.PromptCache, want) {
+		t.Errorf("mergeAgentDef gave %+v, want %+v", def.PromptCache, want)
 	}
 }

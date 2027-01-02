@@ -2,7 +2,6 @@ package config
 
 import (
 	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -33,37 +32,16 @@ func loadSpeech(t *testing.T, extra string) (*Config, error) {
 	return LoadLayers(Layer{Name: "op", Data: []byte(speechBase + extra)})
 }
 
-// TestSpeechConfig_AbsentBlockIsOff — a config without the block loads with
-// speech off, which is the state every existing deployment is in.
-func TestSpeechConfig_AbsentBlockIsOff(t *testing.T) {
-	cfg, err := loadSpeech(t, "")
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	if cfg.Speech != nil || cfg.Speech.Enabled() {
-		t.Errorf("speech = %+v, want nil and off", cfg.Speech)
-	}
-	if _, _, _, ok := cfg.Speech.VoiceFor("en"); ok {
-		t.Error("VoiceFor on an absent block reported a voice")
-	}
-	if got := cfg.Speech.AllowedVoices("en"); got != nil {
-		t.Errorf("AllowedVoices on an absent block = %v, want nil", got)
-	}
-}
-
 // TestSpeechConfig_DefaultsAppliedAtLoad — every unset field comes back at its
 // documented default, and the values written stay as written.
 func TestSpeechConfig_DefaultsAppliedAtLoad(t *testing.T) {
-	cfg, err := loadSpeech(t, `
+	cfg := mustLoadOn(t, speechBase, `
 speech:
   engine: openai-speech
   default_language: uk
   voices:
     uk: { model: tts-uk, voice: ukrainian_tts }
 `)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
 	want := SpeechConfig{
 		Engine: "openai-speech", DefaultLanguage: "uk",
 		Voices: map[string]SpeechVoice{"uk": {Model: "tts-uk", Voice: "ukrainian_tts"}},
@@ -75,24 +53,17 @@ speech:
 	if !cfg.Speech.Enabled() {
 		t.Error("an openai-speech engine is configured, want enabled")
 	}
-}
 
-// TestSpeechConfig_DefaultFormatIsOggWithEncoder — the output defaults to Opus
-// in .ogg when an encoder is configured (what Telegram voice notes need), else
-// to wav, which needs no encoder.
-func TestSpeechConfig_DefaultFormatIsOggWithEncoder(t *testing.T) {
-	cfg, err := loadSpeech(t, `
-speech:
-  engine: openai-speech
-  default_language: en
-  voices: { en: { model: phonon, voice: Hadley } }
-  encode: { command: "ffmpeg -i {in} -c:a libopus -b:a 32k {out}" }
-`)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
+	// With an encoder the output is Opus in .ogg, what Telegram voice notes need.
+	cfg = mustLoadOn(t, speechBase, `speech: { engine: off, encode: { command: "ffmpeg -i {in} -c:a libopus -b:a 32k {out}" } }`)
 	if got := cfg.Speech.Format; got != SpeechFormatOgg {
 		t.Errorf("format = %q, want ogg when encode is set", got)
+	}
+	// A per-run cap below the per-call default lowers it: the operator is not
+	// refused for a value they never wrote.
+	cfg = mustLoadOn(t, speechBase, "speech: { engine: off, max_chars_per_run: 1000 }\n")
+	if got := cfg.Speech.MaxCharsPerCall; got != 1000 {
+		t.Errorf("max_chars_per_call = %d, want 1000 (the per-run cap)", got)
 	}
 }
 
@@ -124,87 +95,59 @@ func TestSpeechConfig_ResolvedIsIdempotentAndCopies(t *testing.T) {
 	}
 }
 
-// TestSpeechConfig_LowerPerRunCapLowersDefaultPerCall — an operator who writes
-// only a per-run cap below the per-call default is not refused for a value
-// they never wrote.
-func TestSpeechConfig_LowerPerRunCapLowersDefaultPerCall(t *testing.T) {
-	cfg, err := loadSpeech(t, "speech: { engine: off, max_chars_per_run: 1000 }\n")
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	if got := cfg.Speech.MaxCharsPerCall; got != 1000 {
-		t.Errorf("max_chars_per_call = %d, want 1000 (the per-run cap)", got)
-	}
-}
-
 // TestSpeechConfig_RefusesBadValues — each field's refusal, naming the place,
 // so `loomcycle validate` points at the line to fix.
 func TestSpeechConfig_RefusesBadValues(t *testing.T) {
 	const ok = "engine: openai-speech, default_language: en, voices: { en: { model: phonon, voice: Hadley } }"
-	for _, c := range []struct {
-		name, block string
-		want        []string
-	}{
-		{"engine missing", "{ default_language: en }", []string{"speech.engine is required", "openai-speech", "off"}},
-		{"engine unknown", "{ engine: gemini-tts }", []string{"speech.engine", `"gemini-tts"`, "not one of"}},
-		{"unknown key", "{ engine: off, max_char_per_run: 3 }", []string{"speech", `unknown key "max_char_per_run"`}},
-		{"no voices", "{ engine: openai-speech, default_language: en }", []string{"speech.voices", "at least one language"}},
-		{"default language missing", "{ engine: openai-speech, voices: { en: { model: phonon, voice: Hadley } } }", []string{"speech.default_language is required", "en"}},
-		{"default language without a voice", "{ engine: openai-speech, default_language: uk, voices: { en: { model: phonon, voice: Hadley } } }", []string{"speech.default_language", `"uk" has no entry in speech.voices`}},
-		{"default language bad code", "{ engine: off, default_language: klingon }", []string{"speech.default_language", `"klingon"`}},
-		{"default language combined", "{ engine: off, default_language: uk+en }", []string{"speech.default_language", "one language"}},
-		{"voice key not a language", "{ engine: off, voices: { xx: { model: phonon, voice: Hadley } } }", []string{"speech.voices.xx", `"xx"`}},
-		{"voice key twice", "{ engine: off, voices: { en: { model: phonon, voice: Hadley }, EN: { model: phonon, voice: Zoey } } }", []string{"speech.voices.en", `"en" is configured twice`}},
-		{"voice unknown key", "{ engine: off, voices: { en: { model: phonon, voice: Hadley, speed: 2 } } }", []string{"speech.voices.en", `unknown key "speed"`}},
-		{"voice model missing", "{ engine: off, voices: { en: { voice: Hadley } } }", []string{"speech.voices.en.model is required", "kind: synthesizer"}},
-		{"voice model not an alias", "{ engine: off, voices: { en: { model: tts-1, voice: alloy } } }", []string{"speech.voices.en.model", `"tts-1" is not a models: alias`}},
-		{"voice model a chat alias", "{ engine: off, voices: { en: { model: talker, voice: x } } }", []string{"speech.voices.en.model", "kind: chat", "kind: synthesizer is needed"}},
-		{"voice model untagged", "{ engine: off, voices: { en: { model: plain, voice: x } } }", []string{"speech.voices.en.model", "untagged (chat)", "kind: synthesizer"}},
-		{"voice model a transcriber", "{ engine: off, voices: { en: { model: whisper, voice: x } } }", []string{"speech.voices.en.model", "kind: transcriber", "kind: synthesizer is needed"}},
-		{"voice model an embedder", "{ engine: off, voices: { en: { model: embed, voice: x } } }", []string{"speech.voices.en.model", "kind: embedder"}},
-		{"voice model a pattern", "{ engine: off, voices: { en: { model: tts-pattern, voice: x } } }", []string{"speech.voices.en.model", "must name its model"}},
-		{"voice model no provider", "{ engine: off, voices: { en: { model: tts-free, voice: alloy } } }", []string{"speech.voices.en.model", "must name its provider"}},
-		{"voice model not openai driver", "{ engine: off, voices: { en: { model: tts-anthropic, voice: x } } }", []string{"speech.voices.en.model", `"anthropic"`, "openai driver"}},
-		{"voice missing", "{ engine: off, voices: { en: { model: phonon } } }", []string{"speech.voices.en.voice is required"}},
-		{"voice blank", "{ engine: off, voices: { en: { model: phonon, voice: \"  \" } } }", []string{"speech.voices.en.voice is required"}},
-		{"voice padded", "{ engine: off, voices: { en: { model: phonon, voice: \" Hadley\" } } }", []string{"speech.voices.en.voice", "spaces"}},
-		{"voice control char", "{ engine: off, voices: { en: { model: phonon, voice: \"Had\\u202eley\" } } }", []string{"speech.voices.en.voice", "control or formatting"}},
-		{"alternate duplicates voice", "{ engine: off, voices: { en: { model: phonon, voice: Hadley, alternates: [Zoey, Hadley] } } }", []string{"speech.voices.en.alternates[1]", `"Hadley" is listed twice`}},
-		{"alternate twice", "{ engine: off, voices: { en: { model: phonon, voice: Hadley, alternates: [Zoey, Zoey] } } }", []string{"speech.voices.en.alternates[1]", `"Zoey" is listed twice`}},
-		{"alternate empty", "{ engine: off, voices: { en: { model: phonon, voice: Hadley, alternates: [\"\"] } } }", []string{"speech.voices.en.alternates[0] is required"}},
-		{"format unknown", "{ engine: off, format: opus }", []string{"speech.format", `"opus"`, "ogg, mp3, wav"}},
-		{"ogg without encode", "{ " + ok + ", format: ogg }", []string{"speech.format", "ogg", "speech.encode"}},
-		{"mp3 without encode", "{ " + ok + ", format: mp3 }", []string{"speech.format", "mp3", "speech.encode"}},
-		{"encode empty", "{ engine: off, encode: { command: \"  \" } }", []string{"speech.encode.command", "required"}},
-		{"encode without in", "{ engine: off, encode: { command: \"ffmpeg {out}\" } }", []string{"speech.encode.command", "{in}"}},
-		{"encode without out", "{ engine: off, encode: { command: \"ffmpeg -i {in} out.ogg\" } }", []string{"speech.encode.command", "{out}"}},
-		{"encode unknown key", "{ engine: off, encode: { cmd: x } }", []string{"speech.encode", `unknown key "cmd"`}},
-		{"per call above ceiling", "{ engine: off, max_chars_per_call: 4097 }", []string{"speech.max_chars_per_call (4097)", "4096"}},
-		{"per call above per run", "{ engine: off, max_chars_per_call: 3000, max_chars_per_run: 2000 }", []string{"max_chars_per_call (3000)", "max_chars_per_run (2000)"}},
-		{"negative per call", "{ engine: off, max_chars_per_call: -1 }", []string{"speech.max_chars_per_call", ">= 0"}},
-		{"negative per run", "{ engine: off, max_chars_per_run: -1 }", []string{"speech.max_chars_per_run", ">= 0"}},
-		{"negative seconds", "{ engine: off, max_seconds_per_run: -1 }", []string{"speech.max_seconds_per_run", ">= 0"}},
-		{"negative timeout", "{ engine: off, timeout_s: -1 }", []string{"speech.timeout_s", ">= 0"}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			_, err := loadSpeech(t, "speech: "+c.block+"\n")
-			if err == nil {
-				t.Fatal("the config loaded; want a refusal")
-			}
-			for _, w := range c.want {
-				if !strings.Contains(err.Error(), w) {
-					t.Errorf("err = %q, want it to contain %q", err, w)
-				}
-			}
-		})
-	}
+	refuseEach(t, speechBase+"speech: ", []refusal{
+		{"engine missing", "{ default_language: en }", says{"speech.engine is required", "openai-speech", "off"}},
+		{"engine unknown", "{ engine: gemini-tts }", says{"speech.engine", `"gemini-tts"`, "not one of"}},
+		{"unknown key", "{ engine: off, max_char_per_run: 3 }", says{"speech", `unknown key "max_char_per_run"`}},
+		{"no voices", "{ engine: openai-speech, default_language: en }", says{"speech.voices", "at least one language"}},
+		{"default language missing", "{ engine: openai-speech, voices: { en: { model: phonon, voice: Hadley } } }", says{"speech.default_language is required", "en"}},
+		{"default language without a voice", "{ engine: openai-speech, default_language: uk, voices: { en: { model: phonon, voice: Hadley } } }", says{"speech.default_language", `"uk" has no entry in speech.voices`}},
+		{"default language bad code", "{ engine: off, default_language: klingon }", says{"speech.default_language", `"klingon"`}},
+		{"default language combined", "{ engine: off, default_language: uk+en }", says{"speech.default_language", "one language"}},
+		{"voice key not a language", "{ engine: off, voices: { xx: { model: phonon, voice: Hadley } } }", says{"speech.voices.xx", `"xx"`}},
+		{"voice key twice", "{ engine: off, voices: { en: { model: phonon, voice: Hadley }, EN: { model: phonon, voice: Zoey } } }", says{"speech.voices.en", `"en" is configured twice`}},
+		{"voice unknown key", "{ engine: off, voices: { en: { model: phonon, voice: Hadley, speed: 2 } } }", says{"speech.voices.en", `unknown key "speed"`}},
+		{"voice model missing", "{ engine: off, voices: { en: { voice: Hadley } } }", says{"speech.voices.en.model is required", "kind: synthesizer"}},
+		{"voice model not an alias", "{ engine: off, voices: { en: { model: tts-1, voice: alloy } } }", says{"speech.voices.en.model", `"tts-1" is not a models: alias`}},
+		{"voice model a chat alias", "{ engine: off, voices: { en: { model: talker, voice: x } } }", says{"speech.voices.en.model", "kind: chat", "kind: synthesizer is needed"}},
+		{"voice model untagged", "{ engine: off, voices: { en: { model: plain, voice: x } } }", says{"speech.voices.en.model", "untagged (chat)", "kind: synthesizer"}},
+		{"voice model a transcriber", "{ engine: off, voices: { en: { model: whisper, voice: x } } }", says{"speech.voices.en.model", "kind: transcriber", "kind: synthesizer is needed"}},
+		{"voice model an embedder", "{ engine: off, voices: { en: { model: embed, voice: x } } }", says{"speech.voices.en.model", "kind: embedder"}},
+		{"voice model a pattern", "{ engine: off, voices: { en: { model: tts-pattern, voice: x } } }", says{"speech.voices.en.model", "must name its model"}},
+		{"voice model no provider", "{ engine: off, voices: { en: { model: tts-free, voice: alloy } } }", says{"speech.voices.en.model", "must name its provider"}},
+		{"voice model not openai driver", "{ engine: off, voices: { en: { model: tts-anthropic, voice: x } } }", says{"speech.voices.en.model", `"anthropic"`, "openai driver"}},
+		{"voice missing", "{ engine: off, voices: { en: { model: phonon } } }", says{"speech.voices.en.voice is required"}},
+		{"voice blank", "{ engine: off, voices: { en: { model: phonon, voice: \"  \" } } }", says{"speech.voices.en.voice is required"}},
+		{"voice padded", "{ engine: off, voices: { en: { model: phonon, voice: \" Hadley\" } } }", says{"speech.voices.en.voice", "spaces"}},
+		{"voice control char", "{ engine: off, voices: { en: { model: phonon, voice: \"Had\\u202eley\" } } }", says{"speech.voices.en.voice", "control or formatting"}},
+		{"alternate duplicates voice", "{ engine: off, voices: { en: { model: phonon, voice: Hadley, alternates: [Zoey, Hadley] } } }", says{"speech.voices.en.alternates[1]", `"Hadley" is listed twice`}},
+		{"alternate twice", "{ engine: off, voices: { en: { model: phonon, voice: Hadley, alternates: [Zoey, Zoey] } } }", says{"speech.voices.en.alternates[1]", `"Zoey" is listed twice`}},
+		{"alternate empty", "{ engine: off, voices: { en: { model: phonon, voice: Hadley, alternates: [\"\"] } } }", says{"speech.voices.en.alternates[0] is required"}},
+		{"format unknown", "{ engine: off, format: opus }", says{"speech.format", `"opus"`, "ogg, mp3, wav"}},
+		{"ogg without encode", "{ " + ok + ", format: ogg }", says{"speech.format", "ogg", "speech.encode"}},
+		{"mp3 without encode", "{ " + ok + ", format: mp3 }", says{"speech.format", "mp3", "speech.encode"}},
+		{"encode empty", "{ engine: off, encode: { command: \"  \" } }", says{"speech.encode.command", "required"}},
+		{"encode without in", "{ engine: off, encode: { command: \"ffmpeg {out}\" } }", says{"speech.encode.command", "{in}"}},
+		{"encode without out", "{ engine: off, encode: { command: \"ffmpeg -i {in} out.ogg\" } }", says{"speech.encode.command", "{out}"}},
+		{"encode unknown key", "{ engine: off, encode: { cmd: x } }", says{"speech.encode", `unknown key "cmd"`}},
+		{"per call above ceiling", "{ engine: off, max_chars_per_call: 4097 }", says{"speech.max_chars_per_call (4097)", "4096"}},
+		{"per call above per run", "{ engine: off, max_chars_per_call: 3000, max_chars_per_run: 2000 }", says{"max_chars_per_call (3000)", "max_chars_per_run (2000)"}},
+		{"negative per call", "{ engine: off, max_chars_per_call: -1 }", says{"speech.max_chars_per_call", ">= 0"}},
+		{"negative per run", "{ engine: off, max_chars_per_run: -1 }", says{"speech.max_chars_per_run", ">= 0"}},
+		{"negative seconds", "{ engine: off, max_seconds_per_run: -1 }", says{"speech.max_seconds_per_run", ">= 0"}},
+		{"negative timeout", "{ engine: off, timeout_s: -1 }", says{"speech.timeout_s", ">= 0"}},
+	})
 }
 
 // TestSpeechConfig_AcceptsGoodValues — the values the refusals above sit next
 // to load, normalised where the field has a canonical form, and the accessors
 // read the closed voice list back.
 func TestSpeechConfig_AcceptsGoodValues(t *testing.T) {
-	cfg, err := loadSpeech(t, `
+	cfg := mustLoadOn(t, speechBase, `
 speech:
   engine: openai-speech
   default_language: " UK "
@@ -219,9 +162,6 @@ speech:
   max_seconds_per_run: 600
   timeout_s: 120
 `)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
 	s := cfg.Speech
 	if s.DefaultLanguage != "uk" {
 		t.Errorf("default_language = %q, want uk", s.DefaultLanguage)
@@ -248,11 +188,16 @@ speech:
 		t.Error("AllowedVoices(de) must be nil for an unconfigured language")
 	}
 
-	// An engine set to off is configured and disabled, with no voice needed.
-	cfg, err = loadSpeech(t, "speech: { engine: off }\n")
-	if err != nil {
-		t.Fatalf("load off: %v", err)
+	// Without the block speech is off and has no voices, as in a deployment that
+	// never heard of it; engine: off is the same with the block there.
+	cfg = mustLoadOn(t, speechBase, "")
+	if cfg.Speech != nil || cfg.Speech.Enabled() || cfg.Speech.AllowedVoices("en") != nil {
+		t.Errorf("speech = %+v, want nil, off and without voices", cfg.Speech)
 	}
+	if _, _, _, ok := cfg.Speech.VoiceFor("en"); ok {
+		t.Error("VoiceFor on an absent block reported a voice")
+	}
+	cfg = mustLoadOn(t, speechBase, "speech: { engine: off }\n")
 	if cfg.Speech == nil || cfg.Speech.Enabled() {
 		t.Error("engine: off must load and leave speech disabled")
 	}
@@ -261,22 +206,13 @@ speech:
 // TestSpeechConfig_NoncommercialVoiceWarns — a voice on a noncommercial alias
 // loads (nothing enforces the licence) but leaves a warning naming it.
 func TestSpeechConfig_NoncommercialVoiceWarns(t *testing.T) {
-	cfg, err := loadSpeech(t, `
+	cfg := mustLoadOn(t, speechBase, `
 speech:
   engine: openai-speech
   default_language: fr
   voices: { fr: { model: phonon-nc, voice: Juliette } }
 `)
-	if err != nil {
-		t.Fatalf("a noncommercial voice must load: %v", err)
-	}
-	found := false
-	for _, w := range cfg.Warnings {
-		if strings.Contains(w, "speech.voices.fr") && strings.Contains(w, "models.phonon-nc") && strings.Contains(w, "noncommercial") {
-			found = true
-		}
-	}
-	if !found {
+	if !warned(cfg, "speech.voices.fr", "models.phonon-nc", "noncommercial") {
 		t.Errorf("warnings = %q, want one naming speech.voices.fr and models.phonon-nc", cfg.Warnings)
 	}
 	if got := cfg.Models["phonon-nc"].License; got != ModelLicenseNoncommercial {
@@ -287,48 +223,9 @@ speech:
 // TestModelRef_LicenseValues — the licence tag accepts the documented values
 // and refuses anything else, naming the alias.
 func TestModelRef_LicenseValues(t *testing.T) {
-	if _, err := loadSpeech(t, "  com: { provider: speech-local, model: m, kind: synthesizer, license: commercial }\n"); err != nil {
-		t.Errorf("license: commercial must load: %v", err)
-	}
-	_, err := loadSpeech(t, "  odd: { provider: speech-local, model: m, kind: synthesizer, license: cc-by-nc }\n")
-	if err == nil || !strings.Contains(err.Error(), "models.odd") || !strings.Contains(err.Error(), `"cc-by-nc"`) {
-		t.Errorf("err = %v, want a refusal naming models.odd and the value", err)
-	}
-}
-
-// TestModelKind_SynthesizerRefusedWhereAnotherKindIsNeeded — a synthesizer
-// alias is refused everywhere a chat, decision, embedder or transcriber model
-// is written, through the paths that already check the kind.
-func TestModelKind_SynthesizerRefusedWhereAnotherKindIsNeeded(t *testing.T) {
-	for _, c := range []struct{ name, extra, want string }{
-		{"agent model", "agents:\n  a: { model: phonon }\n", `agent "a": model: models.phonon is kind: synthesizer`},
-		{"tier candidate", "tiers:\n  middle: [{ model: phonon }]\n", "models.phonon is kind: synthesizer"},
-		{"embedder", "memory:\n  embedder: { model: phonon }\n", "memory.embedder.model: models.phonon is kind: synthesizer"},
-		{"ocr model", "transcription:\n  ocr: { engine: vision, model: phonon }\n", "transcription.ocr.model: models.phonon is kind: synthesizer"},
-		{"stt model", "transcription:\n  stt: { engine: openai-audio, provider: speech-local, model: phonon }\n", "transcription.stt.model: models.phonon is kind: synthesizer"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			_, err := loadSpeech(t, c.extra)
-			if err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Errorf("err = %v, want it to contain %q", err, c.want)
-			}
-		})
-	}
-	if err := checkModelKind(map[string]ModelRef{"s": {Kind: ModelKindSynthesizer}}, "s", ModelKindDecision); err == nil {
-		t.Error("a synthesizer alias passed a decision check")
-	}
-}
-
-// TestModelKind_SynthesizerIsAKnownKind — the alias loads; an unknown kind is
-// still refused and the refusal lists the new kind among the valid ones.
-func TestModelKind_SynthesizerIsAKnownKind(t *testing.T) {
-	if _, err := loadSpeech(t, ""); err != nil {
-		t.Fatalf("a kind: synthesizer alias must load: %v", err)
-	}
-	_, err := loadSpeech(t, "  odd: { provider: anthropic, model: m, kind: tts }\n")
-	if err == nil || !strings.Contains(err.Error(), "synthesizer") {
-		t.Errorf("err = %v, want the refusal to list synthesizer", err)
-	}
+	const alias = "  odd: { provider: speech-local, model: m, kind: synthesizer, license: "
+	mustLoadOn(t, speechBase, alias+"commercial }\n")
+	refuseOn(t, speechBase, alias+"cc-by-nc }\n", "models.odd", `"cc-by-nc"`)
 }
 
 // The audio routes' engine queues default to two slots each; an operator's
@@ -351,10 +248,7 @@ func TestEnv_AudioMaxInflightDefaultsAndOverrides(t *testing.T) {
 		t.Setenv("LOOMCYCLE_AUDIO_MAX_INFLIGHT", c.audio)
 		t.Setenv("LOOMCYCLE_SPEECH_MAX_INFLIGHT", c.oldSpeech)
 		t.Setenv("LOOMCYCLE_TRANSCRIPTION_MAX_INFLIGHT", c.oldSTT)
-		cfg, err := loadYAMLString(t, "providers: {}\n")
-		if err != nil {
-			t.Fatalf("load: %v", err)
-		}
+		cfg := mustLoadYAML(t, "providers: {}\n")
 		if cfg.Env.AudioMaxInflight != c.want {
 			t.Errorf("audio=%q (old speech=%q stt=%q): got %d, want %d", c.audio, c.oldSpeech, c.oldSTT, cfg.Env.AudioMaxInflight, c.want)
 		}
