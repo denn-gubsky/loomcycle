@@ -22,7 +22,7 @@ var runsPackageCode = regexp.MustCompile(
 var runsProjectCode = regexp.MustCompile(
 	`(?:^|[\s"'/])[\w.-]+\.(?:sh|py|[cm]?[jt]s)(?:$|[\s"';&|)])` +
 		`|(?:^|[;&|(]\s*)\.{1,2}/\w` +
-		`|\bmake\s|\bgo\s+(?:run|test|generate)\b`)
+		`|\bmake(?:\s|$|[;&|)])|\bgo\s+(?:run|test|generate)\b`)
 
 // flags are the options between a program and its subcommand, each with at
 // most one value of its own.
@@ -37,13 +37,24 @@ var (
 	twineUpload    = regexp.MustCompile(`\btwine` + flags + `upload\b`)
 )
 
+// trailingComment is a shell comment after a command. A "#" inside quotes
+// matches too: cutting there can only hide an option or a check from this
+// package and so fail a workflow, never pass one.
+var trailingComment = regexp.MustCompile(`(?:^|[\s;&|()])#.*`)
+
+// npm's --provenance, and the forms that turn it off again.
+var (
+	provenanceOn  = regexp.MustCompile(`\s--provenance(?:=true)?(?:\s|$)`)
+	provenanceOff = regexp.MustCompile(`\s--(?:no-provenance\b|provenance[\s=]+["']?false\b)`)
+)
+
 // commandsIn are the commands of a line that start with a match of re, each up
-// to the next shell separator, so that one command's options do not pass for
-// another's.
+// to the next shell separator or comment, so that one command's options, or a
+// comment's words, do not pass for another's.
 func commandsIn(l string, re *regexp.Regexp) []string {
 	var out []string
 	for _, at := range re.FindAllStringIndex(l, -1) {
-		cmd := l[at[0]:]
+		cmd := trailingComment.ReplaceAllString(l[at[0]:], "")
 		if end := strings.IndexAny(cmd, ";&|)`"); end >= 0 {
 			cmd = cmd[:end]
 		}
@@ -132,6 +143,11 @@ func publishViolations(job workflowJob) []string {
 					out = append(out, "packs or publishes something other than a packed tarball with --ignore-scripts: "+cmd)
 				}
 			}
+			for _, cmd := range commandsIn(l, npmPublish) {
+				if !provenanceOn.MatchString(cmd) || provenanceOff.MatchString(cmd) {
+					out = append(out, "publishes to npm without --provenance: "+cmd)
+				}
+			}
 		}
 		if strings.HasPrefix(s.Uses, "goreleaser/goreleaser-action@") {
 			args, _ := s.With["args"].(string)
@@ -179,7 +195,7 @@ func uncheckedUploads(job workflowJob) []string {
 			if twineUpload.MatchString(l) {
 				pypi()
 			}
-			before += l + "\n"
+			before += trailingComment.ReplaceAllString(l, "") + "\n"
 		}
 		if strings.HasPrefix(s.Uses, pypiPublishAction) {
 			pypi()
@@ -271,15 +287,24 @@ func TestPublishViolations_CatchesEachShape(t *testing.T) {
 		{"web build", workflowStep{Run: "make build-ui"}, true},
 		{"pip", workflowStep{Run: "python -m pip install --upgrade build"}, true},
 		{"directory publish", workflowStep{Run: "npm publish --access public --provenance"}, true},
-		{"tarball publish", workflowStep{Run: `npm publish "$TARBALL" --ignore-scripts`}, false},
+		{"tarball publish", workflowStep{Run: `npm publish "$TARBALL" --provenance --ignore-scripts`}, false},
+		{"tarball publish without provenance", workflowStep{Run: `npm publish "$TARBALL" --ignore-scripts`}, true},
+		{"provenance turned off", workflowStep{Run: `npm publish "$TARBALL" --provenance=false --ignore-scripts`}, true},
+		{"provenance turned off after it is on", workflowStep{Run: `npm publish "$TARBALL" --provenance --no-provenance --ignore-scripts`}, true},
+		{"provenance given false as a word", workflowStep{Run: `npm publish "$TARBALL" --provenance false --ignore-scripts`}, true},
+		{"options in a trailing comment", workflowStep{Run: `npm publish --provenance # "$TARBALL" --ignore-scripts`}, true},
+		{"provenance in a trailing comment", workflowStep{Run: `npm publish "$TARBALL" --ignore-scripts # --provenance`}, true},
+		{"a trailing comment after the options", workflowStep{Run: `npm publish "$TARBALL" --provenance --ignore-scripts # the checked file`}, false},
 		{"tarball read", workflowStep{Run: `npm pack "./${TARBALLS[0]}" --dry-run --json --ignore-scripts`}, false},
 		{"directory pack", workflowStep{Run: "npm pack"}, true},
 		{"directory publish after a flag", workflowStep{Run: "npm --loglevel verbose publish"}, true},
 		{"directory publish over two lines", workflowStep{Run: "npm \\\n  publish"}, true},
 		{"another command's options", workflowStep{Run: `npm publish; echo "$TARBALL" --ignore-scripts`}, true},
 		{"node script beside twine", workflowStep{Run: "node tools/script.js\ntwine upload dist/*"}, true},
-		{"script beside npm publish", workflowStep{Run: "./build\nnpm publish \"$TARBALL\" --ignore-scripts"}, true},
+		{"script beside npm publish", workflowStep{Run: "./build\nnpm publish \"$TARBALL\" --provenance --ignore-scripts"}, true},
 		{"make beside python -m twine", workflowStep{Run: "make dist && python3 -m twine upload dist/*"}, true},
+		{"bare make beside twine", workflowStep{Run: "make\ntwine upload dist/*"}, true},
+		{"bare make before a separator", workflowStep{Run: "make; twine upload dist/*"}, true},
 		{"twine alone", workflowStep{Run: "twine upload dist/*"}, false},
 		{"a script in a job that uploads nothing", workflowStep{Run: "node tools/script.js"}, false},
 		{"artifact over the root", workflowStep{Uses: "actions/download-artifact@x", With: map[string]any{"path": "."}}, true},
@@ -318,6 +343,7 @@ func TestUncheckedUploads_NeedTheCheckBeforeTheUpload(t *testing.T) {
 		{"npm checked", []workflowStep{npmCheck, npmUpload}, 0},
 		{"npm unchecked", []workflowStep{npmUpload}, 1},
 		{"npm checked too late", []workflowStep{npmUpload, npmCheck}, 1},
+		{"npm checked only in a trailing comment", []workflowStep{{Run: "true # " + npmCheck.Run}, npmUpload}, 1},
 		{"npm after cd", []workflowStep{{Run: `cd x && npm publish "$TARBALL" --ignore-scripts`}}, 1},
 		{"npm in an if", []workflowStep{{Run: `if [ -n "$X" ]; then npm publish "$TARBALL" --ignore-scripts; fi`}}, 1},
 		{"npm after a flag", []workflowStep{{Run: `npm --loglevel x publish "$TARBALL" --ignore-scripts`}}, 1},
