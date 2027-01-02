@@ -907,6 +907,7 @@ type Connector interface {
 	// Typed errors:
 	//   ErrSteeringUnavailable — no steer registry wired. Transports: Unavailable.
 	//   ErrRunNotInFlight      — no live run for run_id (or cross-tenant). NotFound.
+	//   ErrRunQueued           — the run has not started. FailedPrecondition / 409.
 	//   ErrSteerQueueFull      — the run's buffer is full. ResourceExhausted.
 	//
 	// sg carries what the turn says about the suggested next message shown at
@@ -940,6 +941,7 @@ type Connector interface {
 	//   ErrRunNotInFlight — no live run for run_id, or cross-tenant. NotFound.
 	//     Deliberately the same answer for both: run_ids are returned to callers
 	//     and shown in the UI, so the gate must not become an existence oracle.
+	//   ErrRunQueued — the caller's run has not started. FailedPrecondition / 409.
 	RetuneRun(ctx context.Context, runID string, ov RunOverrides) error
 
 	// StreamRunEvents tails a single run's persisted events to a visitor,
@@ -974,6 +976,7 @@ type Connector interface {
 	// Typed errors:
 	//   ErrTurnCancelUnavailable — no turn-cancel registry wired. Unavailable / 503.
 	//   ErrRunNotInFlight        — no live/reachable run, or cross-tenant. NotFound / 404.
+	//   ErrRunQueued             — the run has not started. FailedPrecondition / 409.
 	//   ErrTurnNotMidTurn        — the run holds no armed turn. FailedPrecondition / 409.
 	//   ErrTurnNotInteractive    — the run is not interactive. FailedPrecondition / 409.
 	CancelTurn(ctx context.Context, runID, reason string) (stopped, parked bool, err error)

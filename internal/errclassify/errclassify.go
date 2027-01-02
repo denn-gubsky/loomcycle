@@ -110,6 +110,13 @@ func byRefusalCode(code string) (tools.ErrorInfo, bool) {
 		return tools.ErrorInfo{}, false
 	case "rate_limited":
 		return categoryOf(runner.ErrRateLimited)
+	case "run_queued":
+		info := transient(
+			"The run was accepted and has not started yet: it waits for a run slot or is being set up. Nothing was applied. Call again once get_run reports it running.",
+			nil,
+		)
+		info.Code = code
+		return info, true
 	case "agent_not_allowed":
 		return categoryOf(runner.ErrAgentNotAllowed)
 	case "override_not_allowed":

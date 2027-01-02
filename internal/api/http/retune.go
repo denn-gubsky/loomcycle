@@ -149,9 +149,15 @@ func (w *runOverridesWire) split() runOverrides {
 // existence oracle for other tenants' run_ids, which is the thing the steer gate
 // is shaped to avoid — and it would do it on the endpoint that already got that
 // right.
+//
+// A run of the caller's that has not started is ErrRunQueued, not that opaque
+// failure.
 func (s *Server) runForSteer(ctx context.Context, runID string) (store.Run, error) {
 	if s.steerReg == nil || s.store == nil {
 		return store.Run{}, connector.ErrRunNotInFlight
+	}
+	if err := s.startingRunErr(ctx, runID); err != nil {
+		return store.Run{}, err
 	}
 	entry, ok := s.steerReg.Get(runID)
 	if !ok {
@@ -178,13 +184,16 @@ func (s *Server) runForSteer(ctx context.Context, runID string) (store.Run, erro
 
 // remoteRunForSteer is runForSteer for a run this replica does not have: in a
 // cluster, a run another replica owns and is running, read through the
-// tenant-scoped store and the session gate, as ReviewRun reads it.
+// tenant-scoped store and the session gate, as ReviewRun reads it. A run whose
+// row is queued is refused with ErrRunQueued once it has passed the same
+// gates, whether or not this is a cluster.
 func (s *Server) remoteRunForSteer(ctx context.Context, runID string) (store.Run, error) {
-	if !s.steerReg.Clustered() {
+	run, err := s.tenantStore(ctx).GetRun(ctx, runID)
+	if err != nil {
 		return store.Run{}, connector.ErrRunNotInFlight
 	}
-	run, err := s.tenantStore(ctx).GetRun(ctx, runID)
-	if err != nil || run.Status != store.RunRunning || run.ReplicaID == "" || run.ReplicaID == s.replicaID {
+	queued := queuedForSteer(run)
+	if !queued && (!s.steerReg.Clustered() || run.Status != store.RunRunning || run.ReplicaID == "" || run.ReplicaID == s.replicaID) {
 		return store.Run{}, connector.ErrRunNotInFlight
 	}
 	if takesOnlyVerdicts(run) {
@@ -210,6 +219,9 @@ func (s *Server) remoteRunForSteer(ctx context.Context, runID string) (store.Run
 	}
 	if !s.allowlistReachesRun(ctx, runID) {
 		return store.Run{}, connector.ErrRunNotInFlight
+	}
+	if queued {
+		return store.Run{}, connector.ErrRunQueued
 	}
 	return run, nil
 }
@@ -654,6 +666,10 @@ func (s *Server) handleRetuneRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	run, rerr := s.runForSteer(r.Context(), runID)
+	if errors.Is(rerr, connector.ErrRunQueued) {
+		writeRunQueued(w)
+		return
+	}
 	if rerr != nil {
 		http.Error(w, "no in-flight run for that run_id", http.StatusNotFound)
 		return
