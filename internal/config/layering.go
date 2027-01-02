@@ -62,8 +62,9 @@ func errPresetsKeyElsewhere(layer string) error {
 // calls it on the primary file before it builds the stack. A file that does
 // not read or parse is reported absent: the load fails on it as it always
 // has, with its own message. A file that parses only once its ${VAR}s are
-// expanded is read as absent here; the assembly then does not mark it
-// primary, and the merge refuses the key instead of dropping it.
+// expanded is read with them stubbed. One that does not parse even so is read
+// as absent here; the assembly then does not mark it primary, and the merge
+// refuses the key instead of dropping it.
 func ReadPresetsKey(path string) (names []string, present bool, err error) {
 	// #nosec G304 -- path is the operator's own primary config file, chosen by the layer assembly from --config, the discovery paths or LOOMCYCLE_CONFIG_DIR
 	raw, rerr := os.ReadFile(path)
@@ -75,8 +76,9 @@ func ReadPresetsKey(path string) (names []string, present bool, err error) {
 	// principal's bearer (denyDeclaredPrincipalBearers): expanding here would
 	// carry such a value into the unknown-preset error and the advisories. A
 	// preset name is a fixed word, so there is nothing to interpolate.
+	stubbed, restore := stubEnvRefs(string(raw), nil)
 	var doc yaml.Node
-	if yaml.Unmarshal(raw, &doc) != nil || len(doc.Content) == 0 {
+	if yaml.Unmarshal([]byte(stubbed), &doc) != nil || len(doc.Content) == 0 {
 		return nil, false, nil
 	}
 	root := doc.Content[0]
@@ -95,7 +97,7 @@ func ReadPresetsKey(path string) (names []string, present bool, err error) {
 		return nil, true, fmt.Errorf("presets: in %s: must be a list of preset/bundle names, e.g. `presets: [personal]`", path)
 	}
 	for _, item := range v.Content {
-		name := strings.TrimSpace(item.Value)
+		name := strings.TrimSpace(restore.Replace(item.Value))
 		if item.Kind != yaml.ScalarNode || name == "" {
 			return nil, true, fmt.Errorf("presets: in %s: must be a list of preset/bundle names; it has an empty or non-text entry", path)
 		}
@@ -200,7 +202,7 @@ func mergeLayers(layers []Layer) (*yaml.Node, []string, error) {
 			}
 			raw = b
 		}
-		expanded := expandEnv(string(raw))
+		expanded := expandLayer(string(raw))
 		var doc yaml.Node
 		if err := yaml.Unmarshal([]byte(expanded), &doc); err != nil {
 			return nil, nil, fmt.Errorf("parse %s: %w", l.Name, err)
@@ -419,7 +421,9 @@ func PgDSNLayer(layers []Layer) (string, error) {
 				PgDSN *string `yaml:"pg_dsn"`
 			} `yaml:"storage"`
 		}
-		if err := yaml.Unmarshal(raw, &doc); err != nil {
+		// Stubbed, so that a file the load reads only once expanded is read here.
+		stubbed, _ := stubEnvRefs(string(raw), nil)
+		if err := yaml.Unmarshal([]byte(stubbed), &doc); err != nil {
 			return "", fmt.Errorf("parse %s: %w", l.Name, err)
 		}
 		if doc.Storage.PgDSN != nil {
