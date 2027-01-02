@@ -1408,7 +1408,9 @@ func (g *scimTenantGroups) load(ctx context.Context, st store.Store, tenant stri
 // first, so its repeat finds no change there. A member somebody else added is
 // left out. group is that loomcycle group. mayJoin is false when a sync would
 // put no member in a group of that key (the gate makes none, or its name is
-// unusable or taken).
+// unusable or taken). It is true, though nobody will join, for a group not made
+// yet whose name is a manager group's or in an exemption: syncGroupsWith refuses
+// those later.
 func (s *Server) scimGroupHolders(ctx context.Context, c scimCtx, groups *scimTenantGroups, key string) (group string, holders []string, mayJoin bool, err error) {
 	if err := groups.load(ctx, s.store, c.tenant); err != nil {
 		return "", nil, false, err
@@ -1527,7 +1529,8 @@ const scimMaxStrandedChecks = 200
 // scimSweep syncs the strays of other groups a group write found, after its own
 // work and without a say in its answer: one that fails is logged and left for
 // the next write. They go in random order, so those who stay (kept by a lock,
-// or disabled) cannot hide the rest behind the bound.
+// or disabled) cannot hide the rest behind the bound. Looking them up is another
+// matter: applySCIMGroup does it before it writes, and answers 500 if it fails.
 func (s *Server) scimSweep(ctx context.Context, c scimCtx, groups *scimTenantGroups, strays []scimStray) {
 	mathrand.Shuffle(len(strays), func(i, j int) { strays[i], strays[j] = strays[j], strays[i] })
 	if len(strays) > scimMaxStrandedChecks {
