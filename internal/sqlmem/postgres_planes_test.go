@@ -3,8 +3,10 @@ package sqlmem
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // postgres_planes_test.go — the document plane: a second schema and login role
@@ -410,3 +412,33 @@ func TestPostgresPlanes_TheMoveRunsNothingAsTheAdmin(t *testing.T) {
 
 // sql is imported for the raw handle pgTestManager returns.
 var _ *sql.DB
+
+// A move holds one of the few admin connections for its lock and needs others
+// for its work. Were every connection held by a lock, no move could go on, and
+// with them every other use of the admin pool.
+func TestPostgresPlanes_ManyScopesAdoptedAtOnceFinish(t *testing.T) {
+	m, _ := pgTestManager(t, Config{})
+	const scopes = 4 * pgAdminMaxConns
+	errs := make(chan error, scopes)
+	start := make(chan struct{})
+	for i := range scopes {
+		go func() {
+			<-start
+			errs <- m.DocPlane().AdoptAgentTables(context.Background(), agentKey("t1", fmt.Sprintf("writer-%d", i)), []string{"chunks"})
+		}()
+	}
+	close(start)
+	deadline := time.After(30 * time.Second)
+	for i := range scopes {
+		select {
+		case err := <-errs:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-deadline:
+			// Unblocks them, so the test's cleanup can close the pool.
+			m.backend.(*postgresBackend).admin.SetMaxOpenConns(2 * scopes)
+			t.Fatalf("%d of %d moves finished within 30 s: the rest wait for each other's connections", i, scopes)
+		}
+	}
+}

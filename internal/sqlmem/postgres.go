@@ -111,6 +111,9 @@ type postgresBackend struct {
 	provLocks   map[string]*sync.Mutex // per-schema provisioning lock (parallelize distinct scopes)
 	scopes      map[string]*scopeConn  // per-scope connection pools, keyed by role name
 	clock       uint64
+	// adopting holds a place for each move of document tables under way
+	// (adoptTables).
+	adopting chan struct{}
 	// retired holds the pools off the map that still have a holder: their
 	// connections count until the last one lets go.
 	retired map[*scopeConn]struct{}
@@ -271,6 +274,7 @@ func newPostgresBackend(ctx context.Context, cfg Config) (*postgresBackend, erro
 		provisioned:   make(map[string]bool),
 		provLocks:     make(map[string]*sync.Mutex),
 		scopes:        make(map[string]*scopeConn),
+		adopting:      make(chan struct{}, pgAdminMaxConns/2),
 		retired:       make(map[*scopeConn]struct{}),
 		roomMade:      make(chan struct{}),
 		connWait:      pgConnWait,

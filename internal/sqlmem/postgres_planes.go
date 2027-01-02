@@ -101,6 +101,16 @@ func (b *postgresBackend) adoptTables(ctx context.Context, key ScopeKey, tables 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pgAdoptTimeout)
 	defer cancel()
 
+	// The lock holds an admin connection throughout, and the move needs more of
+	// them. Unbounded, as many moves as the pool has connections would each hold
+	// one and wait for another until their time is up, and everything else that
+	// uses the pool with them.
+	select {
+	case b.adopting <- struct{}{}:
+		defer func() { <-b.adopting }()
+	case <-ctx.Done():
+		return fmt.Errorf("sqlmem: move document tables: %w", ctx.Err())
+	}
 	lock, err := b.admin.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("sqlmem: move document tables: %w", err)
