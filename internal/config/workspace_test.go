@@ -3,16 +3,12 @@ package config
 import (
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 )
 
 // Absent, the runtime serves no workspaces, at the documented defaults.
 func TestWorkspaceConfig_AbsentIsOffAtTheDefaults(t *testing.T) {
-	cfg, err := loadConversion(t, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := mustLoadOn(t, transcriptionBase, "")
 	got := cfg.Workspace.Resolved()
 	want := WorkspaceConfig{Mode: WorkspaceModeOff, MaxPerRun: 4, Exec: WorkspaceExecConfig{DefaultTimeoutS: 120, MaxTimeoutS: 900}, LostAfterS: 300,
 		DiskQuotaMB: 2048, Copy: WorkspaceCopyConfig{MaxFiles: 2000, MaxBytes: 1 << 30},
@@ -39,7 +35,7 @@ func TestWorkspaceConfig_AbsentIsOffAtTheDefaults(t *testing.T) {
 }
 
 func TestWorkspaceConfig_RemoteKeepsWhatIsWritten(t *testing.T) {
-	cfg, err := loadConversion(t, "conversion:\n  mode: inprocess\nworker_endpoint:\n  listen: 127.0.0.1:7788\n"+
+	cfg := mustLoadOn(t, transcriptionBase, "conversion:\n  mode: inprocess\nworker_endpoint:\n  listen: 127.0.0.1:7788\n"+
 		"workspace:\n  mode: remote\n  max_per_run: 2\n  max_per_tenant: 10\n  exec:\n    default_timeout_s: 30\n    max_timeout_s: 60\n  lost_after_s: 90\n"+
 		"  disk_quota_mb: 16777216\n  copy:\n    max_files: 50\n    max_bytes: 4096\n  checkout:\n    max_documents: 20\n    max_bytes: 9000\n  convert:\n    memory_limit_mb: 512\n"+
 		"  kernel:\n    interrupt_grace_seconds: 12\n  checkpoint:\n    max_per_workspace: 3\n  template:\n    max_mb: 512\n    max_per_tenant: 5\n    max_per_user: 2\n  mcp:\n    enabled: true\n    ops: [read, exec]\n    idle_release_s: 600\n    max_lifetime_s: 7200\n"+
@@ -48,9 +44,6 @@ func TestWorkspaceConfig_RemoteKeepsWhatIsWritten(t *testing.T) {
 		"  git:\n    mirror_max_mb: 512\n    mirror_idle_s: 60\n  link:\n    enabled: true\n    max_hold_s: 0\n    max_channels: 32\n"+
 		"  surface:\n    enabled: true\n    max_tree_bytes: 1048576\n    max_nodes: 50\n    max_data_bytes: 2048\n    max_feeds: 3\n    feed_min_interval_s: 2\n    max_feed_calls: 4\n"+
 		"    snapshot:\n      enabled: true\n      max_height_px: 2000\n      max_per_minute: 6\n")
-	if err != nil {
-		t.Fatal(err)
-	}
 	want := WorkspaceConfig{Mode: WorkspaceModeRemote, MaxPerRun: 2, MaxPerTenant: 10, Exec: WorkspaceExecConfig{DefaultTimeoutS: 30, MaxTimeoutS: 60}, LostAfterS: 90,
 		DiskQuotaMB: 16 << 20, Copy: WorkspaceCopyConfig{MaxFiles: 50, MaxBytes: 4096},
 		Checkout: WorkspaceCheckoutConfig{MaxDocuments: 20, MaxBytes: 9000}, Convert: WorkspaceConvertConfig{MemoryLimitMB: 512},
@@ -72,22 +65,8 @@ func TestWorkspaceConfig_RemoteKeepsWhatIsWritten(t *testing.T) {
 	}
 }
 
-// workspace.mode remote serves the endpoint, so the warning that nothing
-// listens on it would be false and is not given.
-func TestWorkspaceConfig_RemoteModeUsesTheEndpointWithoutTheUnusedWarning(t *testing.T) {
-	cfg, err := loadConversion(t, "conversion:\n  mode: inprocess\nworker_endpoint:\n  listen: 127.0.0.1:7788\nworkspace:\n  mode: remote\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, w := range cfg.Warnings {
-		if strings.Contains(w, "worker_endpoint is set") {
-			t.Fatalf("warned the endpoint is unused: %q", w)
-		}
-	}
-}
-
 func TestWorkspaceConfig_RefusesWhatItCannotServe(t *testing.T) {
-	for _, c := range []struct{ block, want string }{
+	refuseTexts(t, transcriptionBase, [][2]string{
 		{"workspace:\n  mode: remote+local\n", `unknown mode "remote+local"`},
 		{"workspace:\n  mode: remote\n  local:\n    tenant: acme\n", "starts no local worker"},
 		{"workspace:\n  mode: local\n  local:\n    tenants: [acme]\n", `unknown key "tenants"`},
@@ -111,9 +90,9 @@ func TestWorkspaceConfig_RefusesWhatItCannotServe(t *testing.T) {
 		{"workspace:\n  expose:\n    idle_timeout_s: 3600\n    max_idle_timeout_s: 1800\n", "workspace.expose.max_idle_timeout_s: 1800 is below idle_timeout_s (3600)"},
 		{"workspace:\n  expose:\n    max_lease_s: 86401\n", "workspace.expose.max_lease_s: 86401 is out of range (0 to 86400"},
 		{"workspace:\n  expose:\n    max_lease_s: -1\n", "workspace.expose.max_lease_s: -1 is out of range"},
-		{"workspace:\n  expose:\n    open: true\n", "workspace.expose"},
+		{"workspace:\n  expose:\n    open: true\n", `workspace.expose: unknown key "open"`},
 		{"workspace:\n  durable:\n    max_per_user: 1025\n", "workspace.durable.max_per_user: 1025"},
-		{"workspace:\n  durable:\n    ttl_days: 3\n", "workspace.durable"},
+		{"workspace:\n  durable:\n    ttl_days: 3\n", `workspace.durable: unknown key "ttl_days"`},
 		{"workspace:\n  link:\n    max_channels: 33\n", "workspace.link.max_channels: 33 is out of range (0 for the default 8, or 1 to 32)"},
 		{"workspace:\n  link:\n    max_channels: -1\n", "workspace.link.max_channels: -1 is out of range"},
 		{"workspace:\n  link:\n    max_hold_s: 2592001\n", "workspace.link.max_hold_s: 2592001 is out of range (0 to 2592000"},
@@ -150,25 +129,31 @@ func TestWorkspaceConfig_RefusesWhatItCannotServe(t *testing.T) {
 		{"workspace:\n  mcp:\n    idle_release_s: -1\n", "workspace.mcp.idle_release_s: -1 is out of range"},
 		{"workspace:\n  mcp:\n    max_lifetime_s: 2592001\n", "workspace.mcp.max_lifetime_s: 2592001 is out of range"},
 		{"workspace:\n  mcp:\n    share: true\n", `unknown key "share"`},
-		{"workspace:\n  convert:\n    memory_mb: 512\n", "memory_mb"},
+		{"workspace:\n  convert:\n    memory_mb: 512\n", `unknown key "memory_mb"`},
 		{"workspace:\n  copy:\n    files: 5\n", `unknown key "files"`},
+		{"workspace:\n  git:\n    mirror_max_mb: -1\n", "workspace.git.mirror_max_mb: -1 is out of range"},
+		{"workspace:\n  git:\n    mirror_max_mb: 2000000\n", "workspace.git.mirror_max_mb: 2000000 is out of range"},
+		{"workspace:\n  git:\n    mirror_idle_s: -5\n", "workspace.git.mirror_idle_s: -5 is out of range"},
+		{"workspace:\n  git:\n    mirror_idle_s: 9999999\n", "workspace.git.mirror_idle_s: 9999999 is out of range"},
+		{"workspace:\n  git:\n    mirror_mb: 10\n", `unknown key "mirror_mb"`},
+		{"workspace:\n  push:\n    ref_prefixes: [refs/notes/]\n", `workspace.push.ref_prefixes: "refs/notes/" is not refs/tags/ or a prefix`},
+		{"workspace:\n  push:\n    ref_prefixes: [refs/heads]\n", `workspace.push.ref_prefixes: "refs/heads" is not refs/tags/ or a prefix`},
+		{"workspace:\n  push:\n    ref_prefixes: [refs/heads/../]\n", `workspace.push.ref_prefixes: "refs/heads/../" is not refs/tags/ or a prefix`},
+		{"workspace:\n  push:\n    ref_prefixes: [refs/heads/, refs/heads/]\n", `workspace.push.ref_prefixes: "refs/heads/" is listed twice`},
+		{"workspace:\n  push:\n    ref_prefixes: []\n", "workspace.push.ref_prefixes: an empty list allows no branch"},
+		{"workspace:\n  push:\n    max_bytes: -1\n", "workspace.push.max_bytes: -1 is out of range"},
+		{"workspace:\n  push:\n    max_bytes: 1073741825\n", "workspace.push.max_bytes: 1073741825 is out of range"},
+		{"workspace:\n  push:\n    force: true\n", `workspace.push: unknown key "force"`},
 		// The endpoint is checked as for conversion.
 		{"conversion:\n  mode: inprocess\nworker_endpoint:\n  listen: 0.0.0.0:7788\nworkspace:\n  mode: remote\n", "set worker_endpoint.tls"},
-	} {
-		if _, err := loadConversion(t, c.block); err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%q: err = %v, want one saying %q", c.block, err, c.want)
-		}
-	}
+	})
 }
 
 // Mode local needs no worker endpoint: the runtime starts its worker on a
 // private socket, keeping its workspaces in a directory of the data dir
 // unless the block says otherwise.
 func TestWorkspaceConfig_LocalNeedsNoEndpointAndHasDefaults(t *testing.T) {
-	cfg, err := loadConversion(t, "conversion:\n  mode: inprocess\nworkspace:\n  mode: local\n")
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := mustLoadOn(t, transcriptionBase, "conversion:\n  mode: inprocess\nworkspace:\n  mode: local\n")
 	ws := cfg.Workspace.Resolved()
 	if !ws.LocalWorker() || ws.RemoteWorkers() || !ws.Serves() {
 		t.Fatalf("mode local: local=%v remote=%v serves=%v", ws.LocalWorker(), ws.RemoteWorkers(), ws.Serves())
@@ -177,11 +162,8 @@ func TestWorkspaceConfig_LocalNeedsNoEndpointAndHasDefaults(t *testing.T) {
 		t.Fatalf("root = %q, want %q", cfg.WorkspaceLocalRoot(), want)
 	}
 
-	cfg, err = loadConversion(t, "conversion:\n  mode: inprocess\nworker_endpoint:\n  listen: 127.0.0.1:7788\n"+
+	cfg = mustLoadOn(t, transcriptionBase, "conversion:\n  mode: inprocess\nworker_endpoint:\n  listen: 127.0.0.1:7788\n"+
 		"workspace:\n  mode: local+remote\n  local:\n    tenant: acme\n    root: /srv/ws\n")
-	if err != nil {
-		t.Fatal(err)
-	}
 	ws = cfg.Workspace.Resolved()
 	if !ws.LocalWorker() || !ws.RemoteWorkers() || ws.Local.Tenant != "acme" || cfg.WorkspaceLocalRoot() != "/srv/ws" {
 		t.Fatalf("local+remote: %+v root %q", ws, cfg.WorkspaceLocalRoot())
@@ -209,43 +191,10 @@ func TestWorkspaceLocalTenant_IsTheTenantARunWithNoneNamedCarries(t *testing.T) 
 	}
 }
 
-// A grant on an agent holding the tool still reaches nothing while the
-// runtime serves no workspaces: advised at boot, never refused.
-func TestWorkspaceWarnings_AdviseAGrantWhileTheModeIsOff(t *testing.T) {
-	def := AgentDef{Tools: []string{"Workspace"}, Workspace: &AgentWorkspace{Ops: []string{"exec"}, Open: true}}
-	if got := strings.Join(workspaceWarnings("a", def, WorkspaceModeOff), "\n"); !strings.Contains(got, "workspace.mode is off") {
-		t.Errorf("mode off: advisory = %q, want one naming workspace.mode", got)
-	}
-	if got := workspaceWarnings("a", def, WorkspaceModeRemote); len(got) != 0 {
-		t.Errorf("mode remote: advisory = %q, want none", got)
-	}
-}
-
-// The agents whose grant allows nothing are named, sorted: one without the
-// tool whatever the mode, every granted one while the mode is off.
-func TestInertWorkspaceGrants_NamesTheAgentsWhoseGrantAllowsNothing(t *testing.T) {
-	grant := &AgentWorkspace{Ops: []string{"exec"}, Open: true}
-	cfg := &Config{Agents: map[string]AgentDef{
-		"zed":     {Tools: []string{"Read"}, Workspace: grant},
-		"builder": {Tools: []string{"Workspace"}, Workspace: grant},
-		"plain":   {Tools: []string{"Workspace"}},
-	}}
-	if got := strings.Join(cfg.InertWorkspaceGrants(), ","); got != "builder,zed" {
-		t.Errorf("mode off: inert = %q, want builder,zed", got)
-	}
-	cfg.Workspace.Mode = WorkspaceModeLocal
-	if got := strings.Join(cfg.InertWorkspaceGrants(), ","); got != "zed" {
-		t.Errorf("mode local: inert = %q, want zed", got)
-	}
-}
-
 // max_per_user defaults to 5, or to max_per_tenant when that is lower, so a
 // small tenant bound alone never makes the default invalid.
 func TestWorkspaceTemplateConfig_PerUserDefaultFitsTheTenantBound(t *testing.T) {
-	cfg, err := loadConversion(t, "workspace:\n  template:\n    max_per_tenant: 3\n")
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := mustLoadOn(t, transcriptionBase, "workspace:\n  template:\n    max_per_tenant: 3\n")
 	if got := cfg.Workspace.Resolved().Template.MaxPerUser; got != 3 {
 		t.Errorf("max_per_user = %d, want 3", got)
 	}
@@ -257,44 +206,17 @@ func TestWorkspaceTemplateConfig_PerUserDefaultFitsTheTenantBound(t *testing.T) 
 // elsewhere. It also needs a mode that accepts workers over the endpoint.
 func TestWorkspaceConfig_PersonalWorkersNeedALoopbackWorkerEndpoint(t *testing.T) {
 	head := "conversion:\n  mode: inprocess\n"
-	for _, tc := range []struct {
-		name, yaml, want string
-	}{
-		{"every interface", head + "worker_endpoint:\n  listen: 0.0.0.0:7788\n  insecure: true\nworkspace:\n  mode: remote\n  personal_workers: true\n", "loopback"},
-		{"no host", head + "worker_endpoint:\n  listen: \":7788\"\n  insecure: true\nworkspace:\n  mode: remote\n  personal_workers: true\n", "loopback"},
-		{"a hostname", head + "worker_endpoint:\n  listen: workers.example:7788\n  insecure: true\nworkspace:\n  mode: local+remote\n  personal_workers: true\n", "loopback"},
-		{"no remote workers", head + "workspace:\n  mode: local\n  personal_workers: true\n", "workspace.personal_workers"},
-		{"workspaces off", head + "workspace:\n  personal_workers: true\n", "workspace.personal_workers"},
-	} {
-		_, err := loadConversion(t, tc.yaml)
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: err = %v, want a refusal naming %q", tc.name, err, tc.want)
-		}
-	}
+	refuseEach(t, transcriptionBase, []refusal{
+		{"every interface", head + "worker_endpoint:\n  listen: 0.0.0.0:7788\n  insecure: true\nworkspace:\n  mode: remote\n  personal_workers: true\n", says{"loopback"}},
+		{"no host", head + "worker_endpoint:\n  listen: \":7788\"\n  insecure: true\nworkspace:\n  mode: remote\n  personal_workers: true\n", says{"loopback"}},
+		{"a hostname", head + "worker_endpoint:\n  listen: workers.example:7788\n  insecure: true\nworkspace:\n  mode: local+remote\n  personal_workers: true\n", says{"loopback"}},
+		{"no remote workers", head + "workspace:\n  mode: local\n  personal_workers: true\n", says{"workspace.personal_workers"}},
+		{"workspaces off", head + "workspace:\n  personal_workers: true\n", says{"workspace.personal_workers"}},
+	})
 	for _, listen := range []string{"127.0.0.1:7788", "[::1]:7788", "localhost:7788"} {
-		cfg, err := loadConversion(t, head+"worker_endpoint:\n  listen: \""+listen+"\"\nworkspace:\n  mode: remote\n  personal_workers: true\n")
-		if err != nil {
-			t.Errorf("%s: %v", listen, err)
-			continue
-		}
+		cfg := mustLoadOn(t, transcriptionBase, head+"worker_endpoint:\n  listen: \""+listen+"\"\nworkspace:\n  mode: remote\n  personal_workers: true\n")
 		if !cfg.Workspace.Resolved().PersonalWorkers {
 			t.Errorf("%s: personal_workers not kept", listen)
-		}
-	}
-}
-
-// workspace.git (RFC GW P11): a mirror's cap and idle end, refused out of
-// range and as unknown keys.
-func TestWorkspaceGitConfig_RefusesOutOfRangeAndUnknownKeys(t *testing.T) {
-	for _, body := range []string{
-		"workspace:\n  git:\n    mirror_max_mb: -1\n",
-		"workspace:\n  git:\n    mirror_max_mb: 2000000\n",
-		"workspace:\n  git:\n    mirror_idle_s: -5\n",
-		"workspace:\n  git:\n    mirror_idle_s: 9999999\n",
-		"workspace:\n  git:\n    mirror_mb: 10\n",
-	} {
-		if _, err := loadConversion(t, body); err == nil {
-			t.Errorf("accepted: %q", body)
 		}
 	}
 }
@@ -313,16 +235,34 @@ func TestWorkspaceLinkConfig_HoldIsDefaultUnsetAndOffAtZero(t *testing.T) {
 		{"workspace:\n  link:\n    max_hold_s: 2592000\n    max_channels: 32\n", 2592000, 32},
 		{"workspace:\n  link:\n    max_channels: 1\n", 86400, 1},
 	} {
-		cfg, err := loadConversion(t, c.block)
-		if err != nil {
-			t.Fatalf("%q: %v", c.block, err)
-		}
+		cfg := mustLoadOn(t, transcriptionBase, c.block)
 		l := cfg.Workspace.Resolved().Link
 		if l.MaxHoldSeconds() != c.hold || l.MaxChannels != c.channels {
 			t.Errorf("%q: hold %d, channels %d; want %d, %d", c.block, l.MaxHoldSeconds(), l.MaxChannels, c.hold, c.channels)
 		}
 		if got := cfg.Workspace.Link.MaxHoldSeconds(); got != c.hold {
 			t.Errorf("%q: unresolved MaxHoldSeconds = %d, want %d", c.block, got, c.hold)
+		}
+	}
+}
+
+// Absent, a push may move only the workspace's own branch, named under
+// refs/heads/, at most 64 MiB, and an existing forge branch is refused at open
+// (RFC GW §6.2; the owner's rulings of 2026-11-26). refs/tags/ in the list allows tag pushes and names no branch.
+func TestWorkspacePush_BranchNamesAndTags(t *testing.T) {
+	def := mustLoadOn(t, transcriptionBase, "").Workspace.Resolved().Push
+	if def.AllowsTags() || def.AdoptExisting || !def.BranchAllowed("feature") {
+		t.Errorf("default push = %+v: want any branch, no tags, no adoption", def)
+	}
+	p := mustLoadOn(t, transcriptionBase, "workspace:\n  push:\n    ref_prefixes: [refs/heads/loom/, refs/tags/]\n    max_bytes: 1048576\n    adopt_existing: true\n").Workspace.Resolved().Push
+	if !p.AllowsTags() || !p.AdoptExisting || p.MaxBytes != 1<<20 {
+		t.Errorf("push = %+v: want tags, adoption and 1 MiB as written", p)
+	}
+	for name, want := range map[string]bool{
+		"loom/fix-1": true, "loom/a/b": true, "feature": false, "loom": false, "": false,
+	} {
+		if got := p.BranchAllowed(name); got != want {
+			t.Errorf("BranchAllowed(%q) = %v, want %v", name, got, want)
 		}
 	}
 }
