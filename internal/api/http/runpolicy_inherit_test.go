@@ -267,6 +267,8 @@ func TestResume_SubRunPolicyMatchesItsLiveSpawn(t *testing.T) {
 	}
 	for _, p := range []*tools.RunPolicy{&live, &resumed} {
 		p.Interruption = nil
+		// The resumed child's went through the store, the live one's did not.
+		p.Overrides.Record = json.RawMessage(canonJSON(t, p.Overrides.Record))
 	}
 	if !reflect.DeepEqual(resumed, live) {
 		t.Errorf("the resumed sub-run's policy differs from the one it ran with live:\n resumed %+v\n live    %+v", resumed, live)

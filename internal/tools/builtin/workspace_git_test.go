@@ -75,6 +75,8 @@ func newWSForge(t *testing.T) *wsForge {
 	}
 	git(base, "clone", "-q", "--bare", work, filepath.Join(served, "acme", "app.git"))
 	git(filepath.Join(served, "acme", "app.git"), "config", "http.receivepack", "true")
+	git(filepath.Join(served, "acme", "app.git"), "config", "receive.autogc", "false") // as in newGitServer
+	git(filepath.Join(served, "acme", "app.git"), "config", "maintenance.auto", "false")
 	h := &cgi.Handler{Path: filepath.Join(strings.TrimSpace(string(out)), "git-http-backend"),
 		Env: []string{"GIT_PROJECT_ROOT=" + served, "GIT_HTTP_EXPORT_ALL=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}}
 	f := &wsForge{}

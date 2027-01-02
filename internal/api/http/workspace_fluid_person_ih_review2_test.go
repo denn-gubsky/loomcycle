@@ -143,7 +143,7 @@ func TestFluidIntake_ATooHighErrorRevDoesNotSwallowARealOne(t *testing.T) {
 	f.postAs(alice, sharedBase+fluidErrorPath, "application/json", `{"rev":3,"message":"boom"}`)
 	found := false
 	for _, m := range f.messages(t, "input") {
-		if strings.Contains(string(m.Payload), `"kind":"error","rev":3`) {
+		if reportsErrorOf(t, m.Payload, 3) {
 			found = true
 		}
 	}

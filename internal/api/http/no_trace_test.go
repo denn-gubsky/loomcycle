@@ -101,7 +101,7 @@ func onDisk(t *testing.T, srv *Server, dbPath string) bool {
 func TestNoTrace_ARunTreeLeavesItsContentNowhereOnDisk(t *testing.T) {
 	for _, noTrace := range []bool{true, false} {
 		prov := canaryTree()
-		srv, dbPath := makeServer(t, prov, noTraceConfig())
+		srv, dbPath := makeSQLiteServer(t, prov, noTraceConfig())
 		if noTrace {
 			markNoTrace(srv, "parent")
 		}
@@ -137,7 +137,7 @@ func TestNoTrace_ARunTreeLeavesItsContentNowhereOnDisk(t *testing.T) {
 		if parent.Retention != retentionmode.None || parent.Status != store.RunCompleted || parent.StopReason != "end_turn" {
 			t.Errorf("parent row: retention=%q status=%q stop=%q", parent.Retention, parent.Status, parent.StopReason)
 		}
-		if parent.InputTokens != 18 || !strings.Contains(string(parent.Result), `"content_retained":false`) {
+		if parent.InputTokens != 18 || !strings.Contains(canonJSON(t, parent.Result), `"content_retained":false`) {
 			t.Errorf("parent row: input tokens = %d (want 18), result = %s", parent.InputTokens, parent.Result)
 		}
 		children, err := srv.store.ListRunsByParentAgentID(context.Background(), "a_parent")
@@ -191,7 +191,7 @@ func TestNoTrace_ARunTreeLeavesItsContentNowhereOnDisk(t *testing.T) {
 // A provider's error can quote the prompt it was sent. The run row keeps the
 // class of the error; the caller still gets the text.
 func TestNoTrace_AnErrorIsStoredAsItsClass(t *testing.T) {
-	srv, dbPath := makeServer(t, &failingProvider{err: fmt.Errorf("%w: invalid request, prompt was: %s", runner.ErrTokenLimitExceeded, canary)}, noTraceConfig())
+	srv, dbPath := makeSQLiteServer(t, &failingProvider{err: fmt.Errorf("%w: invalid request, prompt was: %s", runner.ErrTokenLimitExceeded, canary)}, noTraceConfig())
 	markNoTrace(srv, "parent")
 	_, body := postStrictRun(t, srv, canaryRunBody)
 	if !strings.Contains(body, "prompt was: "+canary) {
@@ -309,7 +309,7 @@ func TestNoTrace_WhatANoTraceRunCannotDo(t *testing.T) {
 
 func TestNoTrace_ARunStartedOffHTTPIsNoTraceWhenAskedOrWhenItsAgentIs(t *testing.T) {
 	prov := &scriptedProvider{defaultS: []providers.Event{{Type: providers.EventText, Text: "answer " + canary}, spend("end_turn", 2)}}
-	srv, dbPath := makeServer(t, prov, noTraceConfig())
+	srv, dbPath := makeSQLiteServer(t, prov, noTraceConfig())
 	segs := []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "q " + canary}}}}
 	var live strings.Builder
 	err := srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "child", AgentID: "a_asked", UserID: "alice", Retention: retentionmode.None, Segments: segs},
@@ -421,7 +421,7 @@ func TestNoTraceFilter_ReducesTheFinishAndFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.StopReason != "other" || got.ErrorMsg != "error class: unclassified" || string(got.Result) != `{"content_retained":false}` {
+	if got.StopReason != "other" || got.ErrorMsg != "error class: unclassified" || canonJSON(t, got.Result) != `{"content_retained":false}` {
 		t.Errorf("finished row: stop=%q error=%q result=%s", got.StopReason, got.ErrorMsg, got.Result)
 	}
 }
@@ -482,7 +482,7 @@ func TestNoTrace_ARunInFlightIsUnpausableAndTakesNoMessages(t *testing.T) {
 	}
 	run := runOfAgent(t, srv, "a_parent")
 	// Its row holds its mode and none of its settings.
-	if string(run.RunConfig) != `{"retention":"none"}` {
+	if canonJSON(t, run.RunConfig) != `{"retention":"none"}` {
 		t.Errorf("run_config = %s, want only the mode", run.RunConfig)
 	}
 
@@ -597,7 +597,7 @@ func TestNoTrace_TheRunStateBusCarriesNoText(t *testing.T) {
 // Context distillation can bank the turns it drops, for a later pass to read.
 // A banked span is the conversation itself; a no-trace run banks none.
 func TestNoTrace_ADistillationBanksNothing(t *testing.T) {
-	srv, dbPath := makeServer(t, completingProvider(), noTraceConfig())
+	srv, dbPath := makeSQLiteServer(t, completingProvider(), noTraceConfig())
 	on := true
 	def := config.AgentDef{MemoryScopes: []string{"user"}, Compaction: &config.Compaction{MemoryFlush: &on}}
 	dropped := []providers.Message{{Role: "user", Content: []providers.ContentBlock{providers.DialogueText("an old turn " + canary)}}}
@@ -699,7 +699,7 @@ func TestNoTrace_ALaterWriteToTheRunsRecordStoresNoSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := srv.store.GetRun(context.Background(), run.ID)
-	if string(got.RunConfig) != `{"retention":"none"}` {
+	if canonJSON(t, got.RunConfig) != `{"retention":"none"}` {
 		t.Fatalf("run_config at creation = %s", got.RunConfig)
 	}
 	if _, err := updateRunConfigIn(context.Background(), srv.store, run.ID, func(rec *runConfigRecord, _ bool) error {
@@ -708,7 +708,7 @@ func TestNoTrace_ALaterWriteToTheRunsRecordStoresNoSettings(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := srv.store.GetRun(context.Background(), run.ID); string(got.RunConfig) != `{"retention":"none"}` {
+	if got, _ := srv.store.GetRun(context.Background(), run.ID); canonJSON(t, got.RunConfig) != `{"retention":"none"}` {
 		t.Errorf("run_config after an update = %s, want only the mode", got.RunConfig)
 	}
 }

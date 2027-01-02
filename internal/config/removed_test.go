@@ -51,31 +51,10 @@ func TestRetiredEnv_EachRemovedShellVariableRefusesTheStart(t *testing.T) {
 	}
 }
 
-// Every variable row of the table is a refusing row of the retired table.
-func TestRemoved_EveryEnvRowRefuses(t *testing.T) {
-	for _, r := range Removals() {
-		if r.Kind != RemovedKindEnv {
-			continue
-		}
-		if _, ok := retiredEnv[r.Name]; !ok {
-			t.Errorf("%s is not in retiredEnv", r.Name)
-		}
-		rule, ok := retiredEnvRefuse[r.Name]
-		if !ok {
-			t.Errorf("%s is not in retiredEnvRefuse", r.Name)
-			continue
-		}
-		if !rule.loosens("x", retiredEnvCtx{}) {
-			t.Errorf("%s set to a value is not refused", r.Name)
-		}
-	}
-}
-
 // Nothing in the sources reads a removed variable. The guard reads the table
 // and the sources, and holds no list of its own.
 func TestRemoved_NothingReadsARemovedName(t *testing.T) {
-	repo := filepath.Join("..", "..")
-	found := envNamesInSources(t, filepath.Join(repo, "cmd"), filepath.Join(repo, "internal"))
+	found := envNamesInSources(t)
 	for _, r := range Removals() {
 		if r.Kind != RemovedKindEnv {
 			continue

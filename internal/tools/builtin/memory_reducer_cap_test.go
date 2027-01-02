@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"strings"
@@ -88,12 +89,24 @@ func TestMemoryReducers_WithinQuotaIsAccepted(t *testing.T) {
 	}
 }
 
+// canonJSON is raw with sorted keys and no spaces, numbers as written: Postgres
+// returns stored JSON with its own spacing and key order.
 func canonJSON(t *testing.T, raw json.RawMessage) string {
 	t.Helper()
-	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
+	if !json.Valid(raw) { // Decode would accept trailing data
 		t.Fatalf("not JSON: %s", raw)
 	}
-	b, _ := json.Marshal(v)
-	return string(b)
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSuffix(out.String(), "\n")
 }

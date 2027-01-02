@@ -165,7 +165,7 @@ func TestFluidIntake_ATooHighRevisionAnswersAsTheStoredOne(t *testing.T) {
 		t.Fatalf("exact seen_rev %d %s; too high %d %s", exact.Code, exact.Body, high.Code, high.Body)
 	}
 	ev := f.messages(t, "events")
-	if len(ev) != 2 || !strings.Contains(string(ev[1].Payload), `"seen_rev":3`) {
+	if len(ev) != 2 || !strings.Contains(canonJSON(t, ev[1].Payload), `"seen_rev":3`) {
 		t.Fatalf("the too-high seen_rev was not taken as the stored revision: %+v", ev)
 	}
 	for _, body := range []string{`{"node":"open","name":"go","seen_rev":-1}`} {

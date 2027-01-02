@@ -1,7 +1,6 @@
 package http
 
 import (
-	"bytes"
 	"context"
 	"log/slog"
 	"net/http"
@@ -47,7 +46,7 @@ func TestAuthMiddleware_LastAdminTokenRetiredFailsClosed(t *testing.T) {
 	seedToken(t, st, "lct_member", "default", "member", []string{auth.ScopeRunsRead}, time.Time{})
 	assertClosed(t, s, "with the token live")
 
-	var logs bytes.Buffer
+	var logs syncBuffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(prev) })

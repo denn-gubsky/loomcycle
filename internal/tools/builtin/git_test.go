@@ -426,6 +426,10 @@ func newGitServer(t *testing.T, requireAuth bool) *gitServer {
 	}
 	gitRun(t, base, "clone", "-q", "--bare", work, bare)
 	gitRun(t, bare, "config", "http.receivepack", "true")
+	// No maintenance in the background after a push: a clone by path copies the
+	// repository's files and fails on a lock file that vanishes meanwhile.
+	gitRun(t, bare, "config", "receive.autogc", "false")
+	gitRun(t, bare, "config", "maintenance.auto", "false")
 
 	f := &gitServer{bare: bare}
 	h := &cgi.Handler{Path: backend, Env: []string{

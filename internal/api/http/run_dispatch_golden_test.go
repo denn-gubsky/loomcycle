@@ -154,6 +154,7 @@ type goldenServer struct {
 type goldenOpts struct {
 	maxRuns int  // run slots; 0 = 4
 	authed  bool // a legacy admin token plus member tokens, instead of open mode
+	sqlite  bool // a SQLite store whatever backend the tests run on
 }
 
 func newGoldenServer(t *testing.T, o goldenOpts) *goldenServer {
@@ -181,7 +182,11 @@ func newGoldenServer(t *testing.T, o goldenOpts) *goldenServer {
 		cfg.Env.AuthToken = goldenAdminBearer
 		cfg.Env.OperatorTokenPepper = testTokenPepper
 	}
-	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "golden.db"))
+	open := teststore.Open
+	if o.sqlite {
+		open = func(t testing.TB, path string) (teststore.Store, error) { return openSQLite(t, path), nil }
+	}
+	st, err := open(t, filepath.Join(t.TempDir(), "golden.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

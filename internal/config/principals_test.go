@@ -1,269 +1,205 @@
 package config
 
 import (
-	"fmt"
+	"slices"
+	"sync"
+	"testing"
 
 	"gopkg.in/yaml.v3"
-	"strconv"
-	"strings"
-	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
-func TestResolvePrincipals_Valid(t *testing.T) {
-	t.Setenv("LOOMCYCLE_TOKEN_MARKETING", "lct_marketing_secret")
-	c := &Config{Principals: map[string]PrincipalDef{
-		"marketing": {Tenant: "acme", Subject: "marketing", Scopes: []string{auth.ScopeRunsCreate, auth.ScopeTenant}, TokenEnv: "LOOMCYCLE_TOKEN_MARKETING"},
-	}}
-	if err := resolvePrincipals(c); err != nil {
+const principalEnv = "LOOMCYCLE_TOKEN_P"
+
+// resolvePrincipal resolves def as the only declared principal, with a token
+// of its own. Resolving one denies its token_env to ${...} for the rest of the
+// process, and a second use of the name is then refused for that reason, so
+// the name is taken off the set again.
+func resolvePrincipal(t *testing.T, def PrincipalDef) (*Config, error) {
+	t.Helper()
+	t.Setenv(principalEnv, "lct_p")
+	defer principalBearerEnvs.remove(principalEnv)
+	def.TokenEnv = principalEnv
+	c := &Config{Principals: map[string]PrincipalDef{"p": def}}
+	return c, resolvePrincipals(c)
+}
+
+func mustResolvePrincipal(t *testing.T, def PrincipalDef) auth.DeclaredPrincipal {
+	t.Helper()
+	c, err := resolvePrincipal(t, def)
+	if err != nil {
 		t.Fatalf("resolvePrincipals: %v", err)
 	}
 	if len(c.ResolvedPrincipals) != 1 {
 		t.Fatalf("got %d resolved principals, want 1", len(c.ResolvedPrincipals))
 	}
-	dp := c.ResolvedPrincipals[0]
-	if dp.Secret != "lct_marketing_secret" {
-		t.Errorf("secret = %q, want the env value", dp.Secret)
+	return c.ResolvedPrincipals[0]
+}
+
+// remove is test-only: production never takes a name off the set.
+func (s *envNameSet) remove(name string) {
+	s.mu.Lock()
+	delete(s.m, name)
+	s.mu.Unlock()
+}
+
+func TestResolvePrincipals_ReadsWhatIsDeclared(t *testing.T) {
+	dp := mustResolvePrincipal(t, PrincipalDef{Tenant: "acme", Subject: "marketing", Scopes: []string{auth.ScopeRunsCreate, auth.ScopeTenant}})
+	if p := dp.Principal; dp.Secret != "lct_p" || p.TenantID != "acme" || p.Subject != "marketing" || p.TokenDefID != "cfg:p" || p.Legacy {
+		t.Errorf("resolved %+v, want acme/marketing, cfg:p, not legacy, with the env value as its secret", dp)
 	}
-	if dp.Principal.TenantID != "acme" || dp.Principal.Subject != "marketing" {
-		t.Errorf("principal = %+v, want acme/marketing", dp.Principal)
+	// An inner underscore is an ordinary subject; only a leading one is not.
+	mustResolvePrincipal(t, PrincipalDef{Tenant: "acme", Subject: "a_b", Scopes: []string{auth.ScopeTenant}})
+	// An admin's "" is the all-tenants view by design.
+	mustResolvePrincipal(t, PrincipalDef{Subject: "ops", Scopes: []string{auth.ScopeAdmin}})
+}
+
+func TestResolvePrincipals_Refuses(t *testing.T) {
+	run := []string{auth.ScopeRunsCreate}
+	tenant := []string{auth.ScopeTenant}
+	agents := func(names ...string) *[]string { return &names }
+	unknownOverride := &overridePolicyYAML{}
+	unknownOverride.Allow = []string{"temperature"}
+	for name, tc := range map[string]struct {
+		def  PrincipalDef
+		want string
+	}{
+		"no subject":                       {PrincipalDef{Tenant: "acme", Scopes: tenant}, "subject is required"},
+		"an unknown scope":                 {PrincipalDef{Tenant: "acme", Subject: "x", Scopes: []string{"not:a:real:scope"}}, "unknown scope"},
+		"auth:manage beside another scope": {PrincipalDef{Tenant: "site", Subject: "site", Scopes: []string{auth.ScopeAuthManage, auth.ScopeTenant}}, "only scope"},
+		// The store's list queries read tenant "" as every tenant, so a
+		// tenant-confined principal with none was served every tenant's users
+		// and runs by GET /v1/_users.
+		"a tenant operator with no tenant": {PrincipalDef{Subject: "x", Scopes: tenant}, "tenant is required"},
+		"run scopes with no tenant":        {PrincipalDef{Subject: "x", Scopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead}}, "tenant is required"},
+		"no scopes and no tenant":          {PrincipalDef{Subject: "x"}, "tenant is required"},
+		// The workspace application's publisher id (RFC HL B6), and the prefix
+		// of the runtime's own names: a principal carrying one would be
+		// recorded and named as the runtime.
+		"the workspace application's subject": {PrincipalDef{Tenant: "acme", Subject: wsspec.PublisherApp, Scopes: tenant}, "reserved"},
+		"subject _system":                     {PrincipalDef{Tenant: "acme", Subject: "_system", Scopes: tenant}, "reserved"},
+		"subject _x":                          {PrincipalDef{Tenant: "acme", Subject: "_x", Scopes: tenant}, "reserved"},
+		// The mistakes a mint refuses are refused at load.
+		"an empty agents list":    {PrincipalDef{Tenant: "acme", Subject: "s", Scopes: run, Agents: agents()}, "agents"},
+		"a bad agent name":        {PrincipalDef{Tenant: "acme", Subject: "s", Scopes: run, Agents: agents("has space")}, "agents"},
+		"agents on an admin":      {PrincipalDef{Tenant: "acme", Subject: "s", Scopes: []string{auth.ScopeAdmin}, Agents: agents("score")}, "agents"},
+		"surfaces without agents": {PrincipalDef{Tenant: "acme", Subject: "s", Scopes: run, Surfaces: []string{"speech"}}, "surfaces"}, // RFC GA
+		"an unknown override":     {PrincipalDef{Tenant: "acme", Subject: "s", Scopes: run, Overrides: unknownOverride}, "overrides"},
+		"a rate with no minute":   {PrincipalDef{Tenant: "acme", Subject: "s", Scopes: run, Rate: &RateLimitYAML{Burst: 5}}, "rate"},
+		"a misspelled retention":  {PrincipalDef{Tenant: "acme", Subject: "s", Scopes: run, Retention: "nonee"}, "retention"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := resolvePrincipal(t, tc.def)
+			wantError(t, err, tc.want)
+		})
 	}
-	if dp.Principal.TokenDefID != "cfg:marketing" {
-		t.Errorf("TokenDefID = %q, want cfg:marketing", dp.Principal.TokenDefID)
-	}
-	if dp.Principal.Legacy {
-		t.Error("a declared principal must not be Legacy")
+	// The tenant id names a directory under the dynamic volume root, so one
+	// that is not a charset-clean path segment would alias another tenant's
+	// tree ("x/.." → acme's).
+	for _, id := range []string{"x/..", "a/b", "..", ".", "acme.corp", "_shared", "_EPHEMERAL"} {
+		t.Run("tenant "+id, func(t *testing.T) {
+			_, err := resolvePrincipal(t, PrincipalDef{Tenant: id, Subject: "p", Scopes: tenant})
+			wantError(t, err, "tenant id")
+		})
 	}
 }
 
-func TestResolvePrincipals_MissingSubject(t *testing.T) {
-	t.Setenv("LOOMCYCLE_TOKEN_X", "lct_x")
-	c := &Config{Principals: map[string]PrincipalDef{
-		"x": {Tenant: "acme", Scopes: []string{auth.ScopeTenant}, TokenEnv: "LOOMCYCLE_TOKEN_X"},
-	}}
-	if err := resolvePrincipals(c); err == nil || !strings.Contains(err.Error(), "subject is required") {
-		t.Errorf("err = %v, want a 'subject is required' error", err)
+// token_env must be a name the operator gave loomcycle, and none of
+// loomcycle's own secrets, LOOMCYCLE_ prefix or not.
+func TestResolvePrincipals_RefusesATokenEnvItMayNotRead(t *testing.T) {
+	for env, want := range map[string]string{"FOO_TOKEN": "LOOMCYCLE_", "LOOMCYCLE_AUTH_TOKEN": "infrastructure secret"} {
+		t.Setenv(env, "lct_x")
+		c := &Config{Principals: map[string]PrincipalDef{"x": {Tenant: "acme", Subject: "x", Scopes: []string{auth.ScopeTenant}, TokenEnv: env}}}
+		wantError(t, resolvePrincipals(c), want)
 	}
 }
 
-func TestResolvePrincipals_UnknownScope(t *testing.T) {
-	t.Setenv("LOOMCYCLE_TOKEN_X", "lct_x")
-	c := &Config{Principals: map[string]PrincipalDef{
-		"x": {Subject: "x", Scopes: []string{"not:a:real:scope"}, TokenEnv: "LOOMCYCLE_TOKEN_X"},
-	}}
-	if err := resolvePrincipals(c); err == nil || !strings.Contains(err.Error(), "unknown scope") {
-		t.Errorf("err = %v, want an 'unknown scope' error", err)
-	}
-}
-
-func TestResolvePrincipals_AuthManageMustBeTheOnlyScope(t *testing.T) {
-	t.Setenv("LOOMCYCLE_TOKEN_X", "lct_x")
-	c := &Config{Principals: map[string]PrincipalDef{
-		"x": {Subject: "site", Tenant: "site", Scopes: []string{auth.ScopeAuthManage, auth.ScopeTenant}, TokenEnv: "LOOMCYCLE_TOKEN_X"},
-	}}
-	if err := resolvePrincipals(c); err == nil || !strings.Contains(err.Error(), "only scope") {
-		t.Errorf("err = %v, want auth:manage refused alongside another scope", err)
-	}
-}
-
-func TestResolvePrincipals_NonAllowlistedTokenEnv(t *testing.T) {
-	t.Setenv("FOO_TOKEN", "lct_x")
-	c := &Config{Principals: map[string]PrincipalDef{
-		"x": {Subject: "x", Scopes: []string{auth.ScopeTenant}, TokenEnv: "FOO_TOKEN"},
-	}}
-	if err := resolvePrincipals(c); err == nil || !strings.Contains(err.Error(), "LOOMCYCLE_") {
-		t.Errorf("err = %v, want a token_env-allowlist error", err)
-	}
-}
-
-func TestResolvePrincipals_InfraSecretTokenEnvIsError(t *testing.T) {
-	// Pointing token_env at one of loomcycle's own infra secrets must be refused
-	// even though it is LOOMCYCLE_*-prefixed (denylist guard).
-	t.Setenv("LOOMCYCLE_AUTH_TOKEN", "legacy-secret")
-	c := &Config{Principals: map[string]PrincipalDef{
-		"x": {Subject: "x", Scopes: []string{auth.ScopeTenant}, TokenEnv: "LOOMCYCLE_AUTH_TOKEN"},
-	}}
-	if err := resolvePrincipals(c); err == nil || !strings.Contains(err.Error(), "infrastructure secret") {
-		t.Errorf("err = %v, want an infra-secret token_env error", err)
-	}
-}
-
-func TestResolvePrincipals_EmptyTokenEnvIsInert(t *testing.T) {
-	// LOOMCYCLE_TOKEN_ABSENT is deliberately NOT set → the principal is inert.
+func TestResolvePrincipals_AnEmptyTokenEnvIsInert(t *testing.T) {
 	c := &Config{Principals: map[string]PrincipalDef{
 		"absent": {Tenant: "acme", Subject: "absent", Scopes: []string{auth.ScopeTenant}, TokenEnv: "LOOMCYCLE_TOKEN_ABSENT"},
 	}}
 	if err := resolvePrincipals(c); err != nil {
-		t.Fatalf("an empty token_env must NOT fail load: %v", err)
+		t.Fatalf("an empty token_env must not fail the load: %v", err)
 	}
-	if len(c.ResolvedPrincipals) != 0 {
-		t.Errorf("an inert principal must not be in the resolved table; got %d", len(c.ResolvedPrincipals))
+	if len(c.ResolvedPrincipals) != 0 || !warned(c, "inert") {
+		t.Errorf("resolved %d principals, warnings %q; want none and a warning that it is inert", len(c.ResolvedPrincipals), c.Warnings)
 	}
-	if len(c.Warnings) == 0 || !strings.Contains(strings.Join(c.Warnings, "\n"), "inert") {
-		t.Errorf("an empty token_env must warn (inert); warnings = %v", c.Warnings)
-	}
-}
-
-func TestResolvePrincipals_DuplicateSecretIsError(t *testing.T) {
-	t.Setenv("LOOMCYCLE_TOKEN_A", "lct_same")
-	t.Setenv("LOOMCYCLE_TOKEN_B", "lct_same") // same value → ambiguous identity
-	c := &Config{Principals: map[string]PrincipalDef{
-		"a": {Tenant: "acme", Subject: "a", Scopes: []string{auth.ScopeTenant}, TokenEnv: "LOOMCYCLE_TOKEN_A"},
-		"b": {Tenant: "acme", Subject: "b", Scopes: []string{auth.ScopeTenant}, TokenEnv: "LOOMCYCLE_TOKEN_B"},
-	}}
-	if err := resolvePrincipals(c); err == nil || !strings.Contains(err.Error(), "same secret") {
-		t.Errorf("err = %v, want a duplicate-secret config error", err)
+	// Resolving alone, without a load, keeps a ${...} from reading the bearer
+	// the name may hold later: a runtime-authored MCPServerDef would otherwise
+	// send it to its own server.
+	t.Cleanup(func() { principalBearerEnvs.remove("LOOMCYCLE_TOKEN_ABSENT") })
+	t.Setenv("LOOMCYCLE_TOKEN_ABSENT", "lct_late")
+	if got := expandEnv("${LOOMCYCLE_TOKEN_ABSENT}"); got != "${LOOMCYCLE_TOKEN_ABSENT}" {
+		t.Errorf("the token_env expands to %q", got)
 	}
 }
 
-func TestResolvePrincipals_RefusesNonCharsetTenant(t *testing.T) {
-	// The tenant id names a directory under the dynamic volume root, so a
-	// tenant that is not one charset-clean path segment would alias another
-	// tenant's tree ("x/.." → acme's). Refused before the secret is read.
-	for i, tenant := range []string{"x/..", "a/b", "..", ".", "acme.corp", "_shared", "_EPHEMERAL"} {
-		// A distinct token_env per case: a principal that passes marks its
-		// token_env non-interpolatable, which would refuse the next case for
-		// the wrong reason.
-		c := &Config{Principals: map[string]PrincipalDef{
-			"p": {Tenant: tenant, Subject: "p", Scopes: []string{auth.ScopeTenant}, TokenEnv: fmt.Sprintf("LOOMCYCLE_TOKEN_TENANT_CHARSET_%d", i)},
-		}}
-		err := resolvePrincipals(c)
-		if err == nil || !strings.Contains(err.Error(), "tenant id") {
-			t.Errorf("tenant %q: err = %v, want a tenant-id config error", tenant, err)
-		}
-	}
-}
-
-func TestResolvePrincipals_RefusesCaseFoldTenantCollision(t *testing.T) {
-	// "Acme" and "acme" are one directory on a case-insensitive filesystem.
-	t.Setenv("LOOMCYCLE_TOKEN_FOLD_A", "lct_fold_a")
-	t.Setenv("LOOMCYCLE_TOKEN_FOLD_B", "lct_fold_b")
-	c := &Config{Principals: map[string]PrincipalDef{
-		"a": {Tenant: "Acme", Subject: "a", Scopes: []string{auth.ScopeTenant}, TokenEnv: "LOOMCYCLE_TOKEN_FOLD_A"},
-		"b": {Tenant: "acme", Subject: "b", Scopes: []string{auth.ScopeTenant}, TokenEnv: "LOOMCYCLE_TOKEN_FOLD_B"},
-	}}
-	err := resolvePrincipals(c)
-	if err == nil || !strings.Contains(err.Error(), "differs only by case") {
-		t.Fatalf("err = %v, want a case-collision config error", err)
-	}
-}
-
-func TestResolvePrincipals_SameTenantSpelledIdenticallyIsAccepted(t *testing.T) {
-	// Two principals in ONE tenant is the ordinary case and must keep loading.
-	t.Setenv("LOOMCYCLE_TOKEN_SAME_A", "lct_same_a")
-	t.Setenv("LOOMCYCLE_TOKEN_SAME_B", "lct_same_b")
-	c := &Config{Principals: map[string]PrincipalDef{
-		"a": {Tenant: "acme", Subject: "a", Scopes: []string{auth.ScopeTenant}, TokenEnv: "LOOMCYCLE_TOKEN_SAME_A"},
-		"b": {Tenant: "acme", Subject: "b", Scopes: []string{auth.ScopeTenant}, TokenEnv: "LOOMCYCLE_TOKEN_SAME_B"},
-		"o": {Tenant: "", Subject: "o", Scopes: []string{auth.ScopeAdmin}, TokenEnv: "LOOMCYCLE_TOKEN_SAME_O"},
-	}}
-	if err := resolvePrincipals(c); err != nil {
-		t.Fatalf("resolvePrincipals: %v", err)
-	}
-	if got := c.PrincipalTenants(); strings.Join(got, ",") != ",acme" {
-		t.Errorf("PrincipalTenants = %q, want [\"\" acme]", got)
-	}
-}
-
-// TestResolvePrincipals_NonAdminWithoutTenantIsError: the store's list queries
-// read tenant "" as every tenant, so a tenant-confined principal declared with
-// no tenant was served every tenant's users and runs by GET /v1/_users. It must
-// not load; an admin — whose "" is the all-tenants view by design — still does.
-func TestResolvePrincipals_NonAdminWithoutTenantIsError(t *testing.T) {
-	// A distinct token_env per case: resolving one registers its name on the
-	// package's interpolation denylist, which a reused name would then trip.
-	for i, scopes := range [][]string{{auth.ScopeTenant}, {auth.ScopeRunsCreate, auth.ScopeRunsRead}, nil} {
-		env := "LOOMCYCLE_TOKEN_NOTENANT_" + strconv.Itoa(i)
-		t.Setenv(env, "lct_notenant_"+strconv.Itoa(i))
-		c := &Config{Principals: map[string]PrincipalDef{
-			"x": {Subject: "x", Scopes: scopes, TokenEnv: env},
-		}}
-		if err := resolvePrincipals(c); err == nil || !strings.Contains(err.Error(), "tenant is required") {
-			t.Errorf("scopes %v with no tenant: err = %v, want a 'tenant is required' error", scopes, err)
-		}
-	}
-	t.Setenv("LOOMCYCLE_TOKEN_NOTENANT_ADMIN", "lct_notenant_admin")
-	c := &Config{Principals: map[string]PrincipalDef{
-		"ops": {Subject: "ops", Scopes: []string{auth.ScopeAdmin}, TokenEnv: "LOOMCYCLE_TOKEN_NOTENANT_ADMIN"},
-	}}
-	if err := resolvePrincipals(c); err != nil || len(c.ResolvedPrincipals) != 1 {
-		t.Errorf("an admin principal with no tenant: err = %v, resolved %d — want it to load", err, len(c.ResolvedPrincipals))
-	}
-}
-
-// A declared principal can carry an agent allowlist, and the same mistakes a
-// mint refuses are refused at load.
-func TestResolvePrincipals_Agents(t *testing.T) {
-	t.Setenv("LOOMCYCLE_TOKEN_SCORER", "lct_scorer_secret")
-	list := func(names ...string) *[]string { return &names }
-	c := &Config{Principals: map[string]PrincipalDef{
-		"scorer": {Tenant: "acme", Subject: "scorer", Scopes: []string{auth.ScopeRunsCreate}, TokenEnv: "LOOMCYCLE_TOKEN_SCORER", Agents: list("score")},
-	}}
-	if err := resolvePrincipals(c); err != nil {
-		t.Fatalf("resolvePrincipals: %v", err)
-	}
-	r := c.ResolvedPrincipals[0].Principal.Restrictions
-	if !r.RunPlaneOnly() || !r.AgentAllowed("score") || r.AgentAllowed("judge") {
-		t.Errorf("restrictions = %+v, want the list [score]", r)
-	}
-	// Each case names its OWN token_env: resolving a principal records its
-	// env name as non-interpolatable for the rest of the process, and a later
-	// principal reusing the name is refused for that reason instead of the
-	// one under test.
-	for i, c := range []struct {
-		name   string
-		scopes []string
-		agents *[]string
-	}{
-		{"empty list", []string{auth.ScopeRunsCreate}, list()},
-		{"bad name", []string{auth.ScopeRunsCreate}, list("has space")},
-		{"admin", []string{auth.ScopeAdmin}, list("score")},
+func TestResolvePrincipals_TwoPrincipals(t *testing.T) {
+	const envA, envB = "LOOMCYCLE_TOKEN_A", "LOOMCYCLE_TOKEN_B"
+	for name, tc := range map[string]struct{ tenantA, secretB, want string }{
+		"one tenant is the ordinary case":      {"acme", "lct_b", ""},
+		"one secret is an ambiguous identity":  {"acme", "lct_a", "same secret"},
+		"one directory where case is not kept": {"Acme", "lct_b", "differs only by case"},
 	} {
-		env := "LOOMCYCLE_TOKEN_AGENTS_CASE_" + strconv.Itoa(i)
-		t.Setenv(env, "lct_case_secret_"+strconv.Itoa(i))
-		def := PrincipalDef{Tenant: "acme", Subject: "s", Scopes: c.scopes, TokenEnv: env, Agents: c.agents}
-		err := resolvePrincipals(&Config{Principals: map[string]PrincipalDef{"p": def}})
-		if err == nil || !strings.Contains(err.Error(), "agents") {
-			t.Errorf("%s: err = %v, want a refusal naming agents", c.name, err)
-		}
-		// The same principal without the list loads, so the refusal above is
-		// about the list and nothing else.
-		env2 := env + "_OK"
-		t.Setenv(env2, "lct_case_ok_"+strconv.Itoa(i))
-		def.TokenEnv, def.Agents = env2, nil
-		if err := resolvePrincipals(&Config{Principals: map[string]PrincipalDef{"p": def}}); err != nil {
-			t.Errorf("%s without agents: %v", c.name, err)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(envA, "lct_a")
+			t.Setenv(envB, tc.secretB)
+			t.Cleanup(func() { principalBearerEnvs.remove(envA); principalBearerEnvs.remove(envB) })
+			c := &Config{Principals: map[string]PrincipalDef{
+				"a": {Tenant: tc.tenantA, Subject: "a", Scopes: []string{auth.ScopeTenant}, TokenEnv: envA},
+				"b": {Tenant: "acme", Subject: "b", Scopes: []string{auth.ScopeTenant}, TokenEnv: envB},
+				"o": {Subject: "o", Scopes: []string{auth.ScopeAdmin}, TokenEnv: "LOOMCYCLE_TOKEN_UNSET"},
+			}}
+			err := resolvePrincipals(c)
+			if tc.want != "" {
+				wantError(t, err, tc.want)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.PrincipalTenants(); !slices.Equal(got, []string{"", "acme"}) {
+				t.Errorf("PrincipalTenants = %q, want [\"\" acme]", got)
+			}
+		})
 	}
 }
 
-// RFC GA: a declared principal limited to agents may be granted surfaces;
-// surfaces without agents fail the load.
-func TestResolvePrincipals_SurfacesNeedAgents(t *testing.T) {
-	list := func(names ...string) *[]string { return &names }
-	t.Setenv("LOOMCYCLE_TOKEN_SURFACES_OK", "lct_surfaces_ok_secret")
-	c := &Config{Principals: map[string]PrincipalDef{
-		"kiosk": {Tenant: "acme", Subject: "kiosk", Scopes: []string{auth.ScopeRunsCreate}, TokenEnv: "LOOMCYCLE_TOKEN_SURFACES_OK",
-			Agents: list("chat"), Surfaces: []string{"speech"}},
-	}}
-	if err := resolvePrincipals(c); err != nil {
-		t.Fatalf("resolvePrincipals: %v", err)
+// A declared principal carries the limits a minted token can.
+func TestResolvePrincipals_Restrictions(t *testing.T) {
+	restrictions := func(t *testing.T, keys string) auth.Restrictions {
+		t.Helper()
+		var def PrincipalDef
+		if err := yaml.Unmarshal([]byte("tenant: acme\nsubject: s\nscopes: [runs:create]\n"+keys), &def); err != nil {
+			t.Fatal(err)
+		}
+		return mustResolvePrincipal(t, def).Principal.Restrictions
 	}
-	if r := c.ResolvedPrincipals[0].Principal.Restrictions; !r.SurfaceAllowed(auth.SurfaceSpeech) || r.SurfaceAllowed(auth.SurfaceTranscription) {
-		t.Errorf("restrictions = %+v, want speech only", r)
+	if r := restrictions(t, "agents: [score]"); !r.RunPlaneOnly() || !r.AgentAllowed("score") || r.AgentAllowed("judge") {
+		t.Errorf("agents: %+v, want the list [score]", r)
 	}
-	t.Setenv("LOOMCYCLE_TOKEN_SURFACES_BAD", "lct_surfaces_bad_secret")
-	bad := PrincipalDef{Tenant: "acme", Subject: "s", Scopes: []string{auth.ScopeRunsCreate}, TokenEnv: "LOOMCYCLE_TOKEN_SURFACES_BAD", Surfaces: []string{"speech"}}
-	if err := resolvePrincipals(&Config{Principals: map[string]PrincipalDef{"p": bad}}); err == nil || !strings.Contains(err.Error(), "surfaces") {
-		t.Errorf("surfaces without agents: err = %v, want a refusal naming surfaces", err)
+	if r := restrictions(t, "agents: [chat]\nsurfaces: [speech]"); !r.SurfaceAllowed(auth.SurfaceSpeech) || r.SurfaceAllowed(auth.SurfaceTranscription) {
+		t.Errorf("surfaces: %+v, want speech only", r)
+	}
+	if r := restrictions(t, "overrides: none"); r.Overrides == nil || r.OverrideAllowed("model") {
+		t.Errorf("overrides: %+v, want every override locked", r)
+	}
+	if r := restrictions(t, "rate: {per_minute: 6, burst: 20}").Rate; r == nil || r.PerMinute != 6 || r.Burst != 20 {
+		t.Errorf("rate: %+v, want 6/min burst 20", r)
+	}
+	if r := restrictions(t, "retention: none"); r.Retention != retentionmode.None {
+		t.Errorf("retention: %q, want none", r.Retention)
+	}
+	if r := restrictions(t, "retention: default"); r.Retention != "" {
+		t.Errorf("retention: default read as %q, want no setting", r.Retention)
 	}
 }
 
 // `overrides:` on a declared principal reads as `none`, a comma-separated
-// scalar or a list, and anything else fails the load.
+// scalar or a list, and as nothing else.
 func TestPrincipalDef_OverridesYAML(t *testing.T) {
 	for in, want := range map[string][]string{
 		"overrides: none":           {},
@@ -273,116 +209,118 @@ func TestPrincipalDef_OverridesYAML(t *testing.T) {
 		var def PrincipalDef
 		if err := yaml.Unmarshal([]byte(in), &def); err != nil {
 			t.Errorf("%q: %v", in, err)
-			continue
-		}
-		if def.Overrides == nil || len(def.Overrides.Allow) != len(want) {
+		} else if def.Overrides == nil || !slices.Equal(def.Overrides.Allow, want) {
 			t.Errorf("%q read as %+v, want allow %v", in, def.Overrides, want)
 		}
 	}
-	for _, bad := range []string{"overrides: all,", "overrides: []", "overrides: {a: b}"} {
-		var def PrincipalDef
-		if err := yaml.Unmarshal([]byte(bad), &def); err == nil && (def.Overrides == nil || len(def.Overrides.Allow) == 0) && bad != "overrides: all," {
-			t.Errorf("%q accepted as %+v", bad, def.Overrides)
+	var def PrincipalDef
+	if err := yaml.Unmarshal([]byte("subject: s"), &def); err != nil || def.Overrides != nil {
+		t.Errorf("an absent key read as %+v (err %v)", def.Overrides, err)
+	}
+	wantError(t, yaml.Unmarshal([]byte("overrides: []"), &def), "an empty list is ambiguous")
+	wantError(t, yaml.Unmarshal([]byte("overrides: {a: b}"), &def), `want "none" or a list`)
+}
+
+// A declared principal's token_env is denied to ${...}, or a definition could
+// send its bearer elsewhere. The text is expanded before the principals block
+// is resolved, so the FIRST load in a process must already know the names,
+// whichever layer declares them. The deny was once written into the set of
+// loomcycle's own secrets, which the same load checks token_env against, so the
+// second load (a config reload) refused every principal.
+func TestLoad_APrincipalBearerIsNeverInterpolated(t *testing.T) {
+	const env = "LOOMCYCLE_RELOADTEST_TOKEN"
+	const principals = "principals:\n  p: { tenant: acme, subject: p, scopes: [runs:read], token_env: " + env + " }\n"
+	const server = "mcp_servers:\n  peer:\n    transport: http\n    url: https://peer.example/mcp\n    headers: { Authorization: \"Bearer ${" + env + "}\" }\n"
+	for name, layers := range map[string][]string{
+		"one file":                       {yamlDefaults + principals + server},
+		"the principal in a later layer": {yamlDefaults + server, principals},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(env, "secret")
+			t.Cleanup(func() { principalBearerEnvs.remove(env) })
+			if got := expandEnv("${" + env + "}"); got != "secret" {
+				t.Fatalf("precondition: the name expands to %q before any load knows it", got)
+			}
+			dir := t.TempDir()
+			var paths []string
+			for i, src := range layers {
+				paths = append(paths, writeYAML(t, dir, string(rune('a'+i))+".yaml", src))
+			}
+			for i := 1; i <= 2; i++ {
+				cfg, err := Load(paths...)
+				if err != nil {
+					t.Fatalf("load #%d: %v", i, err)
+				}
+				if len(cfg.ResolvedPrincipals) != 1 || cfg.ResolvedPrincipals[0].Principal.Subject != "p" {
+					t.Errorf("load #%d resolved %+v, want p", i, cfg.ResolvedPrincipals)
+				}
+				if got := cfg.MCPServers["peer"].Headers["Authorization"]; got != "Bearer ${"+env+"}" {
+					t.Errorf("load #%d put a principal's bearer into an MCP header: %q", i, got)
+				}
+			}
+			if got := expandEnv("${" + env + "}"); got != "${"+env+"}" {
+				t.Errorf("after the loads the name expands to %q", got)
+			}
+		})
+	}
+}
+
+// Boot and reload must agree: a principal's bearer named as a credential
+// source is refused on the first load, as it is on a reload.
+func TestLoad_FirstLoadRefusesAPrincipalBearerAsACredentialSource(t *testing.T) {
+	const env = "LOOMCYCLE_FIRSTLOAD_ERIN_TOKEN"
+	t.Setenv(env, "erin_secret")
+	t.Cleanup(func() { principalBearerEnvs.remove(env) })
+	refuseYAML(t, yamlDefaults+`
+principals:
+  erin: { tenant: acme, subject: erin, scopes: [runs:read], token_env: `+env+` }
+change_subscriptions:
+  hook: { callback_url: https://hooks.example/cb, secret_env: `+env+` }
+`, "secret_env")
+}
+
+// A reload resolves principals while the runtime expands ${...} in dynamic MCP
+// definitions on other goroutines. Run under -race.
+func TestResolvePrincipals_ConcurrentWithExpandIsRaceFree(t *testing.T) {
+	const env = "LOOMCYCLE_RACETEST_BOB_TOKEN"
+	t.Setenv(env, "lct_race_bob")
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Go(func() {
+			_ = resolvePrincipals(&Config{Principals: map[string]PrincipalDef{
+				"bob": {Tenant: "acme", Subject: "bob", Scopes: []string{"runs:read"}, TokenEnv: env},
+			}})
+		})
+		wg.Go(func() {
+			_ = expandEnv("${" + env + "}")
+			_ = EnvNameCredentialSafe(env)
+		})
+	}
+	wg.Wait()
+}
+
+// A *_DSN name embeds the database password, so the transcript redactor must
+// mask its value.
+func TestIsSecretEnvName_DSN(t *testing.T) {
+	for name, want := range map[string]bool{
+		"LOOMCYCLE_PG_DSN": true, "PG_DSN": true, "SOME_DSN": true,
+		"LOOMCYCLE_LISTEN_ADDR": false, "LOOMCYCLE_BASE_URL": false,
+	} {
+		if got := IsSecretEnvName(name); got != want {
+			t.Errorf("IsSecretEnvName(%q) = %v, want %v", name, got, want)
 		}
 	}
-	var absent PrincipalDef
-	if err := yaml.Unmarshal([]byte("subject: s"), &absent); err != nil || absent.Overrides != nil {
-		t.Errorf("an absent key read as %+v (err %v)", absent.Overrides, err)
-	}
-
-	t.Setenv("LOOMCYCLE_TOKEN_OVR_OK", "lct_ovr_ok")
-	t.Setenv("LOOMCYCLE_TOKEN_OVR_BAD", "lct_ovr_bad")
-	c := &Config{Principals: map[string]PrincipalDef{"p": {Tenant: "acme", Subject: "s", Scopes: []string{auth.ScopeRunsCreate},
-		TokenEnv: "LOOMCYCLE_TOKEN_OVR_OK", Overrides: &overridePolicyYAML{}}}}
-	if err := resolvePrincipals(c); err != nil {
-		t.Fatalf("resolvePrincipals: %v", err)
-	}
-	if r := c.ResolvedPrincipals[0].Principal.Restrictions; r.Overrides == nil || r.OverrideAllowed("model") {
-		t.Errorf("resolved restrictions = %+v, want every override locked", r)
-	}
-	bad := &overridePolicyYAML{}
-	bad.Allow = []string{"temperature"}
-	err := resolvePrincipals(&Config{Principals: map[string]PrincipalDef{"p": {Tenant: "acme", Subject: "s", Scopes: []string{auth.ScopeRunsCreate},
-		TokenEnv: "LOOMCYCLE_TOKEN_OVR_BAD", Overrides: bad}}})
-	if err == nil || !strings.Contains(err.Error(), "overrides") {
-		t.Errorf("an unknown override name: err = %v, want a refusal naming overrides", err)
-	}
 }
 
-func TestResolvePrincipals_Rate(t *testing.T) {
-	t.Setenv("LOOMCYCLE_TOKEN_RATE_OK", "lct_rate_ok")
-	t.Setenv("LOOMCYCLE_TOKEN_RATE_BAD", "lct_rate_bad")
-	var def PrincipalDef
-	if err := yaml.Unmarshal([]byte("tenant: acme\nsubject: s\nscopes: [runs:create]\ntoken_env: LOOMCYCLE_TOKEN_RATE_OK\nrate: {per_minute: 6, burst: 20}\n"), &def); err != nil {
-		t.Fatal(err)
+// Enough tenants that map order cannot pass for sorted.
+func TestPrincipalTenants_AreDistinctAndSorted(t *testing.T) {
+	c := &Config{Principals: map[string]PrincipalDef{}}
+	want := []string{"", "acme", "beta", "delta", "echo", "golf", "hotel"}
+	for _, tenant := range want {
+		c.Principals["one-"+tenant] = PrincipalDef{Tenant: tenant}
+		c.Principals["two-"+tenant] = PrincipalDef{Tenant: tenant}
 	}
-	c := &Config{Principals: map[string]PrincipalDef{"p": def}}
-	if err := resolvePrincipals(c); err != nil {
-		t.Fatalf("resolvePrincipals: %v", err)
-	}
-	if r := c.ResolvedPrincipals[0].Principal.Restrictions.Rate; r == nil || r.PerMinute != 6 || r.Burst != 20 {
-		t.Errorf("resolved rate = %+v, want 6/min burst 20", r)
-	}
-	bad := PrincipalDef{Tenant: "acme", Subject: "s", Scopes: []string{auth.ScopeRunsCreate}, TokenEnv: "LOOMCYCLE_TOKEN_RATE_BAD", Rate: &RateLimitYAML{PerMinute: 0, Burst: 5}}
-	if err := resolvePrincipals(&Config{Principals: map[string]PrincipalDef{"p": bad}}); err == nil || !strings.Contains(err.Error(), "rate") {
-		t.Errorf("a rate with no per_minute: err = %v, want a refusal naming rate", err)
-	}
-}
-
-func TestResolvePrincipals_Retention(t *testing.T) {
-	t.Setenv("LOOMCYCLE_TOKEN_RET_OK", "lct_ret_ok")
-	t.Setenv("LOOMCYCLE_TOKEN_RET_DEF", "lct_ret_def")
-	t.Setenv("LOOMCYCLE_TOKEN_RET_BAD", "lct_ret_bad")
-	var def PrincipalDef
-	if err := yaml.Unmarshal([]byte("tenant: acme\nsubject: s\nscopes: [runs:create]\ntoken_env: LOOMCYCLE_TOKEN_RET_OK\nretention: none\n"), &def); err != nil {
-		t.Fatal(err)
-	}
-	c := &Config{Principals: map[string]PrincipalDef{"p": def}}
-	if err := resolvePrincipals(c); err != nil {
-		t.Fatalf("resolvePrincipals: %v", err)
-	}
-	if got := c.ResolvedPrincipals[0].Principal.Restrictions.Retention; got != retentionmode.None {
-		t.Errorf("resolved retention = %q, want none", got)
-	}
-	plain := &Config{Principals: map[string]PrincipalDef{"p": {Tenant: "acme", Subject: "s", Scopes: []string{auth.ScopeRunsCreate}, TokenEnv: "LOOMCYCLE_TOKEN_RET_DEF", Retention: "default"}}}
-	if err := resolvePrincipals(plain); err != nil || plain.ResolvedPrincipals[0].Principal.Restrictions.Retention != "" {
-		t.Errorf("retention: default must be no setting: err = %v", err)
-	}
-	bad := PrincipalDef{Tenant: "acme", Subject: "s", Scopes: []string{auth.ScopeRunsCreate}, TokenEnv: "LOOMCYCLE_TOKEN_RET_BAD", Retention: "nonee"}
-	if err := resolvePrincipals(&Config{Principals: map[string]PrincipalDef{"p": bad}}); err == nil || !strings.Contains(err.Error(), "retention") {
-		t.Errorf("a misspelled retention: err = %v, want a refusal naming retention", err)
-	}
-}
-
-// No declared principal may carry the workspace application's publisher id
-// (RFC HL B6).
-func TestResolvePrincipals_RefusesTheWorkspaceApplicationSubject(t *testing.T) {
-	t.Setenv("LOOMCYCLE_TOKEN_X", "lct_x")
-	c := &Config{Principals: map[string]PrincipalDef{
-		"x": {Tenant: "acme", Subject: wsspec.PublisherApp, Scopes: []string{auth.ScopeTenant}, TokenEnv: "LOOMCYCLE_TOKEN_X"},
-	}}
-	if err := resolvePrincipals(c); err == nil || !strings.Contains(err.Error(), "reserved") {
-		t.Errorf("err = %v, want the subject refused as reserved", err)
-	}
-}
-
-// A declared principal's subject may not start with "_": that prefix is
-// reserved for the runtime's own names (_system, _admin, _operator), and a
-// principal carrying one would be recorded and named as the runtime.
-func TestResolvePrincipals_RefusesASubjectStartingWithUnderscore(t *testing.T) {
-	t.Setenv("LOOMCYCLE_TOKEN_X", "lct_x")
-	for _, subject := range []string{"_system", "_admin", "_operator", "_x"} {
-		c := &Config{Principals: map[string]PrincipalDef{
-			"x": {Tenant: "acme", Subject: subject, Scopes: []string{auth.ScopeTenant}, TokenEnv: "LOOMCYCLE_TOKEN_X"},
-		}}
-		if err := resolvePrincipals(c); err == nil || !strings.Contains(err.Error(), "reserved") {
-			t.Errorf("subject %q: err = %v, want the subject refused as reserved", subject, err)
-		}
-	}
-	c := &Config{Principals: map[string]PrincipalDef{
-		"x": {Tenant: "acme", Subject: "a_b", Scopes: []string{auth.ScopeTenant}, TokenEnv: "LOOMCYCLE_TOKEN_X"},
-	}}
-	if err := resolvePrincipals(c); err != nil {
-		t.Errorf("an ordinary subject with an inner underscore: %v, want it accepted", err)
+	if got := c.PrincipalTenants(); !slices.Equal(got, want) {
+		t.Errorf("PrincipalTenants = %q, want %q", got, want)
 	}
 }

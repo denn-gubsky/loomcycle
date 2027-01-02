@@ -3,6 +3,7 @@ package loop
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 
 	"github.com/denn-gubsky/loomcycle/internal/errkind"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -36,8 +37,10 @@ func TestRun_MidTurnCancelErrorIsClassifiedCancelled(t *testing.T) {
 // A run the wall-limit watcher cut is recorded failed, so its error is not
 // called cancelled.
 func TestRun_WallLimitCutErrorIsNotClassifiedCancelled(t *testing.T) {
-	_, _, events := runRecording(t, context.Background(), wallOpts(&waitingProvider{}, 1))
-	if ev := lastErrorEventOf(events); ev != nil && ev.ErrorInfo != nil && ev.ErrorInfo.Category == errkind.CategoryCancelled {
-		t.Fatalf("error event = %+v: a wall-limit failure is classified cancelled", ev)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		_, _, events := runRecording(t, context.Background(), wallOpts(&waitingProvider{}, 1))
+		if ev := lastErrorEventOf(events); ev != nil && ev.ErrorInfo != nil && ev.ErrorInfo.Category == errkind.CategoryCancelled {
+			t.Fatalf("error event = %+v: a wall-limit failure is classified cancelled", ev)
+		}
+	})
 }
