@@ -218,6 +218,11 @@ class LoomcycleStub:
                 request_serializer=loomcycle__pb2.ListWalksRequest.SerializeToString,
                 response_deserializer=loomcycle__pb2.ListWalksResponse.FromString,
                 _registered_method=True)
+        self.ListWalkSteps = channel.unary_unary(
+                '/loomcycle.v1.Loomcycle/ListWalkSteps',
+                request_serializer=loomcycle__pb2.ListWalkStepsRequest.SerializeToString,
+                response_deserializer=loomcycle__pb2.ListWalkStepsResponse.FromString,
+                _registered_method=True)
         self.UsageReport = channel.unary_unary(
                 '/loomcycle.v1.Loomcycle/UsageReport',
                 request_serializer=loomcycle__pb2.UsageReportRequest.SerializeToString,
@@ -1048,6 +1053,20 @@ class LoomcycleServicer:
         next_cursor that goes on.
 
         Mirrors GET /v1/walks.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListWalkSteps(self, request, context):
+        """ListWalkSteps reads what happened at each step of one team walk, in the
+        order the steps ended, while the walk runs and after: the transition
+        taken, and the runs the step started with their answers and the verdicts
+        on them. A walk the caller cannot read is the NotFound an unknown walk
+        gets. A page of a colleague's walk that a rule with the verb `open` shows
+        is recorded in the audit log first, and is Unavailable when it cannot be.
+
+        Mirrors GET /v1/walks/{walk_id}/steps.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -2415,6 +2434,11 @@ def add_LoomcycleServicer_to_server(servicer, server):
                     servicer.ListWalks,
                     request_deserializer=loomcycle__pb2.ListWalksRequest.FromString,
                     response_serializer=loomcycle__pb2.ListWalksResponse.SerializeToString,
+            ),
+            'ListWalkSteps': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListWalkSteps,
+                    request_deserializer=loomcycle__pb2.ListWalkStepsRequest.FromString,
+                    response_serializer=loomcycle__pb2.ListWalkStepsResponse.SerializeToString,
             ),
             'UsageReport': grpc.unary_unary_rpc_method_handler(
                     servicer.UsageReport,
@@ -3798,6 +3822,33 @@ class Loomcycle:
             '/loomcycle.v1.Loomcycle/ListWalks',
             loomcycle__pb2.ListWalksRequest.SerializeToString,
             loomcycle__pb2.ListWalksResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListWalkSteps(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/loomcycle.v1.Loomcycle/ListWalkSteps',
+            loomcycle__pb2.ListWalkStepsRequest.SerializeToString,
+            loomcycle__pb2.ListWalkStepsResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -17,6 +17,7 @@
  *     listUserAgents(userId, opts?): Promise<AgentList>
  *     listWalkRuns(walkId, opts?): Promise<WalkRunsPage>
  *     listWalks(opts?): Promise<WalksPage>            // by label, team, status
+ *     listWalkSteps(walkId, opts?): Promise<WalkStepsPage>
  *     deleteRunTree(runId, opts?): Promise<RunTreeDeletion>     // needs runs:delete
  *     deleteSession(sessionId, {cascade: "children"}): Promise<RunTreeDeletion>
  *     getTranscript(sessionId): Promise<TranscriptResponse>
@@ -331,6 +332,10 @@ export type {
   ListUserAgentsOptions,
   AgentList,
   ListWalksOptions,
+  WalkStep,
+  WalkStepMember,
+  WalkStepsPage,
+  WalkStepVerdict,
   StreamWalksOptions,
   WalkStreamItem,
   WalkStreamOpen,

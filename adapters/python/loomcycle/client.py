@@ -375,6 +375,45 @@ class LoomcycleClient:
             "next_cursor": resp.next_cursor,
         }
 
+    async def list_walk_steps(
+        self,
+        walk_id: str,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Mapping[str, Any]:
+        """One page of what happened at each step of a team walk, in the order
+        the steps ended, while it runs and after. Returns ``{"walk_id",
+        "status", "terminal", "recorded", "steps", "next_cursor", "content",
+        "by_withheld"}``. Each step has its ``state``, ``visit``, ``outcome``,
+        ``edge`` and ``next``, a decision state's ``decision``, and
+        ``members``: the runs it started, each with its ``answer`` and the
+        ``verdicts`` on it. A field that does not apply is ``""``, ``0``,
+        ``False``, ``[]`` or ``None``.
+
+        ``recorded`` is ``full``, ``partial`` (a step has no recorded end) or
+        ``none`` (the walk ran on a server that kept no steps). ``content`` is
+        ``"withheld"`` when you may see the steps but not what was said, and
+        ``by_withheld`` is true when you are not told who ruled. ``limit``
+        defaults to 50, at most 200; a page also ends when its texts reach
+        1 MiB, so go on until ``next_cursor`` is ``""``."""
+        try:
+            resp = await self._stub.ListWalkSteps(
+                pb.ListWalkStepsRequest(walk_id=walk_id, limit=limit or 0, cursor=cursor or ""),
+                metadata=self._auth_metadata(),
+            )
+        except grpc.aio.AioRpcError as e:
+            _raise_from_grpc(e)
+        return {
+            "walk_id": resp.walk_id,
+            "status": resp.status,
+            "terminal": resp.terminal,
+            "recorded": resp.recorded,
+            "steps": [_walk_step_to_dict(s) for s in resp.steps],
+            "next_cursor": resp.next_cursor,
+            "content": resp.content,
+            "by_withheld": resp.by_withheld,
+        }
+
     async def list_walks(
         self,
         labels: Mapping[str, str] | None = None,
@@ -5545,6 +5584,49 @@ def _token_limit_entry(e: "pb.TokenLimitEntry") -> Mapping[str, Any]:
         "used": e.used,
         "updated_at": e.updated_at,
         "updated_by": e.updated_by,
+    }
+
+
+def _walk_step_to_dict(s: pb.WalkStep) -> Mapping[str, Any]:
+    """One step as HTTP has it: the record's fields beside the members."""
+    r = s.step
+    return {
+        "state": r.state,
+        "visit": r.visit,
+        "handler": r.handler,
+        "agent": r.agent,
+        "outcome": r.outcome,
+        "edge": r.edge,
+        "next": r.next,
+        "limit": r.limit,
+        "cancelled_run": r.cancelled_run,
+        "error": r.error,
+        "started_at": r.started_at,
+        "ended_at": r.ended_at,
+        "decision": json.loads(s.decision) if s.decision else None,
+        "members": [
+            {
+                "run_id": m.run_id,
+                "agent": m.agent,
+                "status": m.status,
+                "answer": m.answer,
+                "answer_truncated": m.answer_truncated,
+                "verdicts": [
+                    {
+                        "verdict": v.verdict,
+                        "round": v.round,
+                        "at": v.at,
+                        "by": v.by,
+                        "by_tenant": v.by_tenant,
+                        "feedback": v.feedback,
+                        "feedback_truncated": v.feedback_truncated,
+                    }
+                    for v in m.verdicts
+                ],
+            }
+            for m in s.members
+        ],
+        "members_truncated": s.members_truncated,
     }
 
 
