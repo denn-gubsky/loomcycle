@@ -330,13 +330,13 @@ func TestUnresolvableStaticSecrets_NamesATeamWebhookThatCannotVerify(t *testing.
 		"good":{"channel":"./e","auth":{"signing_secret_env":"LOOMCYCLE_TEAM_SECRET"}}}}}`)}}}
 	warns := UnresolvableStaticSecrets(cfg, BuildEnvAllowlist(cfg), mapGetenv(map[string]string{"LOOMCYCLE_TEAM_SECRET": "s", "LOOMCYCLE_AUTH_TOKEN": "t"}))
 	slices.Sort(warns)
-	want := [][2]string{{`"triage/old"`, "TEAM_HOOK_SECRET"}, {`"triage/own"`, "LOOMCYCLE_AUTH_TOKEN"}, {`"triage/unset"`, "LOOMCYCLE_UNSET_SECRET"}}
+	want := [][3]string{{`"triage/old"`, "TEAM_HOOK_SECRET", "503"}, {`"triage/own"`, "LOOMCYCLE_AUTH_TOKEN", "the whole team is refused"}, {`"triage/unset"`, "LOOMCYCLE_UNSET_SECRET", "503"}}
 	if len(warns) != len(want) {
 		t.Fatalf("warnings = %q, want %d", warns, len(want))
 	}
 	for i, w := range want {
-		if !strings.Contains(warns[i], w[0]) || !strings.Contains(warns[i], w[1]) {
-			t.Errorf("warning %q, want it to name %s and %s", warns[i], w[0], w[1])
+		if !strings.Contains(warns[i], w[0]) || !strings.Contains(warns[i], w[1]) || !strings.Contains(warns[i], w[2]) {
+			t.Errorf("warning %q, want it to hold %q", warns[i], w)
 		}
 	}
 }
