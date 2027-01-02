@@ -64,6 +64,7 @@ func (s *Server) recentHistorySegment(ctx context.Context, hp config.HistoryPrel
 		UserID:    userID,
 		AgentName: agentName,
 		From:      now.Add(-hp.WithinDuration()),
+		ListPage:  store.ListPage{MaxTotal: store.NoTotal},
 	}, historyPreloadListWindow, 0)
 	if err != nil {
 		slog.WarnContext(ctx, "history preload: could not list the user's chats; the chat starts without them",

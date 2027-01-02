@@ -520,9 +520,10 @@ func TestFallback_ReasoningStrippedOnProviderSwitch(t *testing.T) {
 	prior := []providers.Message{
 		{Role: "user", Content: []providers.ContentBlock{{Type: "text", Text: "first prompt"}}},
 		{
-			Role:      "assistant",
-			Content:   []providers.ContentBlock{{Type: "text", Text: "ok"}},
-			Reasoning: "step 1: consider X\nstep 2: pick Y\nstep 3: respond Z",
+			Role:          "assistant",
+			Content:       []providers.ContentBlock{{Type: "text", Text: "ok"}},
+			Reasoning:     "step 1: consider X\nstep 2: pick Y\nstep 3: respond Z",
+			ReasoningFrom: "gemini/gemini-2.5-flash",
 		},
 	}
 

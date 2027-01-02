@@ -74,7 +74,7 @@ becomes a cross-tenant existence oracle (session ids are not secret).
 
 | op        | what it does |
 |-----------|--------------|
-| `list`    | chats in the scope, **pinned-first then most-recent**, paginated. Filters: `status`, `from`/`to` (RFC3339, on last-activity), `tag`, `title_contains`, `pinned_only`, `include_archived`, `limit`, `offset`. Each row carries token/cost/run-count aggregates. |
+| `list`    | chats in the scope, **pinned-first then most-recent**, paginated. Filters: `status`, `from`/`to` (RFC3339, on last-activity), `tag`, `title_contains`, `pinned_only`, `include_archived`, `limit`, `cursor` (the previous page's `next_cursor`) or `offset`. Without a cursor the result has a `total`, which stops at 10,000 (`total_capped: true`). Each row carries token/cost/run-count aggregates. |
 | `get`     | one chat: metadata + the full transcript. `format:"markdown"` renders the transcript as a Markdown export instead of a structured event array. |
 | `search`  | case-insensitive **title** match within the scope (`query`). Metadata MVP — full-text content search over event bodies is deferred (an FTS index, additive later). |
 | `rename`  | set the chat's `title`. |
