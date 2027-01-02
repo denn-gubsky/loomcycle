@@ -17,6 +17,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem/sqlmemtest"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
@@ -797,7 +798,7 @@ func TestSweeper_ChatsExportPruneWithoutExportDirDisabled(t *testing.T) {
 
 func newTestSqlMem(t *testing.T) *sqlmem.Manager {
 	t.Helper()
-	m, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
+	m, err := sqlmemtest.New(sqlmem.Config{Root: t.TempDir()})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}

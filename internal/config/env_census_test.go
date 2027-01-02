@@ -41,6 +41,7 @@ var envCensusExempt = map[string]string{
 	// authztest.Main points it at the file ModeOf records an unstamped
 	// evaluation in; read only inside a test binary (testing.Testing).
 	"LOOMCYCLE_TEST_AUTHZ_UNSTAMPED_LOG": "test harness switch, not a runtime setting",
+	"LOOMCYCLE_TEST_STORE_PG_DSN":        "test harness switch, not a runtime setting",
 }
 
 // envNameLiteral is a whole string literal that is a LOOMCYCLE_* name. A name

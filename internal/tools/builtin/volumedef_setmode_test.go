@@ -204,7 +204,7 @@ func TestVolumeDefTool_CreateOverARecordedReadOnlyVolumeIsRefusedAndStaysReadOnl
 		}
 		var out []tools.EphemeralRecord
 		for _, r := range rows {
-			out = append(out, tools.EphemeralRecord{Name: r.Name, ReadOnly: strings.Contains(string(r.Definition), `"mode":"ro"`),
+			out = append(out, tools.EphemeralRecord{Name: r.Name, ReadOnly: strings.Contains(canonJSON(t, r.Definition), `"mode":"ro"`),
 				Root: dynvol.DerivedEphemeralPath(root, "run-1", r.Name)})
 		}
 		return out, nil

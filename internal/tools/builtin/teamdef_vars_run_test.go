@@ -42,88 +42,66 @@ func (v *valueRecorder) calls() int {
 	return len(v.seen)
 }
 
-func TestTeamDefTool_Run_NodePromptSeesTheDeclaredDefault(t *testing.T) {
-	tool, ctx, done := teamDefFixture(t)
-	defer done()
-	rec := &valueRecorder{}
-	tool.Spawn = rec.spawn()
-	createTeam(t, tool, ctx, "vars-default", varsTeam)
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"run","name":"vars-default","input":"go"}`))
-	if res.IsError {
-		t.Fatalf("run: %s", res.Text)
+// A prompt is handed the declared default, a supplied value over it, and what
+// a vars state sets over both.
+func TestTeamDefTool_Run_PromptsGetDefaultsThenSuppliedThenSetVars(t *testing.T) {
+	for _, tc := range []struct{ rule, args, first string }{
+		{"nothing supplied", ``, "formal/en"},
+		{"tone supplied", `,"vars":{"tone":"supplied"}`, "supplied/en"},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			tool, ctx, done := teamDefFixture(t)
+			defer done()
+			rec := &valueRecorder{}
+			tool.Spawn = rec.spawn()
+			createTeam(t, tool, ctx, "vars", varsTeam)
+			if res := execDef(t, tool, ctx, `{"op":"run","name":"vars","input":"go"`+tc.args+`}`); res.IsError {
+				t.Fatalf("run: %s", res.Text)
+			}
+			if got, _ := rec.at("first"); got != tc.first {
+				t.Errorf("the entry state's prompt was handed %q, want %q", got, tc.first)
+			}
+			if got, _ := rec.at("second"); got != "set-by-state/en" {
+				t.Errorf("after the vars state the prompt was handed %q, want set-by-state/en", got)
+			}
+		})
 	}
-	if got, _ := rec.at("first"); got != "formal/en" {
-		t.Errorf("the entry state's prompt was handed %q, want the defaults formal/en", got)
-	}
-}
-
-func TestTeamDefTool_Run_SuppliedValueOverridesDefaultAndVarsStateOverridesBoth(t *testing.T) {
-	tool, ctx, done := teamDefFixture(t)
-	defer done()
-	rec := &valueRecorder{}
-	tool.Spawn = rec.spawn()
-	createTeam(t, tool, ctx, "vars-order", varsTeam)
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"run","name":"vars-order","input":"go","vars":{"tone":"supplied"}}`))
-	if res.IsError {
-		t.Fatalf("run: %s", res.Text)
-	}
-	if got, _ := rec.at("first"); got != "supplied/en" {
-		t.Errorf("the entry state's prompt was handed %q, want supplied/en (supplied tone, default lang)", got)
-	}
-	if got, _ := rec.at("second"); got != "set-by-state/en" {
-		t.Errorf("after the vars state the prompt was handed %q, want set-by-state/en", got)
-	}
-}
-
-// refusedBeforeAnythingRuns asserts a run was refused with wantErr and that
-// nothing was admitted, opened or spawned for it.
-func refusedBeforeAnythingRuns(t *testing.T, team, overlay, runArgs, wantErr string) {
-	t.Helper()
-	tool, ctx, done := teamDefFixture(t)
-	defer done()
-	rec := &valueRecorder{}
-	tool.Spawn = rec.spawn()
-	admitted := 0
-	tool.Admit = func(c context.Context) (context.Context, error) { admitted++; return c, nil }
-	runs := &walkRunRecorder{}
-	tool.WalkRun = runs.open
-	createTeam(t, tool, ctx, team, overlay)
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"run","name":"`+team+`","input":"go",`+runArgs+`}`))
-	if !res.IsError || !strings.Contains(res.Text, wantErr) {
-		t.Fatalf("run = %q (isErr=%v), want a refusal containing %q", res.Text, res.IsError, wantErr)
-	}
-	if opened, _ := runs.counts(); opened != 0 || admitted != 0 || rec.calls() != 0 {
-		t.Errorf("the refused run was admitted %d time(s), opened %d run(s) and spawned %d agent(s); want none of each",
-			admitted, opened, rec.calls())
-	}
-}
-
-func TestTeamDefTool_Run_UndeclaredVarIsRefusedBeforeAnythingRuns(t *testing.T) {
-	refusedBeforeAnythingRuns(t, "vars-undeclared", varsTeam, `"vars":{"tone":"x","tome":"y"}`,
-		`"tome" is not a variable of this team (declared: lang, tone)`)
-}
-
-func TestTeamDefTool_Run_TeamWithoutVarsRefusesAnySuppliedVar(t *testing.T) {
-	refusedBeforeAnythingRuns(t, "vars-none", linearBoardTeam, `"vars":{"tone":"x"}`,
-		`"tone" is not a variable of this team — it declares none`)
 }
 
 // A supplied value is untrusted text. One that looks like a placeholder is
 // refused at the start, where the caller can fix it, rather than dropped from
-// a prompt halfway through the walk.
-func TestTeamDefTool_Run_SuppliedPlaceholderIsRefusedAtStart(t *testing.T) {
-	for name, tc := range map[string]struct{ value, want string }{
-		"a placeholder":   {`{{document:/secret}}`, `vars "tone": the value contains {{ or }}`},
-		"a closing brace": {`x }} y`, `vars "tone": the value contains {{ or }}`},
-		"a credential":    {`${run.credentials.GITHUB_TOKEN}`, "credentials namespace"},
-		"an oversize one": {strings.Repeat("a", 4097), "more than the maximum 4096"},
+// a prompt halfway through the walk; so is a variable nobody declared. Nothing
+// is admitted, opened or spawned for a refused run.
+func TestTeamDefTool_Run_BadVarsAreRefusedBeforeAnythingRuns(t *testing.T) {
+	for _, tc := range []struct {
+		rule, team string
+		vars       map[string]string
+		want       string
+	}{
+		{"undeclared", varsTeam, map[string]string{"tone": "x", "tome": "y"}, `"tome" is not a variable of this team (declared: lang, tone)`},
+		{"a team that declares none", linearBoardTeam, map[string]string{"tone": "x"}, `"tone" is not a variable of this team — it declares none`},
+		{"a placeholder", varsTeam, map[string]string{"tone": `{{document:/secret}}`}, `vars "tone": the value contains {{ or }}`},
+		{"a closing brace", varsTeam, map[string]string{"tone": `x }} y`}, `vars "tone": the value contains {{ or }}`},
+		{"a credential", varsTeam, map[string]string{"tone": `${run.credentials.GITHUB_TOKEN}`}, "credentials namespace"},
+		{"oversize", varsTeam, map[string]string{"tone": strings.Repeat("a", 4097)}, "more than the maximum 4096"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			v, _ := json.Marshal(tc.value)
-			refusedBeforeAnythingRuns(t, "vars-badvalue", varsTeam, `"vars":{"tone":`+string(v)+`}`, tc.want)
+		t.Run(tc.rule, func(t *testing.T) {
+			tool, ctx, done := teamDefFixture(t)
+			defer done()
+			rec := &valueRecorder{}
+			tool.Spawn = rec.spawn()
+			admitted := 0
+			tool.Admit = func(c context.Context) (context.Context, error) { admitted++; return c, nil }
+			runs := &walkRunRecorder{}
+			tool.WalkRun = runs.open
+			createTeam(t, tool, ctx, "vars", tc.team)
+
+			vars, _ := json.Marshal(tc.vars)
+			wantRefused(t, execDef(t, tool, ctx, `{"op":"run","name":"vars","input":"go","vars":`+string(vars)+`}`), tc.rule, tc.want)
+			if opened, _ := runs.counts(); opened != 0 || admitted != 0 || rec.calls() != 0 {
+				t.Errorf("the refused run was admitted %d time(s), opened %d run(s) and spawned %d agent(s); want none of each",
+					admitted, opened, rec.calls())
+			}
 		})
 	}
 }

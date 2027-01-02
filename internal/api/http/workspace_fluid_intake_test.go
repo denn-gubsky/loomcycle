@@ -275,13 +275,13 @@ func TestFluidSurface_PublishesThePersonsEventAsTheirs(t *testing.T) {
 	person := wsspec.PersonPublisher("alice")
 	ev := f.surfaceMessages(t, "events")
 	if len(ev) != 1 || ev[0].PublishedByUserID != person ||
-		string(ev[0].Payload) != `{"fluid":1,"kind":"event","rev":3,"node":"yes","name":"choose","value":true,"label":"Yes"}` {
+		canonJSON(t, ev[0].Payload) != canonJSON(t, `{"fluid":1,"kind":"event","rev":3,"node":"yes","name":"choose","value":true,"label":"Yes"}`) {
 		t.Fatalf("events = %+v", ev)
 	}
 	if in := f.surfaceMessages(t, "input"); len(in) != 1 || in[0].PublishedByUserID != person || !strings.Contains(string(in[0].Payload), `"a cat"`) {
 		t.Fatalf("input = %+v", in)
 	}
-	if st := f.surfaceMessages(t, "state"); len(st) != 1 || string(st[0].Payload) != `{"fluid":1,"rev":3,"local":{"note":"a ca"}}` {
+	if st := f.surfaceMessages(t, "state"); len(st) != 1 || canonJSON(t, st[0].Payload) != canonJSON(t, `{"fluid":1,"rev":3,"local":{"note":"a ca"}}`) {
 		t.Fatalf("state = %+v", st)
 	}
 	if k := wsspec.PublisherKind(wsspec.StoredName("ws_1", "events"), ev[0].PublishedByUserID); k != wsspec.PublisherKindPerson {
@@ -353,14 +353,14 @@ func TestFluidSurface_PublishesTheDatesZoneBesideItsValue(t *testing.T) {
 	}
 	in := f.surfaceMessages(t, "input")
 	want := map[string]bool{
-		`{"fluid":1,"kind":"event","rev":2,"node":"day","name":"day","value":"2026-06-01","label":"Day","tz":"Europe/Kyiv"}`: true,
-		`{"fluid":1,"kind":"event","rev":2,"node":"w","name":"w","value":2.5,"label":"Weight"}`:                              true,
+		canonJSON(t, `{"fluid":1,"kind":"event","rev":2,"node":"day","name":"day","value":"2026-06-01","label":"Day","tz":"Europe/Kyiv"}`): true,
+		canonJSON(t, `{"fluid":1,"kind":"event","rev":2,"node":"w","name":"w","value":2.5,"label":"Weight"}`):                              true,
 	}
 	if len(in) != len(want) {
 		t.Fatalf("input holds %d messages, want %d: %+v", len(in), len(want), in)
 	}
 	for _, m := range in {
-		if !want[string(m.Payload)] {
+		if !want[canonJSON(t, m.Payload)] {
 			t.Errorf("published %s", m.Payload)
 		}
 	}
@@ -376,7 +376,7 @@ func TestFluidSurface_KeepsTheHostContextOnState(t *testing.T) {
 		t.Fatalf("the host context: %d %s", w.Code, w.Body)
 	}
 	want := `{"fluid":1,"rev":3,"local":{"note":"a ca"},"host":{"color_scheme":"dark","locale":"uk-UA","width":390,"height":844,"reduced_motion":false,"visible":true}}`
-	if st := f.surfaceMessages(t, "state"); len(st) != 1 || string(st[0].Payload) != want {
+	if st := f.surfaceMessages(t, "state"); len(st) != 1 || canonJSON(t, st[0].Payload) != canonJSON(t, want) {
 		t.Fatalf("state = %+v", st)
 	}
 
@@ -396,7 +396,7 @@ func TestFluidSurface_KeepsTheHostContextOnState(t *testing.T) {
 			}
 		})
 	}
-	if st := f.surfaceMessages(t, "state"); len(st) != 1 || string(st[0].Payload) != want {
+	if st := f.surfaceMessages(t, "state"); len(st) != 1 || canonJSON(t, st[0].Payload) != canonJSON(t, want) {
 		t.Fatalf("a refused post replaced the state: %+v", st)
 	}
 }
@@ -419,15 +419,15 @@ func TestFluidSurface_AHostPostKeepsThePersonsInput(t *testing.T) {
 		if len(st) != 1 {
 			t.Fatalf("state = %+v", st)
 		}
-		return string(st[0].Payload)
+		return canonJSON(t, st[0].Payload)
 	}
 	post(`{"local":{"note":"a ca"}}`)
 	post(`{"host":{"color_scheme":"dark","width":390}}`)
-	if got, want := state(), `{"fluid":1,"rev":3,"local":{"note":"a ca"},"host":{"color_scheme":"dark","width":390}}`; got != want {
+	if got, want := state(), `{"fluid":1,"rev":3,"local":{"note":"a ca"},"host":{"color_scheme":"dark","width":390}}`; got != canonJSON(t, want) {
 		t.Fatalf("after a host-only post: %s, want %s", got, want)
 	}
 	post(`{"local":{"note":"a cat"}}`)
-	if got, want := state(), `{"fluid":1,"rev":3,"local":{"note":"a cat"},"host":{"color_scheme":"dark","width":390}}`; got != want {
+	if got, want := state(), `{"fluid":1,"rev":3,"local":{"note":"a cat"},"host":{"color_scheme":"dark","width":390}}`; got != canonJSON(t, want) {
 		t.Fatalf("after a local-only post: %s, want %s", got, want)
 	}
 
@@ -439,7 +439,7 @@ func TestFluidSurface_AHostPostKeepsThePersonsInput(t *testing.T) {
 		t.Fatalf("tree: %v, %v", ok, err)
 	}
 	post(`{"host":{"color_scheme":"light"}}`)
-	if got, want := state(), `{"fluid":1,"rev":4,"host":{"color_scheme":"light"}}`; got != want {
+	if got, want := state(), `{"fluid":1,"rev":4,"host":{"color_scheme":"light"}}`; got != canonJSON(t, want) {
 		t.Fatalf("after the screen changed: %s, want %s", got, want)
 	}
 }
@@ -462,7 +462,7 @@ func TestFluidSurface_AStatePostCarriesOverOnlyThePostersOwnState(t *testing.T) 
 		t.Fatalf("alice's host: %d %s", w.Code, w.Body)
 	}
 	st := f.surfaceMessages(t, "state")
-	if len(st) != 1 || string(st[0].Payload) != `{"fluid":1,"rev":3,"host":{"color_scheme":"dark"}}` || st[0].PublishedByUserID != wsspec.PersonPublisher("alice") {
+	if len(st) != 1 || canonJSON(t, st[0].Payload) != canonJSON(t, `{"fluid":1,"rev":3,"host":{"color_scheme":"dark"}}`) || st[0].PublishedByUserID != wsspec.PersonPublisher("alice") {
 		t.Fatalf("state = %+v", st)
 	}
 }
@@ -545,7 +545,7 @@ func TestFluidSurface_AppliesAPreparedReactionBeforePublishing(t *testing.T) {
 		t.Fatalf("stored tree: rev %d, heading %q", tr.Rev, headingText(t, tr))
 	}
 	ev := f.surfaceMessages(t, "events")
-	if len(ev) != 1 || string(ev[0].Payload) != `{"fluid":1,"kind":"event","rev":3,"node":"yes","name":"choose","value":true}` {
+	if len(ev) != 1 || canonJSON(t, ev[0].Payload) != canonJSON(t, `{"fluid":1,"kind":"event","rev":3,"node":"yes","name":"choose","value":true}`) {
 		t.Fatalf("events = %+v", ev)
 	}
 	if w := f.as(alice, http.MethodGet, surfaceTree, nil); !strings.Contains(w.Body.String(), `"rev":4`) || !strings.Contains(w.Body.String(), "fins") {
@@ -564,7 +564,7 @@ func TestFluidSurface_SkipsAStaleReactionAndStillPublishes(t *testing.T) {
 	if tr := f.storedTree(t); tr.Rev != 3 {
 		t.Errorf("a skipped reaction moved the tree to rev %d", tr.Rev)
 	}
-	if ev := f.surfaceMessages(t, "events"); len(ev) != 1 || !strings.Contains(string(ev[0].Payload), `"node":"no"`) {
+	if ev := f.surfaceMessages(t, "events"); len(ev) != 1 || !strings.Contains(canonJSON(t, ev[0].Payload), `"node":"no"`) {
 		t.Fatalf("events = %+v", ev)
 	}
 }

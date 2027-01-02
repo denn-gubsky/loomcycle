@@ -331,7 +331,7 @@ func TestTeamLocalSchedule_PublishesItsPayload(t *testing.T) {
 	clock.waitAfters(t, 2)
 	disarm()
 	got := h.stored("_team/clocked/ticks", store.MemoryScopeTenant, "")
-	if len(got) != 1 || string(got[0].Payload) != `{"task":"sweep"}` {
+	if len(got) != 1 || canonJSON(t, got[0].Payload) != `{"task":"sweep"}` {
 		t.Fatalf("the tick publishes the schedule's payload: %+v", got)
 	}
 }

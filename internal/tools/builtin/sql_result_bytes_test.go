@@ -15,6 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem/sqlmemtest"
 	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -31,7 +32,7 @@ func sqlResultManager(t *testing.T, tier string) *sqlmem.Manager {
 	cfg := sqlmem.Config{StatementTimeoutMS: 30000, MaxRows: 10000, MaxResultBytes: sqlResultBudget}
 	if tier == "sqlite" {
 		cfg.Root = t.TempDir()
-		mgr, err := sqlmem.New(cfg)
+		mgr, err := sqlmemtest.New(cfg)
 		if err != nil {
 			t.Fatalf("sqlmem.New: %v", err)
 		}

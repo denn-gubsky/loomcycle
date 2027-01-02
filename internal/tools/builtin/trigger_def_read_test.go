@@ -76,7 +76,7 @@ func triggerReadFamilies(t *testing.T) []struct {
 				if err != nil {
 					t.Fatal(err)
 				}
-				return string(r.Definition)
+				return canonJSON(t, r.Definition)
 			}},
 		{"schedule", `{"enabled":true,"agent":"job-search-batch","schedule":"0 6 * * *","user_credentials":{"k":"dummy-1"}}`, `{"timezone":"UTC"}`, schedCtx, run(sched),
 			func(id string) string {
@@ -84,7 +84,7 @@ func triggerReadFamilies(t *testing.T) []struct {
 				if err != nil {
 					t.Fatal(err)
 				}
-				return string(r.Definition)
+				return canonJSON(t, r.Definition)
 			}},
 	}
 }

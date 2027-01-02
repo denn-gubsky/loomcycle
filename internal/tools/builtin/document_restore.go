@@ -13,7 +13,7 @@ package builtin
 // holding the scope in restore_scopes. A run holding Document in read or
 // no_delete mode is refused at dispatch, whatever its grant (toolmode_delete.go).
 //
-// These statements read deleted rows by design; document_deleted_census_test.go
+// These statements read deleted rows by design; internal/archtest/document_deleted_census_test.go
 // allows this file whole.
 
 import (
