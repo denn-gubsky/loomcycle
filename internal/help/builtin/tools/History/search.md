@@ -21,17 +21,17 @@ conversations by meaning and returns each chat with the turn that matched.
   so do not pass it here.
 - `pinned_only`, `include_archived`, `include_internal` — title match only:
   as on `list`.
-- `offset` — title match only: rows to skip; pass the previous page's
-  `next_offset` to read on.
+- `cursor` — title match only: the previous page's `next_cursor`, to read on.
+- `offset` — title match only: rows to skip; the older way to page.
 
-With `match: "content"`, those filters and `offset` are ignored. Only turns
+With `match: "content"`, those filters, `cursor` and `offset` are ignored. Only turns
 indexed under YOUR user id are searched, whatever the scope; the scope then
 drops any chat outside it. At most 60 matching turns are considered, so a
 content search returns a handful of chats, not a full page.
 
 ## Returns
 
-Title match: the same shape as `list` — `{scope, chats, total, limit, offset, has_more}`, plus `next_offset` when there are more.
+Title match: the same shape as `list` — `{scope, chats, total, limit, offset, has_more}`, plus `next_cursor` when there are more.
 
 Content match: `{scope, match: "content", chats, matched_turns, total, limit}`.
 `matched_turns` lines up with `chats` by position; each is

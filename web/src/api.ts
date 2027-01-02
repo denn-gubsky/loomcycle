@@ -726,6 +726,15 @@ export interface EventPayload {
   // "team_decision" sidecar — on a team walk's own run, one visit to a
   // decision state: the transition taken and the model's answer.
   team_decision?: { state: string; visit: number; edge: string; next: string; answer: unknown };
+  // "team_step" sidecar — on a team walk's own run, how one step ended.
+  team_step?: {
+    state: string;
+    outcome: "done" | "failed" | "cancelled" | "skipped";
+    edge?: string;
+    next?: string;
+    limit?: "state" | "transition";
+    error?: string;
+  };
   // "team_progress" sidecar — on a team walk's own run, the state it enters.
   team_progress?: {
     state: string;
@@ -2178,9 +2187,12 @@ export interface AuditEvent {
 
 export interface ListEventsResponse {
   events: AuditEvent[];
-  total: number;
+  /** Only on a page read without a cursor; stops at 10,000 (total_capped). */
+  total?: number;
+  total_capped?: boolean;
   limit: number;
-  offset: number;
+  /** Absent on the last page. */
+  next_cursor?: string;
 }
 
 export interface ListEventsParams {
@@ -2188,7 +2200,7 @@ export interface ListEventsParams {
   from?: string;
   to?: string;
   limit?: number;
-  offset?: number;
+  cursor?: string;
 }
 
 export function listEvents(params: ListEventsParams = {}): Promise<ListEventsResponse> {
@@ -2197,7 +2209,7 @@ export function listEvents(params: ListEventsParams = {}): Promise<ListEventsRes
   if (params.from) q.set("from", params.from);
   if (params.to) q.set("to", params.to);
   if (params.limit !== undefined) q.set("limit", String(params.limit));
-  if (params.offset !== undefined) q.set("offset", String(params.offset));
+  if (params.cursor) q.set("cursor", params.cursor);
   const qs = q.toString();
   return jsonFetch<ListEventsResponse>(`/v1/_events${qs ? "?" + qs : ""}`);
 }
