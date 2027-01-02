@@ -46,7 +46,9 @@ func ValidatePassEnv(names []string, credentialEnvs map[string]bool) error {
 		switch {
 		case !envNameRe.MatchString(name):
 			return fmt.Errorf("pass_env: %q is not an environment variable name", name)
-		case IsInfraSecretEnv(name) || IsCollectorHeaderEnvName(name):
+		// By now the names in use are registered: one that only the layer scan
+		// gave was replaced by a later layer, and the caller warns about it.
+		case IsInfraSecretEnv(name) && !onlyScannedSecret(name) || IsCollectorHeaderEnvName(name):
 			return fmt.Errorf("pass_env: %s is one of loomcycle's own secrets and is never passed to an MCP server", name)
 		case strings.HasPrefix(up, "LOOMCYCLE_") && IsSecretEnvName(name):
 			return fmt.Errorf("pass_env: %s is a loomcycle secret (a LOOMCYCLE_ name with a secret suffix) and is never passed to an MCP server", name)

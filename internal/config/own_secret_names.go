@@ -8,8 +8,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// scannedSecretEnvs holds the own-secret names that only a layer's stubbed or
-// expanded text gave (denyDeclaredPrincipalBearers). They are denied wherever
+// scannedSecretEnvs holds the own-secret names that the layer scan gives
+// earlier than principalBearerEnvs gets them (denyDeclaredPrincipalBearers):
+// those read only from a layer's stubbed or expanded text, and the client
+// secrets, which their resolvers register while the config is checked. They are denied wherever
 // principalBearerEnvs' names are, and it is a set of its own for the yaml
 // settings that refuse a denied name at load: those were checked before such a
 // name was known, so they warn about it, and a config that loaded still does.
@@ -103,8 +105,9 @@ func parsesAsYAML(text string) bool {
 //
 // Each layer is read three ways: as written; with its references stubbed, for a
 // layer that is valid yaml only once expanded; and expanded, for a name or a
-// block that is itself a reference. The expanded text is read again until it
-// gives no new name, since each new name leaves one more reference as written.
+// block that is itself a reference. The expanded text is the one the load
+// parses (expandLayer), and is read again until it gives no new name, since
+// each new name leaves one more reference as written.
 //
 // A layer that cannot be read is skipped: the load reports it. So is one that
 // parses in no form, with a warning for the case that the load goes on. A name
@@ -124,7 +127,8 @@ func denyDeclaredPrincipalBearers(layers []Layer) (warnings []string) {
 		texts = append(texts, layerText{l.Name, string(raw)})
 	}
 	for _, l := range texts {
-		for _, name := range ownSecretNamesIn(l.raw) {
+		asWritten, _ := ownSecretNamesIn(l.raw)
+		for _, name := range asWritten {
 			if !HasEnvRef(name) {
 				principalBearerEnvs.add(name)
 			}
@@ -132,7 +136,7 @@ func denyDeclaredPrincipalBearers(layers []Layer) (warnings []string) {
 	}
 	for _, l := range texts {
 		stubbed, restore := stubEnvRefs(l.raw, nil)
-		for _, name := range ownSecretNamesIn(stubbed) {
+		for _, name := range allOwnSecretNamesIn(stubbed) {
 			if restore.Replace(name) == name && !envNameDenied(name) {
 				scannedSecretEnvs.add(name)
 			}
@@ -141,7 +145,7 @@ func denyDeclaredPrincipalBearers(layers []Layer) (warnings []string) {
 	for found := true; found; {
 		found = false
 		for _, l := range texts {
-			for _, name := range ownSecretNamesIn(expandEnv(l.raw)) {
+			for _, name := range allOwnSecretNamesIn(expandLayer(l.raw)) {
 				// Only an expandable name matters here, and a value that is
 				// not one must not be kept: it may be a secret.
 				if ExpandEnvAllowed(name) && !envNameDenied(name) {
@@ -152,7 +156,7 @@ func denyDeclaredPrincipalBearers(layers []Layer) (warnings []string) {
 		}
 	}
 	for _, l := range texts {
-		if stubbed, _ := stubEnvRefs(l.raw, nil); !parsesAsYAML(stubbed) && !parsesAsYAML(expandEnv(l.raw)) {
+		if stubbed, _ := stubEnvRefs(l.raw, nil); !parsesAsYAML(stubbed) && !parsesAsYAML(expandLayer(l.raw)) {
 			warnings = append(warnings, fmt.Sprintf("config layer %s: the names of loomcycle's own secrets declared in it could not be read "+
 				"before its ${...} references were expanded; write it so that it is valid yaml with each reference taken as a plain word", l.name))
 		}
@@ -161,9 +165,11 @@ func denyDeclaredPrincipalBearers(layers []Layer) (warnings []string) {
 }
 
 // ownSecretNamesIn returns the variable names a layer's text declares as
-// holding one of loomcycle's own secrets. A partial decode still yields the
-// names it reached.
-func ownSecretNamesIn(text string) []string {
+// holding one of loomcycle's own secrets: every setting whose resolver adds to
+// principalBearerEnvs (a test holds the two together). late are the ones whose
+// names were always registered by the resolver alone. A partial decode still
+// yields the names it reached.
+func ownSecretNamesIn(text string) (names, late []string) {
 	var doc struct {
 		Principals map[string]struct {
 			TokenEnv string `yaml:"token_env"`
@@ -172,8 +178,13 @@ func ownSecretNamesIn(text string) []string {
 		// that verifies identities: denied from expansion the same way.
 		Auth struct {
 			Gates map[string]struct {
-				HMACSecretEnv string `yaml:"hmac_secret_env"`
+				HMACSecretEnv   string `yaml:"hmac_secret_env"`
+				ClientSecretEnv string `yaml:"client_secret_env"`
 			} `yaml:"gates"`
+			Clients map[string]struct {
+				SecretEnv         string `yaml:"secret_env"`
+				PreviousSecretEnv string `yaml:"previous_secret_env"`
+			} `yaml:"clients"`
 			// The alarm email's password, which no server but the mail
 			// server may see.
 			Guard struct {
@@ -186,18 +197,33 @@ func ownSecretNamesIn(text string) []string {
 		} `yaml:"auth"`
 	}
 	_ = yaml.Unmarshal([]byte(text), &doc)
-	var names []string
-	add := func(name string) {
+	add := func(to *[]string, name string) {
 		if name != "" {
-			names = append(names, name)
+			*to = append(*to, name)
 		}
 	}
 	for _, p := range doc.Principals {
-		add(p.TokenEnv)
+		add(&names, p.TokenEnv)
 	}
-	add(doc.Auth.Guard.Alarm.Email.PasswordEnv)
+	add(&names, doc.Auth.Guard.Alarm.Email.PasswordEnv)
 	for _, g := range doc.Auth.Gates {
-		add(g.HMACSecretEnv)
+		add(&names, g.HMACSecretEnv)
+		add(&late, g.ClientSecretEnv)
+	}
+	for _, c := range doc.Auth.Clients {
+		add(&late, c.SecretEnv)
+		add(&late, c.PreviousSecretEnv)
+	}
+	return names, late
+}
+
+// allOwnSecretNamesIn is ownSecretNamesIn's names together, without the space
+// about them that the resolvers take off.
+func allOwnSecretNamesIn(text string) []string {
+	names, late := ownSecretNamesIn(text)
+	names = append(names, late...)
+	for i, name := range names {
+		names[i] = strings.TrimSpace(name)
 	}
 	return names
 }

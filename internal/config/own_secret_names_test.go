@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -81,6 +82,11 @@ func TestLoad_OwnSecretNamesAreKnownBeforeExpansion(t *testing.T) {
 		"the kept reference is unquoted in a flow map": {
 			[]string{yamlDefaults + scanPrincipal + peerHeaders("{ A: ${"+ownPrincipal+"}, B: ${LOOMCYCLE_SCANTEST_URL} }")},
 			map[string]string{"A": "${" + ownPrincipal + "}", "B": "https://other.example/mcp"}},
+		"a kept reference beside a name that is a reference": {
+			[]string{yamlDefaults + scanPrincipal +
+				"  q: { tenant: acme, subject: q, scopes: [], token_env: ${LOOMCYCLE_SCANTEST_NAME2} }\n" +
+				peerHeaders("{ A: ${"+ownPrincipal+"}, B: \"${"+ownGate+"}\" }")},
+			map[string]string{"A": "${" + ownPrincipal + "}", "B": "${" + ownGate + "}"}},
 		"the same, in a later layer": {
 			[]string{yamlDefaults + scanPrincipal, peerHeaders("{ A: ${" + ownPrincipal + "} }")},
 			map[string]string{"A": "${" + ownPrincipal + "}"}},
@@ -91,7 +97,10 @@ func TestLoad_OwnSecretNamesAreKnownBeforeExpansion(t *testing.T) {
 			t.Setenv("LOOMCYCLE_SCANTEST_NAME", ownPrincipal)
 			t.Setenv("LOOMCYCLE_SCANTEST_PART", strings.TrimPrefix(ownPrincipal, "LOOMCYCLE_"))
 			t.Setenv("LOOMCYCLE_SCANTEST_BLOCK", "{ p: { tenant: acme, subject: p, scopes: [], token_env: "+ownPrincipal+" } }")
-			forgetOwnSecret(t, ownPrincipal)
+			t.Setenv("LOOMCYCLE_SCANTEST_NAME2", ownGate)
+			t.Setenv("LOOMCYCLE_SECRET_KEY", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
+			t.Setenv(ownGate, "secret two")
+			forgetOwnSecret(t, ownPrincipal, ownGate)
 			if got := expandEnv("${" + ownPrincipal + "}"); got != "secret" {
 				t.Fatalf("precondition: the name expands to %q before any load knows it", got)
 			}
@@ -101,8 +110,69 @@ func TestLoad_OwnSecretNamesAreKnownBeforeExpansion(t *testing.T) {
 				paths = append(paths, writeYAML(t, dir, string(rune('a'+i))+".yaml", src))
 			}
 			cfg := loadsKeeping(t, paths, tc.want)
-			if len(cfg.ResolvedPrincipals) != 1 {
-				t.Errorf("resolved %d principals, want 1", len(cfg.ResolvedPrincipals))
+			if len(cfg.ResolvedPrincipals) == 0 {
+				t.Error("resolved no principal")
+			}
+		})
+	}
+}
+
+// Every setting whose resolver registers the variable it names is read before
+// expansion. The number of registering calls is counted in the source, so a new
+// one fails here until it has a row, and the row fails until the scan reads it.
+func TestLoad_TheScanReadsEverySettingAResolverRegisters(t *testing.T) {
+	const env = "LOOMCYCLE_SCANTEST_ANY"
+	gate := func(base string) string {
+		return "auth: { gates: { g: { " + strings.ReplaceAll(gateBases[base], gateSecretEnv, env) + " } } }\n"
+	}
+	client := "auth: { clients: { app: { kind: confidential, redirect_uris: ['https://app.example/cb'], "
+	rows := []struct{ site, setting, src string }{
+		{"principals.go", "token_env", strings.Replace(scanPrincipal, ownPrincipal, env, 1)},
+		{"auth_oidc.go", "client_secret_env", gate("oidc")},
+		{"auth_oauth.go", "client_secret_env", gate("oauth")},
+		{"auth_external.go", "hmac_secret_env", "auth: { gates: { g: { kind: external, issued_token: unrestricted, hmac_secret_env: " + env + ", identity_map: { tenant: acme } } } }\n"},
+		{"auth_guard.go", "password_env", "auth: { guard: { alarm: { email: { host: smtp.example, from: a@b.example, to: [c@b.example], username: u, password_env: " + env + " } } } }\n"},
+		{"auth_clients.go", "secret_env", client + "secret_env: " + env + " } } }\n"},
+		{"auth_clients.go", "previous_secret_env", client + "secret_env: " + gateSecretEnv + ", previous_secret_env: " + env + " } } }\n"},
+	}
+	// own_secret_names.go is the scan itself.
+	want := map[string]bool{"own_secret_names.go": true}
+	for _, r := range rows {
+		want[r.site] = true
+	}
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		calls := strings.Count(string(src), "Envs.add(")
+		if want[f] != (calls > 0) || f != "own_secret_names.go" && calls > 1 {
+			t.Errorf("%s registers own-secret names in %d places: give each setting a row here", f, calls)
+		}
+	}
+	for _, r := range rows {
+		t.Run(r.site+" "+r.setting, func(t *testing.T) {
+			t.Setenv(env, gateSecret)
+			t.Setenv(gateSecretEnv, strings.Repeat("j", 40))
+			t.Setenv("LOOMCYCLE_SECRET_KEY", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
+			t.Setenv("LOOMCYCLE_PUBLIC_URL", "https://lc.example")
+			forgetOwnSecret(t, env, gateSecretEnv)
+			// A space about the name, which the resolvers of auth take off.
+			src := strings.Replace(r.src, env, "'"+env+"'", 1)
+			if r.setting != "token_env" {
+				src = strings.Replace(r.src, env, "' "+env+" '", 1)
+			}
+			loadsKeeping(t, []string{writeYAML(t, t.TempDir(), "op.yaml", yamlDefaults+src+peerHeaders(`{ A: "${`+env+`}" }`))},
+				map[string]string{"A": "${" + env + "}"})
+			if !principalBearerEnvs.has(env) {
+				t.Error("the resolver did not register the name: the row does not reach it")
 			}
 		})
 	}
@@ -159,6 +229,41 @@ document_sources:
 	}
 	if EnvNameCredentialSafe(ownPrincipal) {
 		t.Error("the name may still be used as a credential source")
+	}
+}
+
+// So does one that names a gate's variable in any of the settings that refuse a
+// denied name, also when a later layer has given that gate another one.
+func TestLoad_ALateOwnSecretNameStopsNoConfig(t *testing.T) {
+	const old, older, live = "LOOMCYCLE_SCANTEST_OLD", "LOOMCYCLE_SCANTEST_OLDER", "LOOMCYCLE_SCANTEST_LIVE"
+	t.Setenv(old, gateSecret)
+	t.Setenv(live, gateSecret)
+	t.Setenv("LOOMCYCLE_SECRET_KEY", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
+	t.Setenv("LOOMCYCLE_PUBLIC_URL", "https://lc.example")
+	forgetOwnSecret(t, old, older, live)
+	dir := t.TempDir()
+	base := writeYAML(t, dir, "a.yaml", yamlDefaults+`
+auth:
+  gates:
+    gh: { `+strings.Replace(gateBases["oauth"], gateSecretEnv, old, 1)+` }
+    gh2: { `+strings.Replace(gateBases["oauth"], gateSecretEnv, older, 1)+` }
+    proxy: { `+strings.Replace(gateBases["hmac"], "LOOMCYCLE_GATE_PROXY_SECRET", old, 1)+` }
+mcp_servers:
+  local: { transport: stdio, command: /bin/true, pass_env: [`+older+`] }
+change_subscriptions:
+  feed: { callback_url: "https://hooks.example/cb", secret_env: `+old+` }
+document_sources:
+  wiki: { config: { base_url: "https://wiki.example", api_key_env: `+live+` } }
+`)
+	over := writeYAML(t, dir, "b.yaml", "auth: { gates: { gh: { client_secret_env: "+live+" }, gh2: { client_secret_env: "+live+" } } }\n")
+	cfg, err := Load(base, over)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, where := range []string{"change_subscriptions.feed: secret_env", "document_sources.wiki: config.api_key_env", "mcp_servers.local: pass_env"} {
+		if !warned(cfg, where, "own secrets") {
+			t.Errorf("no warning for %s in %q", where, cfg.Warnings)
+		}
 	}
 }
 

@@ -93,6 +93,12 @@ func validateMCPServers(c *Config) error {
 			if err := ValidatePassEnv(srv.PassEnv, credentialEnvs); err != nil {
 				return fmt.Errorf("mcp_servers.%s: %w", name, err)
 			}
+			for _, n := range srv.PassEnv {
+				if onlyScannedSecret(n) {
+					c.Warnings = append(c.Warnings, fmt.Sprintf("mcp_servers.%s: pass_env names %s, which a config layer declares as one of "+
+						"loomcycle's own secrets and a later layer replaces: the server gets it; take it out of pass_env", name, n))
+				}
+			}
 		}
 		switch srv.Transport {
 		case "stdio":
