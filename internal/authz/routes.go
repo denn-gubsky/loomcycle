@@ -673,6 +673,7 @@ var httpRoutes = []Route{
 	row("GET /v1/runs", ScopeRunsRead, true, q("read", "run", "*")),
 	row("GET /v1/walks", ScopeRunsRead, true, q("read", "run", "*")),
 	row("GET /v1/walks/stream", ScopeRunsRead, true, q("read", "run", "*")),
+	row("GET /v1/walks/{walk_id}/steps", ScopeRunsRead, true, q("read", "run", "*")),
 	row("POST /v1/runs", ScopeRunsCreate, true, q("run", "agent", "*")),
 	row("DELETE /v1/runs/{run_id}", ScopeRunsCreate, true, q("run", "agent", "*")),
 	row("GET /v1/runs/{run_id}", ScopeRunsRead, true, q("read", "run", "*")),

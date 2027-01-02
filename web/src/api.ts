@@ -726,6 +726,15 @@ export interface EventPayload {
   // "team_decision" sidecar — on a team walk's own run, one visit to a
   // decision state: the transition taken and the model's answer.
   team_decision?: { state: string; visit: number; edge: string; next: string; answer: unknown };
+  // "team_step" sidecar — on a team walk's own run, how one step ended.
+  team_step?: {
+    state: string;
+    outcome: "done" | "failed" | "cancelled" | "skipped";
+    edge?: string;
+    next?: string;
+    limit?: "state" | "transition";
+    error?: string;
+  };
   // "team_progress" sidecar — on a team walk's own run, the state it enters.
   team_progress?: {
     state: string;

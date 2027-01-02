@@ -1134,6 +1134,12 @@ const (
 	// own run at every state it works and at the end state it reaches.
 	EventTeamProgress EventType = "team_progress"
 
+	// EventTeamStep says how one step of a team walk ended: the state, the
+	// transition taken and where it led, or why it failed. Written to the walk's
+	// own run when the step is over. It holds no answer: that stays in the
+	// member's run, so removing the run removes it.
+	EventTeamStep EventType = "team_step"
+
 	// EventPromptSuggestion carries the message the runtime predicts the
 	// operator will type next (RFC IS), made while an interactive run is
 	// parked. It follows the awaiting_input it belongs to; a client shows it
@@ -1243,6 +1249,9 @@ type Event struct {
 	// TeamProgress carries the structured payload on EventTeamProgress. Nil
 	// otherwise.
 	TeamProgress *TeamProgressInfo `json:"team_progress,omitempty"`
+
+	// TeamStep carries the structured payload on EventTeamStep. Nil otherwise.
+	TeamStep *TeamStepInfo `json:"team_step,omitempty"`
 
 	// TurnCancelled carries the structured payload on EventTurnCancelled (an
 	// operator turn-cancel, RFC BH). Nil on all other event types.
@@ -1988,6 +1997,33 @@ type TeamTakes struct {
 	To       string `json:"to"`
 	Taken    int    `json:"taken"`
 	MaxTakes int    `json:"max_takes"`
+}
+
+// TeamStepInfo is the payload on EventTeamStep.
+type TeamStepInfo struct {
+	State string `json:"state"`
+	// Visit is the number a member run carries as its state_visit. 0 for a
+	// skipped step, whose handler did not run.
+	Visit int `json:"visit,omitempty"`
+	// Handler is the state's kind, and Agent its agent when it names one.
+	Handler string `json:"handler"`
+	Agent   string `json:"agent,omitempty"`
+	// Outcome is done, failed, cancelled, or skipped when the state's own
+	// limit was used up.
+	Outcome string `json:"outcome"`
+	// Edge is the transition taken and Next where the walk went. Next is empty
+	// where the walk ended, and both are for a failed or cancelled step.
+	Edge string `json:"edge,omitempty"`
+	Next string `json:"next,omitempty"`
+	// Limit is the used-up limit, "state" or "transition", that sent the walk
+	// to Next, or ended it when Next is empty.
+	Limit string `json:"limit,omitempty"`
+	// CancelledRun is the run whose cancel took the `cancelled` transition.
+	CancelledRun string `json:"cancelled_run,omitempty"`
+	// Error is why a failed step failed.
+	Error     string    `json:"error,omitempty"`
+	StartedAt time.Time `json:"started_at"`
+	EndedAt   time.Time `json:"ended_at"`
 }
 
 // TeamDecisionInfo is the payload on EventTeamDecision.

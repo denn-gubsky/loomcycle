@@ -127,6 +127,9 @@ export type EventType =
   // On a team walk's own run: the state it enters, which round that is and how
   // much of each loop limit is used (`AgentEvent.team_progress`).
   | "team_progress"
+  // On a team walk's own run: how one step ended, with the transition taken
+  // and where it led (`AgentEvent.team_step`).
+  | "team_step"
   // RFC BH: the operator stopped THIS turn (the run itself continues, and an
   // interactive run parks).
   | "turn_cancelled"
@@ -746,6 +749,33 @@ export interface TeamRunLimits {
   /** State id to its cap. */
   states?: Record<string, number>;
   transitions?: { from: string; on: string; max_takes: number }[];
+}
+
+/** How one step of a team walk ended (the `team_step` payload), recorded on
+ *  the walk's own run. It holds no answer: that is in the member's run, the
+ *  one whose `parent_context.state_visit` is `visit`. */
+export interface TeamStepInfo {
+  state: string;
+  /** Absent for a `skipped` step, whose handler did not run. */
+  visit?: number;
+  /** The state's kind: `agent`, `parallel`, `decision`, … */
+  handler: string;
+  agent?: string;
+  /** `skipped`: the state's own limit was used up. */
+  outcome: "done" | "failed" | "cancelled" | "skipped";
+  /** The transition taken; only for `done`. */
+  edge?: string;
+  /** Where the walk went; absent where it ended. */
+  next?: string;
+  /** The used-up limit that sent the walk to `next`, or ended it. */
+  limit?: "state" | "transition";
+  /** The run whose cancel took the `cancelled` transition. */
+  cancelled_run?: string;
+  /** Why a `failed` step failed. */
+  error?: string;
+  /** RFC 3339, UTC. */
+  started_at: string;
+  ended_at: string;
 }
 
 /** One visit of a team walk to a `decision` state (the `team_decision`
@@ -1547,6 +1577,8 @@ export interface AgentEvent {
   team_decision?: TeamDecisionInfo;
   /** Payload on `event: team_progress`, on the WALK's run. */
   team_progress?: TeamProgressInfo;
+  /** Payload on `event: team_step`, on the WALK's run. */
+  team_step?: TeamStepInfo;
   /** Set on `event: override` frames — what the operator changed, and from
    *  what to what. */
   override?: OverrideInfo;

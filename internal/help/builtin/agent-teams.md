@@ -130,6 +130,12 @@ research, …).
   also shows them colleagues' walks with that label, in the listing, in run
   reads and on the stream, as rows marked `content: "withheld"`: no result, spec, draft, error or
   held answer, and no right to act on the run.
+- **What happened at each step.** `GET /v1/walks/{walk_id}/steps` lists a walk's
+  steps in the order they ended, while it runs and after: the state, its
+  `outcome` (`done`, `failed`, `cancelled`, `skipped`), the transition taken,
+  where it led, and the runs it started with their answers. Each step is also a
+  `team_step` event on the walk's run, without answers. `recorded: "none"` is a
+  walk from a server that kept no steps.
 - **What a walk cost.** `"parent_context": {"function_key": "app:project:alpha"}`
   on `op=run` books the whole walk under that key: every model call in it, a
   member's sub-agents included. Read it with `GET /v1/_usage?group_by=function_key`.
