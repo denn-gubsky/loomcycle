@@ -193,6 +193,17 @@ func TestTeamDefTool_Run_ARefusedModeRunsNothing(t *testing.T) {
 	}
 }
 
+func TestTeamDefTool_Run_UnknownAdmissionIsRefused(t *testing.T) {
+	tool, ctx, _, spawned, done := breakFixture(t)
+	defer done()
+	tool.WalkRun = (&walkRunRecorder{}).open
+
+	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"run","name":"triage","input":"x","admission":"later"}`))
+	if !res.IsError || !strings.Contains(res.Text, "unknown admission") || *spawned != 0 {
+		t.Fatalf("admission later = (error %v, spawned %d) %s, want it refused", res.IsError, *spawned, res.Text)
+	}
+}
+
 // TestTeamDefTool_Run_FinishCarriesTheWalkError: the run row must record WHY a
 // walk failed, or a failed detached walk is indistinguishable from one still
 // going.

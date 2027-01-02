@@ -24,13 +24,14 @@ func TestCapacity_DefaultsYAMLAndRefusals(t *testing.T) {
 		}
 	}
 	for yaml, key := range map[string]string{
-		"concurrency: { max_parked_runs: -1 }":          "concurrency.max_parked_runs",
-		"mcp: { max_connections_per_server: -1 }":       "mcp.max_connections_per_server",
-		"mcp: { max_conections_per_server: 8 }":         "max_conections_per_server",
-		"storage: { sqlmem_max_scope_pools: -1 }":       "storage.sqlmem_max_scope_pools",
-		"storage: { sqlmem_max_connections: 1 }":        "storage.sqlmem_max_connections",
-		"storage: { sqlmem_connections_per_scope: -1 }": "storage.sqlmem_connections_per_scope",
-		"outbound_webhooks: { concurrency: -1 }":        "concurrency",
+		"concurrency: { max_parked_runs: -1 }":            "concurrency.max_parked_runs",
+		"concurrency: { max_queued_walks_per_group: -1 }": "concurrency.max_queued_walks_per_group",
+		"mcp: { max_connections_per_server: -1 }":         "mcp.max_connections_per_server",
+		"mcp: { max_conections_per_server: 8 }":           "max_conections_per_server",
+		"storage: { sqlmem_max_scope_pools: -1 }":         "storage.sqlmem_max_scope_pools",
+		"storage: { sqlmem_max_connections: 1 }":          "storage.sqlmem_max_connections",
+		"storage: { sqlmem_connections_per_scope: -1 }":   "storage.sqlmem_connections_per_scope",
+		"outbound_webhooks: { concurrency: -1 }":          "concurrency",
 	} {
 		if _, err := loadYAMLString(t, minimalQueueYAML+yaml+"\n"); err == nil || !strings.Contains(err.Error(), key) {
 			t.Errorf("%q: err = %v, want a refusal naming %s", yaml, err, key)

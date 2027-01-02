@@ -482,6 +482,21 @@ func (s *Server) dispatchSubstrateCtxGuarded(
 		return
 	}
 
+	// A start its walk group refused (RFC JR): the group's state, not a tool
+	// failure. 429 for no room now, as a refused run start is.
+	if code := builtin.WalkRefusalCode(result.Text); result.IsError && code != "" {
+		env := map[string]any{}
+		_ = json.Unmarshal([]byte(result.Text), &env)
+		env["tool"] = toolName
+		addErrorInfo(env, result.Text, result.ErrorInfo)
+		status := http.StatusTooManyRequests
+		if code == builtin.WalkGroupNotFoundCode {
+			status = http.StatusConflict
+		}
+		writeJSON(w, status, env)
+		return
+	}
+
 	// A change refused because its audit record could not be written is
 	// the store being unavailable, not the caller's mistake. The tool's own
 	// text goes out: only it knows what was done all the same (a revoked grant).

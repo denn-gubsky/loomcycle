@@ -488,8 +488,30 @@ func (s *Server) RestartQueuedRuns(ctx context.Context, bootedAt time.Time) (res
 	if err != nil {
 		return 0, 0, err
 	}
+	rows, lost := s.withoutWalks(ctx, rows)
 	restarted, failedIDs, _ := s.queueAgain(ctx, rows) // a held run is logged and audited; it waits for the next restart
-	return restarted, len(failedIDs), nil
+	return restarted, len(failedIDs) + lost, nil
+}
+
+// withoutWalks leaves out the walks waiting in a walk group (RFC JR): those
+// stored with their request are the group's queue's to start, and one that was
+// waited for on this server is lost with its caller, which lost counts.
+func (s *Server) withoutWalks(ctx context.Context, rows []store.QueuedRun) (rest []store.QueuedRun, lost int) {
+	for _, q := range rows {
+		if store.WalkTeam(q.Run.AgentID) == "" {
+			rest = append(rest, q)
+			continue
+		}
+		place, ok, err := s.store.WalkPlaceGet(ctx, q.Run.ID)
+		if err != nil {
+			slog.Warn("queue: restart: a waiting walk stays queued", "run_id", q.Run.ID, "err", err)
+			continue
+		}
+		if (!ok || place.Waited) && s.endQueuedWalk(ctx, q.Run, store.RunFailed, stopReasonQueueLost, queueLostMsg) {
+			lost++
+		}
+	}
+	return rest, lost
 }
 
 // requeueRestoredRuns queues again the queued runs a snapshot restore just
@@ -513,7 +535,13 @@ func (s *Server) requeueRestoredRuns(ctx context.Context, ids []string) (requeue
 			restored = append(restored, q)
 		}
 	}
-	requeued, failed, held := s.queueAgain(ctx, restored)
+	rest, lost := s.withoutWalks(ctx, restored)
+	requeued, failed, held := s.queueAgain(ctx, rest)
+	requeued += len(restored) - len(rest) - lost
+	if lost > 0 {
+		warnings = append(warnings, fmt.Sprintf("queued_runs: %d waiting team walks had no stored request and were ended", lost))
+	}
+	s.walkQueue.kick()
 	for _, f := range failed {
 		warnings = append(warnings, fmt.Sprintf("queued_run %s: not queued again and failed: %s", f[0], f[1]))
 	}

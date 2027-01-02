@@ -441,6 +441,9 @@ var httpRoutes = []Route{
 	row("GET /v1/_library/mcp-servers", ScopeTenant, false, q("read", "def", "mcpserver/*")),
 	row("GET /v1/_library/skills", ScopeTenant, false, q("read", "skill", "*")),
 	row("DELETE /v1/_limits", ScopeTenant, false, q("manage", "runtime", "limits")),
+	row("DELETE /v1/_walk_groups", ScopeTenant, false, q("manage", "runtime", "limits")),
+	row("GET /v1/_walk_groups", ScopeTenant, false, q("read", "runtime", "limits")),
+	row("PUT /v1/_walk_groups", ScopeTenant, false, q("manage", "runtime", "limits")),
 	row("GET /v1/_limits", ScopeTenant, false, q("read", "runtime", "limits")),
 	row("PUT /v1/_limits", ScopeTenant, false, q("manage", "runtime", "limits")),
 	// The raw model endpoint: llm:gateway, which a non-isolated member is

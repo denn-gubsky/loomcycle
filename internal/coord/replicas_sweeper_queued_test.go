@@ -105,3 +105,27 @@ func TestReplicasSweeper_QueuedRunsOfADeadReplicaReturnNoRunSlot(t *testing.T) {
 		t.Errorf("quota = %d, want 1 (only the running run's slot is returned)", quotaCount)
 	}
 }
+
+// A walk that waited in its group on the dead replica ends as one the queue
+// lost, which is what its starter is told to look for.
+func TestReplicasSweeper_EndsADeadReplicasWaitingWalkAsQueueLost(t *testing.T) {
+	pool := freshUserQuotasPool(t, pgDSNFromEnv(t))
+	sessionID := seedSession(t, pool)
+	replicaID := testReplicaID(t, "test-rs-walk-")
+	runID := "rw-" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "-")
+	seedStaleReplica(t, pool, replicaID)
+	seedQueuedRun(t, pool, runID, sessionID, replicaID, "u-walk")
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO walk_places (run_id, tenant_id, group_name, waited) VALUES ($1, '', 'g', true)`, runID); err != nil {
+		t.Fatalf("seed place: %v", err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM walk_places WHERE run_id = $1`, runID) })
+
+	sw := NewReplicasSweeper(pool, ReplicasSweeperConfig{StaleAfter: 60 * time.Second})
+	if _, err := sw.sweepOnce(context.Background()); err != nil {
+		t.Fatalf("sweepOnce: %v", err)
+	}
+	if got := readSweptQueuedRow(t, pool, runID); got.status != "failed" || got.stopReason != "queue_lost" {
+		t.Errorf("waiting walk = %s %q, want failed queue_lost", got.status, got.stopReason)
+	}
+}

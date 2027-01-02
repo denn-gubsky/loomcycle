@@ -32,6 +32,11 @@ It has three modes:
 - `def_id` — run one version of a team instead of its active one.
 - `input` — the task the entry state works on. Checked against the team's
   input form, if it has one.
+- `admission` — what to do when the team's walk group already runs as many
+  walks as it may. `wait` (default): the walk is queued and starts when its
+  turn comes; waiting for an answer, you wait for that too. `reject`: refused
+  with `walk_limit`, nothing is queued. Says nothing for a team with no
+  `walk_limit`.
 - `vars` — values for variables the team declares, name → text. A name the
   team does not declare is refused before anything runs.
 - `mode` — `poll` or `detach`; omit to wait.
@@ -88,6 +93,13 @@ or cap question, or a member held for review — shows it as `held`.
 
 Detach mode: `{name, def_id, run_id, status: "running"}`.
 
+A walk that has to wait for a place in its walk group answers `"queued"`
+instead of `"running"`, with `queue_position`: 1 is the next to start.
+
+A `board_chunk_id` that another walk of the same group is already on starts
+nothing: `{name, run_id, status, deduplicated: true}` names that walk, whose
+team may be another one. `run_id` is left out when you may not read it.
+
 A key a walk already holds: `{name, def_id, run_id, status, deduplicated:
 true}` for that walk, at once and in either mode, with `final_state` and
 `final_output` once it has ended. No `steps`.
@@ -99,6 +111,12 @@ true}` for that walk, at once and in either mode, with `final_state` and
   that form, or leave it out.
 - `run: idempotency_key does not apply to ...` — a board-bound walk and a
   poll-mode walk take no key.
+- `walk_limit` — the team's walk group runs as many walks as it may and you
+  sent `admission: "reject"`.
+- `walk_queue_full` — the group has as many walks waiting as it may hold. Try
+  again later.
+- `walk_group_not_found` — the team names a walk group its tenant does not
+  have. An operator creates it.
 - `run: unknown mode ...` — `mode` is `poll` or `detach`, or omitted.
 - `mode "poll" is not available in this run` — poll mode needs an agent's run
   to be a child of; from outside one, wait or detach.

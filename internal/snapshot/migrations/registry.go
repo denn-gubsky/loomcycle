@@ -33,6 +33,7 @@ const CurrentVersion = "1.0"
 const (
 	SectionUsers                  = "users"
 	SectionTokenLimits            = "token_limits"
+	SectionWalkGroups             = "walk_groups"
 	SectionACL                    = "acl"
 	SectionOAuthCredentials       = "oauth_credentials"
 	SectionTenantTelemetry        = "tenant_telemetry"
@@ -132,6 +133,7 @@ func (e *ErrUnknownSectionVersion) Error() string {
 var registry = map[string]map[string]Migrator{
 	SectionUsers:                  {"1.0": identityMigrator},
 	SectionTokenLimits:            {"1.0": identityMigrator},
+	SectionWalkGroups:             {"1.0": identityMigrator},
 	SectionACL:                    {"1.0": identityMigrator},
 	SectionOAuthCredentials:       {"1.0": identityMigrator},
 	SectionTenantTelemetry:        {"1.0": identityMigrator},
