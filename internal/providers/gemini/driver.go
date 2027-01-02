@@ -847,6 +847,8 @@ func (d *Driver) fetchModels(ctx context.Context) ([]string, error) {
 //     - Strip the keys Gemini doesn't accept on each node:
 //     `additionalProperties`, `$schema`, `$id`, `$defs`,
 //     `definitions`.
+//  3. Put each `const` and `enum` in the one form Gemini has for
+//     them (geminiValues).
 //
 // Best-effort: on parse failure (malformed schema), returns the
 // original bytes so Gemini surfaces a clear 400 rather than the
@@ -863,7 +865,12 @@ func sanitizeGeminiSchema(raw json.RawMessage) json.RawMessage {
 		return raw
 	}
 	defs := collectGeminiDefs(parsed)
-	parsed = transformGeminiSchema(parsed, defs, map[string]bool{})
+	budget := maxGeminiSchemaCost
+	parsed = transformGeminiSchema(parsed, defs, map[string]bool{}, &budget)
+	if budget < 0 {
+		return raw // too large once inlined; Gemini refuses it with a clear 400
+	}
+	geminiValues(parsed)
 	out, err := json.Marshal(parsed)
 	if err != nil {
 		return raw
@@ -907,13 +914,23 @@ func collectGeminiDefsInto(node any, defs map[string]any) {
 	}
 }
 
+// maxGeminiSchemaCost bounds what is visited and copied for one schema
+// (schemaunion.Cost), and so the size of what is sent. Definitions
+// that each refer twice to the next double at every step, and the schema can
+// come from a tenant's own MCP server. Real tools stay far below it.
+const maxGeminiSchemaCost = 200_000
+
 // transformGeminiSchema is the workhorse: per-node, it inlines
 // `$ref`, collapses combinators, strips unsupported keys, then
 // recurses. `visited` carries the set of ref strings currently
 // being inlined on this path — entering a ref already in the set
 // breaks the cycle by emitting `{}` rather than recursing
-// forever.
-func transformGeminiSchema(node any, defs map[string]any, visited map[string]bool) any {
+// forever. `budget` is what may still be read: once it is
+// below zero the result is incomplete and must not be used.
+func transformGeminiSchema(node any, defs map[string]any, visited map[string]bool, budget *int) any {
+	if *budget -= schemaunion.Cost(node); *budget < 0 {
+		return map[string]any{}
+	}
 	switch n := node.(type) {
 	case map[string]any:
 		// $ref takes precedence — replace the whole node.
@@ -925,12 +942,12 @@ func transformGeminiSchema(node any, defs map[string]any, visited map[string]boo
 			if !found {
 				return map[string]any{}
 			}
-			next := make(map[string]bool, len(visited)+1)
-			for k, v := range visited {
-				next[k] = v
+			if schemaunion.Spend(def, budget); *budget < 0 {
+				return map[string]any{}
 			}
-			next[ref] = true
-			return transformGeminiSchema(deepCopyJSON(def), defs, next)
+			visited[ref] = true
+			defer delete(visited, ref)
+			return transformGeminiSchema(deepCopyJSON(def), defs, visited, budget)
 		}
 		// Strip top-level def blocks + unsupported keys.
 		delete(n, "$defs")
@@ -955,14 +972,18 @@ func transformGeminiSchema(node any, defs map[string]any, visited map[string]boo
 			if variants, ok := n[key].([]any); ok {
 				var parts []map[string]any
 				for _, v := range variants {
-					if sub, ok := transformGeminiSchema(v, defs, visited).(map[string]any); ok {
+					if sub, ok := transformGeminiSchema(v, defs, visited, budget).(map[string]any); ok {
 						parts = append(parts, sub)
 					}
 				}
 				if key != "allOf" {
-					parts = []map[string]any{foldGeminiUnion(n, parts)}
+					parts = []map[string]any{schemaunion.Fold(n, parts, mergeGeminiSchemaInto, geminiTypesConflict)}
 				}
 				for _, part := range parts {
+					// The merge reads again what is required so far.
+					if schemaunion.Spend(n["required"], budget); *budget < 0 {
+						break
+					}
 					mergeGeminiSchemaInto(n, part)
 				}
 				delete(n, key)
@@ -970,31 +991,42 @@ func transformGeminiSchema(node any, defs map[string]any, visited map[string]boo
 		}
 		// Recurse into remaining children.
 		for k, v := range n {
-			n[k] = transformGeminiSchema(v, defs, visited)
+			n[k] = transformGeminiSchema(v, defs, visited, budget)
 		}
 		return n
 	case []any:
 		for i := range n {
-			n[i] = transformGeminiSchema(n[i], defs, visited)
+			n[i] = transformGeminiSchema(n[i], defs, visited, budget)
 		}
 		return n
 	}
 	return node
 }
 
-// foldGeminiUnion is schemaunion.Fold, with the enums of the result put in the
-// form Gemini takes: of strings, on a schema whose type says so. Any other enum
-// is a 400 for the whole call, so it is left out and the type alone remains.
-func foldGeminiUnion(parent map[string]any, variants []map[string]any) map[string]any {
-	out := schemaunion.Fold(parent, variants, mergeGeminiSchemaInto, geminiTypesConflict)
-	stringEnum(out)
-	props, _ := out["properties"].(map[string]any)
-	for _, p := range props {
-		if schema, ok := p.(map[string]any); ok {
-			stringEnum(schema)
-		}
+// geminiValues rewrites the values each schema allows into what Gemini's Schema
+// has for them: an enum of strings, on a schema whose type says so. It has no
+// const, and a field it does not have, like an enum of anything else, is a 400
+// for the whole call. A string const becomes an enum of one value; any other
+// const or enum is left out, and the type alone remains.
+//
+// It runs on the finished tree, after the unions are folded: the fold needs the
+// values of every variant, also those that cannot be sent. It goes only where a
+// schema can be, so a property named "const" or a default that holds one stays.
+func geminiValues(node any) {
+	schema, ok := node.(map[string]any)
+	if !ok {
+		return
 	}
-	return out
+	if c, ok := schema["const"]; ok {
+		delete(schema, "const")
+		schema["enum"] = []any{c}
+	}
+	stringEnum(schema)
+	props, _ := schema["properties"].(map[string]any)
+	for _, p := range props {
+		geminiValues(p)
+	}
+	geminiValues(schema["items"])
 }
 
 func stringEnum(schema map[string]any) {
@@ -1017,7 +1049,7 @@ func stringEnum(schema map[string]any) {
 // existing keys on `dst` win (so parent constraints aren't
 // silently overwritten by a variant). `properties` maps are
 // merged key-by-key; `required` slices are union-ed. That is the
-// meaning of allOf; a union goes through foldGeminiUnion first.
+// meaning of allOf; a union goes through schemaunion.Fold first.
 //
 // Type-conflict defense: if `dst` and `src` declare different
 // `type` values (e.g. `object` vs `array`), only non-structural

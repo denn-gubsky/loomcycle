@@ -442,6 +442,34 @@ func TestProbe_PropagatesError(t *testing.T) {
 	}
 }
 
+// doublingRefs is a schema whose 40 definitions each refer twice to the next:
+// small to send, 2^40 schemas once inlined.
+func doublingRefs() string {
+	var b strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&b, `"D%d":{"type":"object","properties":{"a":{"$ref":"#/$defs/D%d"},"b":{"$ref":"#/$defs/D%d"}}},`, i, i+1, i+1)
+	}
+	return `{"type":"object","properties":{"x":{"$ref":"#/$defs/D0"}},"$defs":{` + b.String() + `"D40":{"type":"object"}}}`
+}
+
+// wideRefs refers 50,000 times to one definition of 100,000 values, which is
+// copied each time though nothing of it is used.
+func wideRefs() string {
+	wide := `"w":[` + strings.Repeat(`0,`, 100_000) + `0]`
+	refs := strings.Repeat(`{"$ref":"#/$defs/W"},`, 50_000)
+	return `{"type":"object","anyOf":[` + refs + `{}],"$defs":{"W":{"$ref":"#/$defs/None",` + wide + `}}}`
+}
+
+// longRefs refers 10,000 times to one definition with a text of 20 KB: 200 MB
+// once inlined.
+func longRefs() string {
+	var b strings.Builder
+	for i := range 10_000 {
+		fmt.Fprintf(&b, `"p%d":{"$ref":"#/$defs/L"},`, i)
+	}
+	return `{"type":"object","properties":{` + b.String() + `"q":{}},"$defs":{"L":{"type":"string","description":"` + strings.Repeat("x", 20_000) + `"}}}`
+}
+
 // Gemini's function_declarations.parameters is a subset of OpenAPI: a JSON
 // Schema keyword outside it is a 400 INVALID_ARGUMENT for the whole call, where
 // every other provider accepts it silently.
@@ -522,13 +550,32 @@ func TestSanitizeGeminiSchema_RewritesWhatGeminiRefuses(t *testing.T) {
 		{"a variant of another type adds none of its structure",
 			`{"oneOf":[{"type":"object","properties":{"f":{"type":"string"}},"required":["f"]},{"type":"array","items":{"type":"string"}}]}`,
 			`{"properties":{"f":{"type":"string"}},"required":["f"],"type":"object"}`},
+		// Gemini's Schema has no const, and its enum is of strings only.
+		{"a string const is an enum of one value, at every depth",
+			`{"type":"object","properties":{"v":{"const":"1"},"list":{"type":"array","items":{"type":"string","const":"x"}}}}`,
+			`{"properties":{"list":{"items":{"enum":["x"],"type":"string"},"type":"array"},"v":{"enum":["1"],"type":"string"}},"type":"object"}`},
+		{"a const or enum of other values leaves the type",
+			`{"type":"object","properties":{"ok":{"type":"boolean","const":true},"n":{"type":"integer","enum":[1,2]}}}`,
+			`{"properties":{"n":{"type":"integer"},"ok":{"type":"boolean"}},"type":"object"}`},
+		{"a property named const, and a default that holds one, are not the keyword",
+			`{"type":"object","properties":{"const":{"type":"string"},"o":{"type":"object","default":{"const":1}}}}`,
+			`{"properties":{"const":{"type":"string"},"o":{"default":{"const":1},"type":"object"}},"type":"object"}`},
+		{"an object the variants declare with other fields has the fields of all",
+			`{"anyOf":[
+			  {"type":"object","properties":{"p":{"type":"object","properties":{"ok":{"type":"boolean","const":true},"a":{"type":"string"}},"required":["ok","a"]}}},
+			  {"type":"object","properties":{"p":{"type":"object","properties":{"ok":{"type":"boolean","const":false},"b":{"type":"string"}},"required":["ok","b"]}}}]}`,
+			`{"properties":{"p":{"properties":{"a":{"type":"string"},"b":{"type":"string"},"ok":{"type":"boolean"}},"required":["ok"],"type":"object"}},"type":"object"}`},
+		// A tenant's MCP server could hold the runtime with one tool otherwise.
+		{"what grows without end when inlined passes as it is", doublingRefs(), doublingRefs()},
+		{"so does a wide definition used many times", wideRefs(), wideRefs()},
+		{"so does a long text used many times", longRefs(), longRefs()},
 		// Gemini then answers with a clear 400; the driver does not hide it.
 		{"what is not JSON passes as it is", `not json`, `not json`},
 		{"so does an empty schema", ``, ``},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := string(sanitizeGeminiSchema(json.RawMessage(c.in))); got != c.want {
-				t.Errorf("got  %s\nwant %s", got, c.want)
+				t.Errorf("got  %.2000s\nwant %.2000s", got, c.want)
 			}
 		})
 	}
