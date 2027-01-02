@@ -22,8 +22,6 @@ import (
 
 // The bounds of one page of a walk's steps (RFC JT).
 const (
-	defaultWalkStepsPage = 50
-	maxWalkStepsPage     = 200
 	// maxStepText cuts one answer or error, and a page ends with the step at
 	// which its texts reach maxStepsPageText.
 	maxStepText      = 16 << 10
@@ -153,6 +151,25 @@ func (s *Server) walkSteps(ctx context.Context, walkID string, limit int, cursor
 		}
 	}
 	return out, nil
+}
+
+// ListWalkSteps is the connector side of GET /v1/walks/{walk_id}/steps (MCP
+// list_walk_steps and the gRPC ListWalkSteps), through the same walkSteps.
+func (s *Server) ListWalkSteps(ctx context.Context, walkID string, limit int, cursor string) (connector.WalkSteps, error) {
+	if limit == 0 {
+		limit = connector.DefaultWalkStepsPage
+	}
+	if limit < 1 || limit > connector.MaxWalkStepsPage {
+		return connector.WalkSteps{}, fmt.Errorf("%w: limit must be 1..%d", connector.ErrInvalidWalkSteps, connector.MaxWalkStepsPage)
+	}
+	if s.store == nil {
+		return connector.WalkSteps{}, &store.ErrNotFound{Kind: "run", ID: walkID}
+	}
+	out, err := s.walkSteps(ctx, walkID, limit, cursor)
+	if errors.Is(err, errWalkIDInvalid) || errors.Is(err, errStepCursorInvalid) {
+		return connector.WalkSteps{}, fmt.Errorf("%w: %w", connector.ErrInvalidWalkSteps, err)
+	}
+	return out, err
 }
 
 // readWalkSteps reads every step of the walk and says how complete the record
@@ -416,11 +433,11 @@ func cutStepText(text string) (string, bool) {
 // step of a team walk, in the order the steps ended, while it runs and after.
 // ?limit= (1..200, default 50), ?cursor= (the previous page's next_cursor).
 func (s *Server) handleWalkSteps(w http.ResponseWriter, r *http.Request) {
-	walkID, limit := r.PathValue("walk_id"), defaultWalkStepsPage
+	walkID, limit := r.PathValue("walk_id"), connector.DefaultWalkStepsPage
 	if v := r.URL.Query().Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > maxWalkStepsPage {
-			writeJSONError(w, http.StatusBadRequest, "invalid_limit", fmt.Sprintf("limit must be an integer 1..%d", maxWalkStepsPage))
+		if err != nil || n < 1 || n > connector.MaxWalkStepsPage {
+			writeJSONError(w, http.StatusBadRequest, "invalid_limit", fmt.Sprintf("limit must be an integer 1..%d", connector.MaxWalkStepsPage))
 			return
 		}
 		limit = n

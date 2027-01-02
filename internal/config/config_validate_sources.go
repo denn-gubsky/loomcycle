@@ -68,7 +68,10 @@ func validateChangeSubscriptions(c *Config) error {
 		if u, uerr := url.Parse(sub.CallbackURL); uerr != nil || (u.Scheme != "http" && u.Scheme != "https") {
 			return fmt.Errorf("change_subscriptions.%s: callback_url %q must be an http(s) URL", sname, sub.CallbackURL)
 		}
-		if sub.SecretEnv != "" && !EnvNameCredentialSafe(sub.SecretEnv) {
+		if onlyForwardAuthSecret(sub.SecretEnv) {
+			c.Warnings = append(c.Warnings, fmt.Sprintf("change_subscriptions.%s: secret_env names the secret of a forward-auth-hmac gate, "+
+				"which signs nothing else: the subscription is not delivered until it names a variable of its own", sname))
+		} else if sub.SecretEnv != "" && !EnvNameCredentialSafe(sub.SecretEnv) {
 			return fmt.Errorf("change_subscriptions.%s: secret_env %q is not an allowed credential env var "+
 				"(must be LOOMCYCLE_-prefixed or a known third-party key, and not an infra secret)", sname, sub.SecretEnv)
 		}
@@ -123,7 +126,10 @@ func validateDocumentSources(c *Config) error {
 		if u, uerr := url.Parse(ds.Config.BaseURL); uerr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return fmt.Errorf("document_sources.%s: config.base_url %q must be an http(s) URL with a host", dname, ds.Config.BaseURL)
 		}
-		if ds.Config.APIKeyEnv != "" && !EnvNameCredentialSafe(ds.Config.APIKeyEnv) {
+		if onlyForwardAuthSecret(ds.Config.APIKeyEnv) {
+			c.Warnings = append(c.Warnings, fmt.Sprintf("document_sources.%s: config.api_key_env names the secret of a forward-auth-hmac gate "+
+				"and is never sent to a server: the source does not work until it names a variable of its own", dname))
+		} else if ds.Config.APIKeyEnv != "" && !EnvNameCredentialSafe(ds.Config.APIKeyEnv) {
 			return fmt.Errorf("document_sources.%s: config.api_key_env %q is not an allowed credential env var "+
 				"(must be LOOMCYCLE_-prefixed or a known third-party key, and not an infra secret)", dname, ds.Config.APIKeyEnv)
 		}

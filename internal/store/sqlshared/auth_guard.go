@@ -340,6 +340,14 @@ func insertAuthAlarm(ctx context.Context, q Querier, a store.AuthAlarmRow) error
 	return err
 }
 
+// AuthAlarmRaise implements store.AuthGuardStore.
+func AuthAlarmRaise(ctx context.Context, q Querier, alarm store.AuthAlarmRow) error {
+	if err := insertAuthAlarm(ctx, q, alarm); err != nil {
+		return fmt.Errorf("auth alarm raise: %w", err)
+	}
+	return nil
+}
+
 // AuthAlarmList implements store.AuthGuardStore.
 func AuthAlarmList(ctx context.Context, q Querier, limit int) ([]store.AuthAlarmRow, error) {
 	out, err := authGuardRows(ctx, q, scanAuthAlarm, `SELECT `+authAlarmCols+` FROM auth_guard_alarms
@@ -370,11 +378,11 @@ func AuthAlarmMailClaim(ctx context.Context, q Querier, mailID string, c store.A
 	out, err := authGuardRows(ctx, q, scanAuthAlarm, `UPDATE auth_guard_alarms SET mail_state = ?, mail_id = ?, mail_at = ?, mail_error = ''
 		WHERE ((mail_state = ? AND created_at <= ?) OR (mail_state = ? AND mail_at <= ?)) AND created_at > ?
 		AND (SELECT COUNT(DISTINCT m.mail_id) FROM auth_guard_alarms m WHERE m.mail_id <> '' AND m.mail_at > ?)
-			< CASE WHEN kind = ? THEN CAST(? AS INTEGER) ELSE CAST(? AS INTEGER) END
+			< CASE WHEN kind IN (?, ?) THEN CAST(? AS INTEGER) ELSE CAST(? AS INTEGER) END
 		RETURNING `+authAlarmCols,
 		store.AuthAlarmMailSending, mailID, d.TimeArg(c.Now), store.AuthAlarmMailPending, d.TimeArg(c.CreatedUntil),
 		store.AuthAlarmMailSending, d.TimeArg(c.StaleBefore), d.TimeArg(c.CreatedAfter), d.TimeArg(c.CountAfter),
-		store.AuthAlarmRealCredential, c.Max-c.ForAttacks, c.Max)
+		store.AuthAlarmRealCredential, store.AuthAlarmTeamWalkStopped, c.Max-c.ForAttacks, c.Max)
 	if err != nil {
 		return nil, fmt.Errorf("auth alarm mail claim: %w", err)
 	}

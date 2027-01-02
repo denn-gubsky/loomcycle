@@ -134,3 +134,32 @@ func TestScheduleDefTool_CredentialVariablesNeedTheOperatorsList(t *testing.T) {
 		t.Errorf("fork that drops the name: %s", res.Text)
 	}
 }
+
+// The secret a forward-auth-hmac gate verifies with is one of loomcycle's own:
+// a run gets no credential from it, although the operator's list names it.
+func TestBuildRunInput_AForwardAuthGatesSecretIsNoCredential(t *testing.T) {
+	const env = "LOOMCYCLE_SCHEDTEST_PROXY_SIGNER"
+	t.Setenv(env, strings.Repeat("s", 40))
+	t.Setenv("LOOMCYCLE_SECRET_KEY", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
+	t.Setenv("SCHEDULER_LISTED", "listed-value")
+	cfg, err := config.LoadLayers(config.Layer{Name: "op", Data: []byte(`
+defaults: { provider: anthropic, model: claude-sonnet-4-6 }
+auth:
+  gates:
+    proxy:
+      kind: header
+      preset: forward-auth-hmac
+      secret_env: ` + env + `
+      trusted_proxy_cidrs: [127.0.0.1]
+      identity_map: { tenant: acme }
+`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Env.SchedulerEnvAllowlist = []string{env, "SCHEDULER_LISTED"}
+	in := buildRunInput(scheduleDef{UserCredentialsFromEnv: map[string]string{"gate": env, "listed": "SCHEDULER_LISTED"}},
+		cfg.SchedulerCredentialEnvAllowlist(), nil)
+	if want := map[string]string{"listed": "listed-value"}; !maps.Equal(in.UserCredentials, want) {
+		t.Errorf("run has %d credentials, want only \"listed\"", len(in.UserCredentials))
+	}
+}

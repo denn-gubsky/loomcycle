@@ -88,7 +88,7 @@ var errSignatureMismatch = errors.New("signature_mismatch")
 // auto-allow (see buildRunInput) — it stays gated on the explicit allowlist.
 //
 // That is a yaml webhook's rule. Any other webhook is held to the narrower one
-// of config.CheckRuntimeWebhookSecretEnv before this (verificationSecrets).
+// of config.CheckRuntimeWebhookVerifies before this (verificationSecrets).
 //
 // getenv is injected (rather than calling os.Getenv directly) so tests can
 // drive the allowlist/unset/empty branches deterministically without
@@ -126,18 +126,6 @@ type CredentialResolver interface {
 	ResolveToCompare(ctx context.Context, tenantID, name string) (string, bool, error)
 }
 
-// envSecretName is the env var an auth block of kind hmac or bearer names its
-// secret by, "" for any other kind.
-func envSecretName(a config.WebhookAuth) string {
-	switch strings.ToLower(strings.TrimSpace(a.Kind)) {
-	case "", "hmac":
-		return a.SigningSecretEnv
-	case "bearer":
-		return a.BearerTokenEnv
-	}
-	return ""
-}
-
 // verificationSecrets resolves what a delivery is checked against: the
 // secret auth names, and while a stored secret is rotated, its previous one
 // too. Each is a secret — never logged.
@@ -153,11 +141,12 @@ func envSecretName(a config.WebhookAuth) string {
 func verificationSecrets(ctx context.Context, a config.WebhookAuth, static bool, tenant string, creds CredentialResolver, allowlist map[string]bool, getenv func(string) string, logger *slog.Logger) ([]string, error) {
 	if a.Secret == "" {
 		if !static {
-			if err := config.CheckRuntimeWebhookSecretEnv(a); err != nil {
+			if err := config.CheckRuntimeWebhookVerifies(a); err != nil {
 				return nil, &authError{verdict: verdictUnresolved, msg: err.Error()}
 			}
 		}
-		v, err := resolveSecret(envSecretName(a), allowlist, getenv)
+		_, envName := a.SecretEnv()
+		v, err := resolveSecret(envName, allowlist, getenv)
 		if err != nil {
 			return nil, err
 		}

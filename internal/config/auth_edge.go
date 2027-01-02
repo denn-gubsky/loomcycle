@@ -191,10 +191,16 @@ func resolveHeaderGate(c *Config, name string, g AuthGateConfig) (*AuthHeaderGat
 		if env == "" {
 			return nil, fmt.Errorf("%s: forward-auth-hmac needs the shared secret: secret_env: LOOMCYCLE_…", where)
 		}
-		if !ExpandEnvAllowed(env) || envNameDenied(env) {
+		// Not envNameDenied: that set holds this gate's own name from the
+		// config text on, and the gate would refuse itself.
+		if !ExpandEnvAllowed(env) || expandDenyNames[env] || principalBearerEnvs.has(env) {
 			return nil, fmt.Errorf("%s.secret_env: %q must be a LOOMCYCLE_*-prefixed (or allowlisted) name that is not one of "+
 				"loomcycle's own infrastructure secrets or a principal's bearer", where, env)
 		}
+		// A load already added it from the raw text
+		// (denyDeclaredPrincipalBearers); this covers a Config resolved
+		// without a load.
+		forwardAuthSecretEnvs.add(env)
 		h.SecretEnv = env
 	case "":
 		return nil, fmt.Errorf("%s: preset is required (cloudflare-access, aws-alb or forward-auth-hmac)", where)

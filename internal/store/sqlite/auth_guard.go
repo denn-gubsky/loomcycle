@@ -75,6 +75,10 @@ func (s *Store) AuthAlarmList(ctx context.Context, limit int) ([]store.AuthAlarm
 	return sqlshared.AuthAlarmList(ctx, s.shared(), limit)
 }
 
+func (s *Store) AuthAlarmRaise(ctx context.Context, alarm store.AuthAlarmRow) error {
+	return sqlshared.AuthAlarmRaise(ctx, s.shared(), alarm)
+}
+
 func (s *Store) AuthAlarmSeen(ctx context.Context, id, by string, at time.Time) (bool, error) {
 	return sqlshared.AuthAlarmSeen(ctx, s.shared(), id, by, at)
 }

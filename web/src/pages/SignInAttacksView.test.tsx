@@ -97,6 +97,14 @@ describe("SignInAttackBanner", () => {
     expect(attackNotice({ ...v, blocking: true })?.blocking).toBe(true);
     expect(attackNotice(v)?.attacks.map((a) => a.id)).toEqual(["atk_1"]);
   });
+
+  it("names a team whose message was stopped, and says nothing of sign-in", async () => {
+    view = { ...guard(), email: undefined, attacks: [], alarms: [{ id: "alm_3", kind: "team_walk_stopped", target: "team acme/wave, channel jobs", created_at: NOW }] };
+    await render(<SignInAttackBanner />);
+    expect(host.textContent).toContain("A team’s message was stopped.");
+    expect(host.textContent).toContain("team acme/wave, channel jobs");
+    expect(host.textContent).not.toContain("only observes");
+  });
 });
 
 describe("SignInAttacksView", () => {

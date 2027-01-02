@@ -177,7 +177,7 @@ func (m *Mailer) Test(ctx context.Context, srv alertmail.Server) (int, error) {
 }
 
 // compose writes one email about alarms. Nothing in it was written by whoever
-// attacks: only times, counts, configured names and addresses.
+// attacks: only times, counts, addresses and names of gates, teams and channels.
 func (m *Mailer) compose(ctx context.Context, st store.AuthGuardStore, alarms []store.AuthAlarmRow) (subject, body string) {
 	// Attacks first: only so many alarms are written out.
 	slices.SortFunc(alarms, func(a, b store.AuthAlarmRow) int {
@@ -224,6 +224,10 @@ func (m *Mailer) compose(ctx context.Context, st store.AuthGuardStore, alarms []
 				b.WriteString("Address: see the audit trail, auth_caught_source_real_credential\n")
 			}
 		}
+		if a.Kind == store.AuthAlarmTeamWalkStopped {
+			b.WriteString("Its walks over the same messages ran into their 24-hour limit three times, so the messages were acknowledged without a result. " +
+				"The audit trail names them: team_message_stopped\n")
+		}
 		if a.Kind == store.AuthAlarmAttackStarted {
 			var list []string
 			for _, c := range caught {
@@ -238,13 +242,15 @@ func (m *Mailer) compose(ctx context.Context, st store.AuthGuardStore, alarms []
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("The server only observes: it blocked nothing beyond its limit on one address.\n" +
-		"An admin sees everything it recorded at /v1/_authguard.\n")
+	if slices.ContainsFunc(alarms, func(a store.AuthAlarmRow) bool { return a.Kind != store.AuthAlarmTeamWalkStopped }) {
+		b.WriteString("The server only observes: it blocked nothing beyond its limit on one address.\n")
+	}
+	b.WriteString("An admin sees everything it recorded at /v1/_authguard.\n")
 	return subject, b.String()
 }
 
 func alarmRank(kind string) int {
-	return slices.Index([]string{store.AuthAlarmAttackStarted, store.AuthAlarmAttackEnded, store.AuthAlarmRealCredential}, kind)
+	return slices.Index([]string{store.AuthAlarmAttackStarted, store.AuthAlarmAttackEnded, store.AuthAlarmRealCredential, store.AuthAlarmTeamWalkStopped}, kind)
 }
 
 func alarmTitle(kind string) string {
@@ -255,6 +261,8 @@ func alarmTitle(kind string) string {
 		return "Attack on sign-in ended"
 	case store.AuthAlarmRealCredential:
 		return "A right secret came from a caught address"
+	case store.AuthAlarmTeamWalkStopped:
+		return "A team's message was stopped"
 	}
 	return "Sign-in alarm"
 }

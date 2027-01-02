@@ -5,10 +5,13 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"time"
 
 	a2aapi "github.com/denn-gubsky/loomcycle/internal/api/a2a"
 	lchttp "github.com/denn-gubsky/loomcycle/internal/api/http"
 	webhookapi "github.com/denn-gubsky/loomcycle/internal/api/webhook"
+	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -160,9 +163,40 @@ func (b *boot) mountWebhooks() {
 				slog.Warn("webhooks: " + warn)
 			}
 		}
+		warnUnverifiableWebhooks(context.Background(), storeIface, cfg)
 	} else {
 		slog.Warn("webhooks: disabled (no Store backend or no HTTP server)")
 	}
 
 	b.webhookReceiver = webhookReceiver
+}
+
+// The boot scan of stored webhooks reads one row for each stored webhook and
+// team, on every replica, so it is bounded in time and in lines.
+const (
+	unverifiableScanTimeout = 10 * time.Second
+	unverifiableScanLines   = 50
+)
+
+// warnUnverifiableWebhooks names each stored webhook, and each webhook of a
+// stored team, that cannot verify with the variable it names and so answers 503
+// to every delivery. It changes nothing, and a store error does not stop the
+// boot.
+func warnUnverifiableWebhooks(ctx context.Context, s lookup.UnverifiableStore, cfg *config.Config) {
+	ctx, cancel := context.WithTimeout(ctx, unverifiableScanTimeout)
+	defer cancel()
+	found, more, err := lookup.UnverifiableWebhooks(ctx, s, cfg, unverifiableScanLines)
+	for _, u := range found {
+		attrs := []any{"webhook", u.Name, "tenant", u.TenantID, "env", u.Env, "remedy", u.Remedy()}
+		if u.Team != "" {
+			attrs = append(attrs, "team", u.Team)
+		}
+		slog.Warn("webhooks: a stored webhook cannot verify with the variable it names; every delivery answers 503", attrs...)
+	}
+	if more > 0 {
+		slog.Warn("webhooks: more stored webhooks cannot verify with the variable they name", "more", more)
+	}
+	if err != nil {
+		slog.Error("webhooks: the scan for stored webhooks that cannot verify did not finish (continuing)", "err", err)
+	}
 }

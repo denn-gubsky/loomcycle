@@ -456,6 +456,13 @@ type Connector interface {
 	// NextCursor that goes on. A bad filter is ErrInvalidWalkFilter, a foreign
 	// cursor store.ErrInvalidRunCursor.
 	ListWalks(ctx context.Context, f WalkFilter) (WalkRuns, error)
+	// ListWalkSteps reads what happened at each step of one team walk, in the
+	// order the steps ended: the connector side of GET /v1/walks/{id}/steps.
+	// limit 0 = the default; cursor is "" or a previous page's NextCursor. A
+	// malformed argument is ErrInvalidWalkSteps, a walk the caller cannot read
+	// *store.ErrNotFound, as an unknown one is, and a page of a colleague's walk
+	// that cannot be recorded ErrAuditUnavailable.
+	ListWalkSteps(ctx context.Context, walkID string, limit int, cursor string) (WalkSteps, error)
 
 	// --- Agent management ---
 

@@ -103,6 +103,19 @@ func channelsSection() schemaPlan {
 			tenant_id    TEXT    NOT NULL DEFAULT '',
 			PRIMARY KEY (tenant_id, name)
 		)`,
+		// How often a subscribed team's walk over one message was ended by its
+		// time limit. Mirrors postgres migration 0210.
+		`CREATE TABLE IF NOT EXISTS team_walk_limit_hits (
+			tenant_id  TEXT    NOT NULL DEFAULT '',
+			channel    TEXT    NOT NULL,
+			scope      TEXT    NOT NULL,
+			team       TEXT    NOT NULL,
+			message_id TEXT    NOT NULL,
+			msg_cursor TEXT    NOT NULL,
+			hits       INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY (tenant_id, channel, scope, team, message_id)
+		)`,
 	}, fixups: []string{
 		// v0.8.6 data fixups (run after column adds + indexes are in place).
 		//   - Backfill visible_at on pre-v0.8.6 rows so the new (visible_at, id)

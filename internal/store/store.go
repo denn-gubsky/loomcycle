@@ -1988,6 +1988,7 @@ type Store interface {
 	UsageStore
 	TokenLimitStore
 	WalkGroupStore
+	TeamWalkLimitStore
 	RunVerdictStore
 	RetentionStore
 	UserStore
@@ -4110,7 +4111,8 @@ type ChannelStore interface {
 	// ChannelSweepExpired deletes every channel_messages row whose
 	// expires_at has passed. Returns the deleted row count for the
 	// sweeper's log line. Safe under concurrent sweepers; mirrors
-	// MemorySweep's shape.
+	// MemorySweep's shape. Also deletes the TeamWalkLimitStore counts whose
+	// message is gone.
 	ChannelSweepExpired(ctx context.Context) (int, error)
 
 	// ChannelPeek is the non-consuming read. Same args as Subscribe

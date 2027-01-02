@@ -76,6 +76,8 @@ const (
 //     queue is: a lockout (auth_login_locked), a replayed authorization
 //     code or refresh token (oauth_code_reuse, oauth_refresh_reuse), a
 //     session downgrade refused (auth_downgrade_refused);
+//   - a team's message given up on (team_message_stopped): work that was
+//     lost, at most a batch per walk of a day;
 //   - refused privileged attempts by an authenticated caller
 //     (auth_manage_refused, auth_gate_sync_refused): rare, and worth more
 //     than a count.

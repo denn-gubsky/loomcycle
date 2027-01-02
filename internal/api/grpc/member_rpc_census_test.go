@@ -36,6 +36,7 @@ var memberRPCs = map[string]string{
 	"CancelAgent":          "connector CancelRun: runOwnershipOK",
 	"ListUserAgents":       "OwnRowsOnly: another user's id lists nothing",
 	"ListWalkRuns":         "OwnedRowVisible on the walk and each run",
+	"ListWalkSteps":        "connector ListWalkSteps: walkaccess on the walk and each member",
 	"ListChildRuns":        "OwnedRowVisible on the parent and each run",
 	"StreamUserRunStates":  "OwnRowsOnly: another user's id is NotFound",
 	"PublishChannel":       "principalMayUseChannelScope: a member's user scope is its own subject",

@@ -125,6 +125,31 @@ func TestMailer_AFloodOfAlarmsDoesNotHideAnAttack(t *testing.T) {
 	}
 }
 
+// A stopped team message is emailed in every mode, and its email says nothing
+// of sign-in.
+func TestMailer_AStoppedTeamMessageIsEmailed(t *testing.T) {
+	f, ctx := newMailFixture(t), context.Background()
+	f.fixture.on = false
+	if err := f.TeamWalkStopped(ctx, "team acme/wave, channel jobs"); err != nil {
+		t.Fatal(err)
+	}
+	if !f.kicked() {
+		t.Fatal("the email was not asked for")
+	}
+	f.m.SendDue(ctx, 0)
+	if len(f.mails) != 1 {
+		t.Fatalf("%d emails, want 1", len(f.mails))
+	}
+	for _, want := range []string{"[loomcycle] A team's message was stopped\n", "team acme/wave, channel jobs", "24-hour limit", "team_message_stopped"} {
+		if !strings.Contains(f.mails[0], want) {
+			t.Errorf("no %q in:\n%s", want, f.mails[0])
+		}
+	}
+	if strings.Contains(f.mails[0], "blocked nothing") {
+		t.Errorf("the email speaks of sign-in:\n%s", f.mails[0])
+	}
+}
+
 func TestMailer_DoesNotRepeatWhatMayHaveArrived(t *testing.T) {
 	f, ctx := newMailFixture(t), context.Background()
 	f.fail, f.err = 99, alertmail.ErrUnconfirmed

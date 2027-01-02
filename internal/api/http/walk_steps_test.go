@@ -356,6 +356,83 @@ func TestWalkSteps_WhoReadsWhat(t *testing.T) {
 	}
 }
 
+// The connector's twin (MCP, gRPC) gives each reader what the route gives, and
+// refuses what it refuses: no transport has an access rule of its own.
+func TestConnectorListWalkSteps_AnswersEachReaderAsTheRouteDoes(t *testing.T) {
+	srv, mux := runReadServer(t)
+	sink := &captureSink{}
+	srv.SetTokenAudit(sink)
+	w := newRecordedWalk(t, srv, map[string]string{"project": "p_81"})
+	for visit := 1; visit <= 2; visit++ {
+		w.enter(visit)
+		m := w.run("writer", w.id, &store.ParentContext{WalkID: w.id, StateVisit: visit, Labels: map[string]string{"project": "p_81"}})
+		w.finish(m, store.RunCompleted, "SECRET answer")
+		if err := srv.store.RunVerdictPut(context.Background(), store.RunVerdict{RunID: m, Verdict: "approved", Round: 1, At: time.Unix(100, 0).UTC(), RuledBy: "reviewer-1", RuledByTenant: "acme"}); err != nil {
+			t.Fatal(err)
+		}
+		w.leave(visit, nil)
+	}
+	bob := func(rules ...authz.Rule) context.Context {
+		return auth.WithPrincipal(context.Background(), member("acme", "bob", memberBaselineSet(t, "acme", "bob", rules...)))
+	}
+	opener := bob(walkRule(authz.Allow, "open", "walk:project/p_81"))
+	for who, tc := range map[string]struct {
+		ctx                  context.Context
+		answer, by, recorded bool
+	}{
+		"starter":             {auth.WithPrincipal(context.Background(), member("acme", "alice", memberBaselineSet(t, "acme", "alice"))), true, true, false},
+		"operator":            {aliceCtx, true, true, false},
+		"colleague":           {bob(walkRead(authz.Allow, "walk:project/p_81")), false, false, false},
+		"colleague with open": {opener, true, false, true},
+	} {
+		_, want, body := getSteps(t, mux, tc.ctx, w.id, url.Values{"limit": {"1"}})
+		sink.mu.Lock()
+		sink.evs = nil
+		sink.mu.Unlock()
+		got, err := srv.ListWalkSteps(tc.ctx, w.id, 1, "")
+		if err != nil || got.NextCursor == "" || !sameJSON(t, got, want) {
+			t.Errorf("%s: connector answers %+v, %v; the route %s", who, got, err, body)
+			continue
+		}
+		b, _ := json.Marshal(got)
+		if strings.Contains(string(b), "SECRET") != tc.answer || strings.Contains(string(b), "reviewer-1") != tc.by || (len(sink.evs) == 1) != tc.recorded {
+			t.Errorf("%s reads %s (recorded %v), want answer %v, reviewer %v, record %v", who, b, sink.evs, tc.answer, tc.by, tc.recorded)
+		}
+		if next, err := srv.ListWalkSteps(tc.ctx, w.id, 0, got.NextCursor); err != nil || len(next.Steps) != 1 || next.Steps[0].Visit != 2 || next.NextCursor != "" {
+			t.Errorf("%s: the second page = %+v, %v", who, next, err)
+		}
+	}
+
+	var nf *store.ErrNotFound
+	for who, ctx := range map[string]context.Context{"no rule": bob(), "another tenant": principalCtx("evil", "op", auth.ScopeTenant)} {
+		if got, err := srv.ListWalkSteps(ctx, w.id, 0, ""); !errors.As(err, &nf) || len(got.Steps) > 0 {
+			t.Errorf("%s: %+v, %v, want not found", who, got, err)
+		}
+	}
+	srv.SetTokenAudit(failingSink{err: errors.New("audit store down")})
+	if got, err := srv.ListWalkSteps(opener, w.id, 0, ""); !errors.Is(err, connector.ErrAuditUnavailable) || len(got.Steps) > 0 {
+		t.Errorf("a page that cannot be recorded = %+v, %v", got, err)
+	}
+	for _, bad := range []struct {
+		id, cursor string
+		limit      int
+	}{{"bad id", "", 0}, {w.id, "step_x", 0}, {w.id, "", -1}, {w.id, "", 201}} {
+		if _, err := srv.ListWalkSteps(aliceCtx, bad.id, bad.limit, bad.cursor); !errors.Is(err, connector.ErrInvalidWalkSteps) {
+			t.Errorf("%+v: %v, want ErrInvalidWalkSteps", bad, err)
+		}
+	}
+}
+
+func sameJSON(t *testing.T, a, b any) bool {
+	t.Helper()
+	x, err1 := json.Marshal(a)
+	y, err2 := json.Marshal(b)
+	if err1 != nil || err2 != nil {
+		t.Fatal(err1, err2)
+	}
+	return string(x) == string(y)
+}
+
 // A step is recorded when the walk was cancelled under it, and its error is
 // masked.
 func TestWalkSteps_RecordSurvivesACancelAndIsMasked(t *testing.T) {

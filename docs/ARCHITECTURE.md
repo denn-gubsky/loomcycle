@@ -184,16 +184,17 @@ Further rules:
 
 A failed nightly run opens an issue labelled `nightly-ci`, or comments on the open one, with the failed jobs and the commits since the last green nightly run (`.github/workflows/nightly-report.yml`).
 
-**How the race suite is spread.** The `go-race` job runs twelve shards:
+**How the race suite is spread.** The `go-race` job runs thirteen shards:
 - `internal/api/http` and `internal/tools/builtin` in thirds. Each package is about 2,100 tests that run one after another, so only splitting them shortens them. `scripts/ci/split-tests.sh` deals the sorted `go test -list` names round-robin into a `-run` regexp, so every test lands in exactly one part. Inside a shard that splits a package, `scripts/ci/test-procs.sh` runs the part in several processes at once: the tests of one package run one after another and mostly wait, and separate processes share no Go state. Use it locally for the two big packages too: `scripts/ci/test-procs.sh 6 ./internal/tools/builtin 1/1`.
 - `cmd/loomcycle` in thirds, split the same way.
 - the store and snapshot in one shard.
 - `internal/fluid/shell` in one shard, in several processes: each of its tests starts a browser and waits for it.
+- the workspace, files, providers and a few more directories in one shard, about half of what remains.
 - everything else, in every module, in the last.
 
 On a pull request each shard runs `-race` on its part of the `-direct` selection, then the rest of its selection without `-race`.
 
-A test that is one goroutine working through a large input, or reading the whole source tree, gains nothing from `-race` and costs five to fifteen times as much there. Put it in a file with `//go:build !race` (by convention `norace_test.go`). Each race shard then runs the tests of such files without `-race` (`scripts/ci/race-excluded-tests.sh`). Keep a test that starts goroutines, or calls code that does, under `-race`.
+A test that is one goroutine working through a large input, or reading the whole source tree, gains nothing from `-race` and costs five to fifteen times as much there. Put it in a file with `//go:build !race` (by convention `norace_test.go`). Each race shard then runs the tests of such files without `-race` (`scripts/ci/race-excluded-tests.sh`); for a package split across shards, the census job does. Keep a test that starts goroutines, or calls code that does, under `-race`.
 
 The race step compiles `modernc.org/...` and `gopkg.in/yaml.v3` without race instrumentation: the SQLite engine's migrations and the config parses were most of the suite's cost. Run the whole suite locally the way CI does, across every module:
 `scripts/ci/in-modules.sh go test -race -gcflags='modernc.org/...=-race=false' -gcflags='gopkg.in/yaml.v3=-race=false' ./...`
