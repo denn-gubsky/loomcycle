@@ -380,3 +380,31 @@ func TestBuffer_AReaderOutOfTimeLosesNoText(t *testing.T) {
 		})
 	}
 }
+
+// The store waits up to a minute for a database that is away. What a run
+// streams meanwhile waits behind that write and is stored after it.
+func TestBuffer_KeepsWhatIsStreamedWhileTheStoreWaitsForItsDatabase(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := &recorder{}
+		n := 0
+		b := New(func(ctx context.Context, runID, typ string, payload []byte) error {
+			if n++; n == 2 {
+				select {
+				case <-time.After(time.Minute):
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			return r.append(ctx, runID, typ, payload)
+		})
+		_ = b.Append(t.Context(), "r", "text", enc("text", "a"))
+		_ = b.Append(t.Context(), "r", "text", enc("text", "b"))
+		time.Sleep(Window) // the timer's write now waits
+		synctest.Wait()
+		if err := b.Append(t.Context(), "r", "text", enc("text", "c")); err != nil {
+			t.Error(err)
+		}
+		b.End(t.Context(), "r")
+		want(t, r, event{"text", "a"}, event{"text", "b"}, event{"text", "c"})
+	})
+}

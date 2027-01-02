@@ -81,7 +81,8 @@ func TestExposureState_TheIDIsTheStateAndTheSlashIsThePage(t *testing.T) {
 // Reading the state is not a use: it moves no idle deadline.
 func TestExposureState_ReadingItIsNotAUse(t *testing.T) {
 	tf, ts := stateServer(t)
-	old := time.Now().Add(-10 * time.Minute)
+	// Postgres keeps microseconds; a Linux clock gives nanoseconds.
+	old := time.Now().Add(-10 * time.Minute).Truncate(time.Microsecond)
 	if err := tf.f.st.WorkspaceExposureTouch(context.Background(), "acme", testExposureID, old); err != nil {
 		t.Fatal(err)
 	}
