@@ -1,12 +1,13 @@
 package config
 
 import (
-	"github.com/denn-gubsky/loomcycle/internal/agents"
-
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/denn-gubsky/loomcycle/internal/agents"
 )
 
 const workspaceYAMLHead = `
@@ -25,14 +26,11 @@ func TestLoad_WorkspaceReachesTheAgent(t *testing.T) {
 	}{
 		{"absent", "", nil},
 		{"read only", "    workspace: {ops: [read]}\n", &AgentWorkspace{Ops: []string{"read"}}},
-		{"everything", "    workspace:\n      ops: [read, write, exec]\n      open: true\n      share: true\n      templates: true\n      link: true\n      egress: [pypi, pypi-files]\n      engine: container\n",
-			&AgentWorkspace{Ops: []string{"read", "write", "exec"}, Open: true, Share: true, Templates: true, Link: true, Egress: []string{"pypi", "pypi-files"}, Engine: "container"}},
+		{"everything", "    workspace:\n      ops: [read, write, exec]\n      open: true\n      share: true\n      templates: true\n      link: true\n      egress: [pypi, pypi-files]\n      engine: container\n      toolchains: [cpp, cmake]\n      feed_tools: [mcp__flights__status]\n",
+			&AgentWorkspace{Ops: []string{"read", "write", "exec"}, Open: true, Share: true, Templates: true, Link: true, Egress: []string{"pypi", "pypi-files"}, Engine: "container", Toolchains: []string{"cpp", "cmake"}, FeedTools: []string{"mcp__flights__status"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := loadYAMLString(t, workspaceYAMLHead+tc.field)
-			if err != nil {
-				t.Fatal(err)
-			}
+			cfg := mustLoadYAML(t, workspaceYAMLHead+tc.field)
 			if got := cfg.Agents["coder"].Workspace; !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("Workspace = %+v, want %+v", got, tc.want)
 			}
@@ -44,54 +42,78 @@ func TestLoad_WorkspaceReachesTheAgent(t *testing.T) {
 // is no route name or is repeated, a non-flag expose, and any key a later
 // phase adds (connect, templates) are refused at load, naming the agent and what is wrong.
 func TestLoad_RefusesAnInvalidWorkspace(t *testing.T) {
+	refuseEach(t, workspaceYAMLHead, []refusal{
+		{"unknown op", "    workspace: {ops: [read, run]}\n", says{`"coder"`, "workspace.ops[1]", `"run"`}},
+		{"duplicate op", "    workspace: {ops: [exec, exec]}\n", says{`"coder"`, "workspace.ops[1]", "twice"}},
+		{"unknown engine", "    workspace: {ops: [read], engine: vm}\n", says{`"coder"`, "workspace.engine", `"vm"`}},
+		{"unknown key", "    workspace: {ops: [read], listen: true}\n", says{"workspace", `unknown key "listen"`}},
+		{"connect not a flag", "    workspace: {ops: [read], connect: [8080]}\n", says{"cannot unmarshal", "bool"}},
+		{"expose not a flag", "    workspace: {ops: [read], expose: [8080]}\n", says{"cannot unmarshal", "bool"}},
+		{"egress not a route name", "    workspace: {ops: [read], egress: [pypi, PyPI]}\n", says{`"coder"`, "workspace.egress[1]", `"PyPI" is not a route name`}},
+		{"egress repeated", "    workspace: {ops: [read], egress: [npm, npm]}\n", says{`"coder"`, "workspace.egress[1]", "twice"}},
+	})
+}
+
+// Every list of the block names known, exactly written values, none twice and
+// within its bound. A feed tool (RFC HR §3.5, D16) is one MCP tool, never a
+// wildcard.
+func TestValidateAgentWorkspace_RefusesUnknownRepeatedAndTooManyValues(t *testing.T) {
+	numbered := func(format string, n int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = fmt.Sprintf(format, i)
+		}
+		return out
+	}
+	feed := func(names ...string) *AgentWorkspace { return &AgentWorkspace{Open: true, FeedTools: names} }
 	for _, tc := range []struct {
-		name, field string
-		want        []string
+		in   *AgentWorkspace
+		want string // "" = accepted
 	}{
-		{"unknown op", "    workspace: {ops: [read, run]}\n", []string{`"coder"`, "workspace.ops[1]", `"run"`}},
-		{"duplicate op", "    workspace: {ops: [exec, exec]}\n", []string{`"coder"`, "workspace.ops[1]", "twice"}},
-		{"unknown engine", "    workspace: {ops: [read], engine: vm}\n", []string{`"coder"`, "workspace.engine", `"vm"`}},
-		{"unknown key", "    workspace: {ops: [read], listen: true}\n", []string{"workspace", `unknown key "listen"`}},
-		{"connect not a flag", "    workspace: {ops: [read], connect: [8080]}\n", []string{"cannot unmarshal", "bool"}},
-		{"expose not a flag", "    workspace: {ops: [read], expose: [8080]}\n", []string{"cannot unmarshal", "bool"}},
-		{"egress not a route name", "    workspace: {ops: [read], egress: [pypi, PyPI]}\n", []string{`"coder"`, "workspace.egress[1]", `"PyPI" is not a route name`}},
-		{"egress repeated", "    workspace: {ops: [read], egress: [npm, npm]}\n", []string{`"coder"`, "workspace.egress[1]", "twice"}},
+		{nil, ""},
+		{&AgentWorkspace{}, ""},
+		{&AgentWorkspace{Ops: []string{"read", "write", "exec"}, Open: true, Engine: "host"}, ""},
+		{&AgentWorkspace{Engine: "container"}, ""},
+		{&AgentWorkspace{Ops: []string{"Read"}}, `workspace.ops[0]: unknown operation "Read"`},
+		{&AgentWorkspace{Ops: []string{""}}, `workspace.ops[0]: unknown operation ""`},
+		{&AgentWorkspace{Ops: []string{"write", "read", "write"}}, `workspace.ops[2]: "write" is listed twice`},
+		{&AgentWorkspace{Engine: "Container"}, `workspace.engine: "Container" is not one of`},
+
+		{&AgentWorkspace{Ops: []string{"read"}, Egress: []string{"pypi", "crm-2"}}, ""},
+		{&AgentWorkspace{Egress: []string{""}}, `workspace.egress[0]: "" is not a route name`},
+		{&AgentWorkspace{Egress: []string{"py_pi"}}, `workspace.egress[0]: "py_pi" is not a route name`},
+		{&AgentWorkspace{Egress: []string{"a", "a"}}, `workspace.egress[1]: "a" is listed twice`},
+
+		{&AgentWorkspace{Toolchains: []string{"cpp", "c++", "go1.26"}}, ""},
+		{&AgentWorkspace{Toolchains: numbered("t%d", 32)}, ""},
+		{&AgentWorkspace{Toolchains: []string{"cpp", "Bad Name"}}, `workspace.toolchains[1]: "Bad Name"`},
+		{&AgentWorkspace{Toolchains: []string{"go", "go"}}, `workspace.toolchains[1]: "go" is listed twice`},
+		{&AgentWorkspace{Toolchains: numbered("t%d", 33)}, "workspace.toolchains: at most 32"},
+
+		{feed("mcp__flights__status", "mcp__my_srv__get_rows"), ""},
+		{feed(numbered("mcp__s__t%d", MaxFeedTools)...), ""},
+		{feed("mcp__flights__*"), `workspace.feed_tools[0]: "mcp__flights__*" is not one MCP tool`},
+		{feed("mcp__*"), "workspace.feed_tools[0]"},
+		{feed("Read"), `workspace.feed_tools[0]: "Read"`},
+		{feed("mcp__flights"), "workspace.feed_tools[0]"},
+		{feed("mcp____status"), "workspace.feed_tools[0]"},
+		{feed("mcp__flights__"), "workspace.feed_tools[0]"},
+		{feed("mcp__flights__a b"), "workspace.feed_tools[0]"},
+		{feed("mcp__a__b", "mcp__a__b"), `workspace.feed_tools[1]: "mcp__a__b" is listed twice`},
+		{feed(numbered("mcp__s__t%d", MaxFeedTools+1)...), fmt.Sprintf("workspace.feed_tools: at most %d", MaxFeedTools)},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := loadYAMLString(t, workspaceYAMLHead+tc.field)
-			if err == nil {
-				t.Fatal("expected an error")
-			}
-			for _, w := range tc.want {
-				if !strings.Contains(err.Error(), w) {
-					t.Errorf("error does not mention %q: %v", w, err)
-				}
-			}
-		})
+		checkRefusal(t, ValidateAgentWorkspace(tc.in), tc.want)
 	}
 }
 
-func TestValidateAgentWorkspace_RefusesUnknownAndRepeatedValues(t *testing.T) {
-	for _, tc := range []struct {
-		in *AgentWorkspace
-		ok bool
-	}{
-		{nil, true},
-		{&AgentWorkspace{}, true},
-		{&AgentWorkspace{Ops: []string{"read", "write", "exec"}, Open: true, Engine: "host"}, true},
-		{&AgentWorkspace{Engine: "container"}, true},
-		{&AgentWorkspace{Ops: []string{"Read"}}, false},
-		{&AgentWorkspace{Ops: []string{""}}, false},
-		{&AgentWorkspace{Ops: []string{"write", "read", "write"}}, false},
-		{&AgentWorkspace{Engine: "Container"}, false},
-		{&AgentWorkspace{Ops: []string{"read"}, Egress: []string{"pypi", "crm-2"}}, true},
-		{&AgentWorkspace{Egress: []string{""}}, false},
-		{&AgentWorkspace{Egress: []string{"py_pi"}}, false},
-		{&AgentWorkspace{Egress: []string{"a", "a"}}, false},
-	} {
-		if err := ValidateAgentWorkspace(tc.in); (err == nil) != tc.ok {
-			t.Errorf("ValidateAgentWorkspace(%+v) = %v, want ok=%v", tc.in, err, tc.ok)
-		}
+// Clone never aliases a list, so narrowing a copy cannot reach the definition
+// it came from.
+func TestAgentWorkspace_CloneCopiesTheNameLists(t *testing.T) {
+	w := &AgentWorkspace{Open: true, FeedTools: []string{"mcp__a__b"}, Toolchains: []string{"cpp"}}
+	c := w.Clone()
+	c.FeedTools[0], c.Toolchains[0] = "mcp__x__y", "go"
+	if w.FeedTools[0] != "mcp__a__b" || w.Toolchains[0] != "cpp" {
+		t.Errorf("Clone aliased a list: %+v", w)
 	}
 }
 
@@ -99,10 +121,10 @@ func TestValidateAgentWorkspace_RefusesUnknownAndRepeatedValues(t *testing.T) {
 // yaml one: a key a later phase adds is refused, not dropped.
 func TestAgentWorkspace_JSONRefusesUnknownKeys(t *testing.T) {
 	var w AgentWorkspace
-	if err := json.Unmarshal([]byte(`{"ops":["read"],"open":true,"share":true,"connect":true,"durable":true,"templates":true,"egress":["npm"],"engine":"host"}`), &w); err != nil {
+	if err := json.Unmarshal([]byte(`{"ops":["read"],"open":true,"share":true,"connect":true,"durable":true,"templates":true,"egress":["npm"],"engine":"host","toolchains":["go"],"feed_tools":["mcp__a__b"]}`), &w); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(w, AgentWorkspace{Ops: []string{"read"}, Open: true, Share: true, Connect: true, Durable: true, Templates: true, Egress: []string{"npm"}, Engine: "host"}) {
+	if !reflect.DeepEqual(w, AgentWorkspace{Ops: []string{"read"}, Open: true, Share: true, Connect: true, Durable: true, Templates: true, Egress: []string{"npm"}, Engine: "host", Toolchains: []string{"go"}, FeedTools: []string{"mcp__a__b"}}) {
 		t.Errorf("decoded %+v", w)
 	}
 	for _, in := range []string{`{"ops":["read"],"listen":true}`, `{"template":true}`} {
@@ -113,46 +135,47 @@ func TestAgentWorkspace_JSONRefusesUnknownKeys(t *testing.T) {
 	}
 }
 
-// The grant on an agent without the Workspace tool allows nothing: advised
-// at boot, never refused. A block granting nothing is no grant.
-func TestWorkspaceWarnings_AdviseAGrantWithoutTheTool(t *testing.T) {
+// A grant that allows nothing, on an agent without the Workspace tool or on a
+// runtime that serves no workspaces, is advised at boot, never refused. A
+// block granting nothing is no grant.
+func TestWorkspaceWarnings_AdviseAGrantThatAllowsNothing(t *testing.T) {
+	grant := &AgentWorkspace{Ops: []string{"exec"}, Open: true}
 	for _, tc := range []struct {
 		name string
 		def  AgentDef
+		mode string
 		want string // "" = no advisory
 	}{
-		{"absent", AgentDef{Tools: []string{"Read"}}, ""},
-		{"grants nothing", AgentDef{Tools: []string{"Read"}, Workspace: &AgentWorkspace{Engine: "host"}}, ""},
-		{"with the tool", AgentDef{Tools: []string{"Workspace"}, Workspace: &AgentWorkspace{Ops: []string{"read"}}}, ""},
-		{"no tool", AgentDef{Tools: []string{"Read"}, Workspace: &AgentWorkspace{Open: true}}, "Workspace is not in tools"},
+		{"absent", AgentDef{Tools: []string{"Read"}}, WorkspaceModeRemote, ""},
+		{"grants nothing", AgentDef{Tools: []string{"Read"}, Workspace: &AgentWorkspace{Engine: "host"}}, WorkspaceModeRemote, ""},
+		{"with the tool", AgentDef{Tools: []string{"Workspace"}, Workspace: grant}, WorkspaceModeRemote, ""},
+		{"no tool", AgentDef{Tools: []string{"Read"}, Workspace: &AgentWorkspace{Open: true}}, WorkspaceModeRemote, "Workspace is not in tools"},
+		{"with the tool, mode off", AgentDef{Tools: []string{"Workspace"}, Workspace: grant}, WorkspaceModeOff, "workspace.mode is off"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := strings.Join(workspaceWarnings("a", tc.def, WorkspaceModeRemote), "\n")
-			if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
-				t.Errorf("advisory = %q, want %q", got, tc.want)
-			}
-		})
+		got := strings.Join(workspaceWarnings("a", tc.def, tc.mode), "\n")
+		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
+			t.Errorf("%s: advisory = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 
 // The Workspace tool held with a grant of nothing is reported inert.
 func TestInertToolGrants_WorkspaceWithoutAGrantIsInert(t *testing.T) {
-	inert := func(a AgentDef) bool {
-		for _, g := range InertToolGrants(a) {
-			if g.Tool == "Workspace" {
-				return true
-			}
+	for _, c := range []struct {
+		grant *AgentWorkspace
+		want  bool
+	}{
+		{nil, true},
+		{&AgentWorkspace{Engine: "container"}, true}, // a grant of nothing
+		{&AgentWorkspace{Ops: []string{"exec"}}, false},
+	} {
+		inert := false
+		for _, g := range InertToolGrants(AgentDef{Tools: []string{"Workspace"}, Workspace: c.grant}) {
+			inert = inert || g.Tool == "Workspace"
 		}
-		return false
-	}
-	if !inert(AgentDef{Tools: []string{"Workspace"}}) {
-		t.Error("Workspace with no grant was not reported inert")
-	}
-	if !inert(AgentDef{Tools: []string{"Workspace"}, Workspace: &AgentWorkspace{Engine: "container"}}) {
-		t.Error("Workspace with a grant of nothing was not reported inert")
-	}
-	if inert(AgentDef{Tools: []string{"Workspace"}, Workspace: &AgentWorkspace{Ops: []string{"exec"}}}) {
-		t.Error("Workspace with ops was reported inert")
+		if inert != c.want {
+			t.Errorf("grant %+v: inert = %v, want %v", c.grant, inert, c.want)
+		}
 	}
 }
 
@@ -208,122 +231,57 @@ func TestWorkspaceFromDiscovered_CarriesEveryKey(t *testing.T) {
 	}
 }
 
-// A route name no operator route has, while tenants may write none, can
-// reach nothing: advised at load, never refused. With tenant routes on, a
-// tenant may write it, so nothing is said.
-func TestWorkspaceEgressWarnings_AdviseANameNoRouteCanHave(t *testing.T) {
-	head := "workspace:\n  egress:\n    routes:\n      pypi: {url: \"https://pypi.org/\"}\n"
-	agent := "agents:\n  data:\n    model: claude-sonnet-4-6\n    tools: [Workspace]\n    workspace: {ops: [read], open: true, egress: [pypi, crm]}\n"
-	for _, tc := range []struct {
-		name, block string
-		want        bool
-	}{
-		{"tenant routes off", head, true},
-		{"tenant routes on", head + "    tenant_routes: true\n", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := loadConversion(t, tc.block+agent)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var got []string
-			for _, w := range cfg.Warnings {
-				if strings.Contains(w, "workspace.egress names") {
-					got = append(got, w)
-				}
-			}
-			if tc.want && (len(got) != 1 || !strings.Contains(got[0], `"crm"`) || !strings.Contains(got[0], `agent "data"`)) {
-				t.Errorf("advisories = %q, want one naming crm on agent data", got)
-			}
-			if !tc.want && len(got) != 0 {
-				t.Errorf("advisories = %q, want none", got)
-			}
-		})
-	}
-}
-
-// RFC HL §6: an agent granted workspace.link while the operator's
-// workspace.link is off declares nothing, so load advises on it; with the
-// link on, or without the grant, nothing is said.
-func TestWorkspaceLinkWarnings_AdviseAGrantWhileTheLinkIsOff(t *testing.T) {
-	agent := func(link bool) string {
-		l := ""
-		if link {
-			l = ", link: true"
-		}
-		return "agents:\n  app:\n    model: claude-sonnet-4-6\n    tools: [Workspace]\n    workspace: {ops: [read, exec], open: true" + l + "}\n"
-	}
-	for _, tc := range []struct {
-		name, block string
-		want        bool
-	}{
-		{"granted, link off", agent(true), true},
-		{"granted, link on", "workspace:\n  link:\n    enabled: true\n" + agent(true), false},
-		{"not granted, link off", agent(false), false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := loadConversion(t, tc.block)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var got []string
-			for _, w := range cfg.Warnings {
-				if strings.Contains(w, "workspace.link") {
-					got = append(got, w)
-				}
-			}
-			if tc.want && (len(got) != 1 || !strings.Contains(got[0], `agent "app"`) || !strings.Contains(got[0], "workspace.link.enabled is off")) {
-				t.Errorf("advisories = %q, want one naming agent app and workspace.link.enabled", got)
-			}
-			if !tc.want && len(got) != 0 {
-				t.Errorf("advisories = %q, want none", got)
-			}
-		})
-	}
-}
-
-// RFC HM §8: an agent granted workspace.surface while the operator's
-// workspace.surface is off, or without what opening a surface also takes
-// (open, link, expose, exec), can open none, so load advises on it; with
-// all of it, or without the grant, nothing is said.
-func TestWorkspaceSurfaceWarnings_AdviseAGrantThatCanOpenNoSurface(t *testing.T) {
+// A grant the operator's own switches leave without effect is advised on at
+// load, one warning per reason, each naming the agent; a grant that works, or
+// none, is not.
+func TestWorkspaceGrantWarnings_AdviseAGrantTheOperatorsBlockLeavesIdle(t *testing.T) {
 	agent := func(grant string) string {
 		return "agents:\n  app:\n    model: claude-sonnet-4-6\n    tools: [Workspace]\n    workspace: {" + grant + "}\n"
 	}
-	full := "ops: [read], open: true, link: true, expose: true, surface: true"
-	on := "workspace:\n  surface:\n    enabled: true\n"
+	const (
+		routes = "workspace:\n  egress:\n    routes:\n      pypi: {url: \"https://pypi.org/\"}\n"
+		full   = "ops: [read], open: true, link: true, expose: true, surface: true"
+		// Each below turns one more part of the surface on.
+		link    = "  link: {enabled: true}\n"
+		on      = "workspace:\n" + link + "  surface:\n    enabled: true\n"
+		sharing = on + "    sharing: {enabled: true}\n"
+		persist = on + "    persist: {enabled: true}\n"
+	)
 	for _, tc := range []struct {
 		name, block string
 		want        []string
 	}{
-		{"complete grant, surface off", agent(full), []string{"workspace.surface.enabled is off"}},
-		{"complete grant, surface on", on + agent(full), nil},
+		// A route name no operator route has, while tenants may write none, can
+		// reach nothing. With tenant routes on a tenant may write it.
+		{"an egress name no route has", routes + agent("ops: [read], open: true, egress: [pypi, crm]"), []string{`workspace.egress names "crm"`}},
+		{"an egress name a tenant may write", routes + "    tenant_routes: true\n" + agent("ops: [read], open: true, egress: [pypi, crm]"), nil},
+		// RFC HL §6: with the operator's link off the grant declares nothing.
+		{"link granted, link off", agent("ops: [read, exec], open: true, link: true"), []string{"workspace.link.enabled is off"}},
+		{"link granted, link on", "workspace:\n" + link + agent("ops: [read, exec], open: true, link: true"), nil},
+		// RFC HM §8: opening a surface also takes open, link, expose and exec.
+		{"complete surface grant, surface off", "workspace:\n" + link + agent(full), []string{"workspace.surface.enabled is off"}},
+		{"complete surface grant, surface on", on + agent(full), nil},
 		{"surface alone, surface on", on + agent("surface: true"), []string{"without open, link, expose,"}},
 		{"no expose, surface on", on + agent("ops: [read], open: true, link: true, surface: true"), []string{"without expose,"}},
 		{"surface alone, surface off", agent("surface: true"), []string{"workspace.surface.enabled is off", "without open, link, expose,"}},
-		{"not granted", agent("ops: [read], open: true"), nil},
+		{"nothing of these granted", agent("ops: [read], open: true"), nil},
 		// RFC IH: surface_share needs surface, and sharing on.
 		{"share without surface", on + agent("ops: [read], open: true, surface_share: true"), []string{"surface_share is granted without workspace.surface"}},
 		{"share, sharing off", on + agent(full+", surface_share: true"), []string{"workspace.surface.sharing.enabled is off"}},
-		{"share, sharing on", "workspace:\n  surface:\n    enabled: true\n    sharing: {enabled: true}\n" + agent(full+", surface_share: true"), nil},
-		// RFC IH §6.13: surface_persist needs surface and durable, and
-		// persist on.
+		{"share, sharing on", sharing + agent(full+", surface_share: true"), nil},
+		// RFC IH §6.13: surface_persist needs surface and durable, and persist on.
 		{"persist without durable", on + agent(full+", surface_persist: true"), []string{"surface_persist is granted without workspace.surface and workspace.durable"}},
 		{"persist, persist off", on + agent(full+", durable: true, surface_persist: true"), []string{"workspace.surface.persist.enabled is off"}},
-		{"persist, persist on", "workspace:\n  surface:\n    enabled: true\n    persist: {enabled: true}\n" + agent(full+", durable: true, surface_persist: true"), nil},
-		// RFC IH P3: surface_join needs sharing on and the Surface tool, and
-		// no workspace of its own.
+		{"persist, persist on", persist + agent(full+", durable: true, surface_persist: true"), nil},
+		// RFC IH P3: surface_join needs sharing on and the Surface tool, and no
+		// workspace of its own.
 		{"join, sharing off, no Surface tool", agent("surface_join: true"), []string{"surface_join is granted but workspace.surface.sharing.enabled is off", "surface_join is granted but Surface is not in tools"}},
-		{"join, sharing on", "workspace:\n  surface:\n    enabled: true\n    sharing: {enabled: true}\n" + "agents:\n  app:\n    model: claude-sonnet-4-6\n    tools: [Surface]\n    workspace: {surface_join: true}\n", nil},
+		{"join, sharing on", sharing + "agents:\n  app:\n    model: claude-sonnet-4-6\n    tools: [Surface]\n    workspace: {surface_join: true}\n", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := loadConversion(t, tc.block)
-			if err != nil {
-				t.Fatal(err)
-			}
 			var got []string
-			for _, w := range cfg.Warnings {
-				if strings.Contains(w, "workspace.surface") {
+			for _, w := range mustLoadOn(t, transcriptionBase, tc.block).Warnings {
+				if strings.Contains(w, "workspace.egress names") || strings.Contains(w, "workspace.link") || strings.Contains(w, "workspace.surface") {
 					got = append(got, w)
 				}
 			}
@@ -336,5 +294,62 @@ func TestWorkspaceSurfaceWarnings_AdviseAGrantThatCanOpenNoSurface(t *testing.T)
 				}
 			}
 		})
+	}
+}
+
+// The agents whose grant allows nothing are named, sorted: one without the
+// tool whatever the mode, every granted one while the mode is off.
+func TestInertWorkspaceGrants_NamesTheAgentsWhoseGrantAllowsNothing(t *testing.T) {
+	grant := &AgentWorkspace{Ops: []string{"exec"}, Open: true}
+	cfg := &Config{Agents: map[string]AgentDef{
+		"zed":     {Tools: []string{"Read"}, Workspace: grant},
+		"builder": {Tools: []string{"Workspace"}, Workspace: grant},
+		"plain":   {Tools: []string{"Workspace"}},
+	}}
+	if got := strings.Join(cfg.InertWorkspaceGrants(), ","); got != "builder,zed" {
+		t.Errorf("mode off: inert = %q, want builder,zed", got)
+	}
+	cfg.Workspace.Mode = WorkspaceModeLocal
+	if got := strings.Join(cfg.InertWorkspaceGrants(), ","); got != "zed" {
+		t.Errorf("mode local: inert = %q, want zed", got)
+	}
+}
+
+// RFC GW P14 (owner ruling Q4 a): a bundle's agents gain the Workspace tool
+// and a grant while keeping their old shell tool, so an install that has not
+// turned workspaces on is not told, once per bundle agent, that the grant
+// reaches nothing. What an operator changes in such a grant is the
+// operator's, and is still advised on.
+func TestWorkspaceWarnings_ABundlesOwnGrantIsNotCalledInertWhileWorkspacesAreOff(t *testing.T) {
+	bundle := Layer{Name: "team-examples", Embedded: true, Data: []byte(`agents:
+  sdlc/coder:
+    tools: [Read, Bashbox, Workspace]
+    workspace: {ops: [read, write, exec], open: true}
+`)}
+	const off = "workspace.mode is off"
+	cfg, err := LoadLayers(bundle, Layer{Name: "t.yaml", Data: []byte(plainYAML)})
+	if err != nil {
+		t.Fatalf("LoadLayers: %v", err)
+	}
+	if got := warningsSaying(cfg, off); len(got) != 0 {
+		t.Errorf("a bundle's own grant was called inert: %q", got)
+	}
+	if got := cfg.InertWorkspaceGrants(); len(got) != 0 {
+		t.Errorf("InertWorkspaceGrants = %v, want none for a bundle's own grant", got)
+	}
+
+	overlay := Layer{Name: "t.yaml", Data: []byte(plainYAML + `agents:
+  sdlc/coder:
+    workspace: {egress: [pypi]}
+`)}
+	cfg, err = LoadLayers(bundle, overlay)
+	if err != nil {
+		t.Fatalf("LoadLayers: %v", err)
+	}
+	if got := warningsSaying(cfg, off); len(got) != 1 || !strings.Contains(got[0], `"sdlc/coder"`) {
+		t.Errorf("an operator's change to the grant: inert advisories = %q, want one naming sdlc/coder", got)
+	}
+	if got := cfg.InertWorkspaceGrants(); !reflect.DeepEqual(got, []string{"sdlc/coder"}) {
+		t.Errorf("InertWorkspaceGrants = %v, want sdlc/coder", got)
 	}
 }

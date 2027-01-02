@@ -2,7 +2,6 @@ package config
 
 import (
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -69,11 +68,8 @@ func TestEmbedderKey_ResolvesEachProviderToItsConstructor(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := embedderKeyCfg(tc.api).EmbedderKey(tc.provider)
-			if err != nil {
-				t.Fatalf("EmbedderKey(%q) with api %q: %v", tc.provider, tc.api, err)
-			}
-			if got != tc.want {
-				t.Fatalf("EmbedderKey(%q) with api %q = %q, want %q", tc.provider, tc.api, got, tc.want)
+			if err != nil || got != tc.want {
+				t.Fatalf("EmbedderKey(%q) with api %q = %q, %v; want %q", tc.provider, tc.api, got, err, tc.want)
 			}
 		})
 	}
@@ -108,15 +104,8 @@ func TestEmbedderKey_RefusesWhatNoEmbedderServes(t *testing.T) {
 		{"bedrock with another signing service", "bedrock", "bedrock-odd-service", []string{"auth.service", `"bedrock"`}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := embedderKeyCfg(tc.api).EmbedderKey(tc.provider)
-			if err == nil {
-				t.Fatalf("EmbedderKey(%q) with api %q = %q, want an error", tc.provider, tc.api, got)
-			}
-			for _, w := range tc.want {
-				if !strings.Contains(err.Error(), w) {
-					t.Errorf("error %q does not mention %s", err, w)
-				}
-			}
+			_, err := embedderKeyCfg(tc.api).EmbedderKey(tc.provider)
+			wantError(t, err, tc.want...)
 		})
 	}
 }
@@ -125,7 +114,7 @@ func TestEmbedderKey_RefusesWhatNoEmbedderServes(t *testing.T) {
 // provider declared under its own id with driver: openai failed config load as
 // an "unknown provider" embedder.
 func TestEmbedderConfig_CustomIDOpenAIProviderLoads(t *testing.T) {
-	cfg, err := Load(writeCfg(t, `
+	cfg := mustLoadYAML(t, `
 defaults: { provider: anthropic, model: claude-sonnet-4-6 }
 providers:
   my-gateway: { driver: openai, base_url: "https://gateway.example/v1", api_key_env: LOOMCYCLE_GATEWAY_KEY }
@@ -134,28 +123,9 @@ models:
 memory:
   embedder:
     model: gw-embed
-`))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
+`)
 	if got, err := cfg.EmbedderKey("my-gateway"); err != nil || got != "openai" {
 		t.Fatalf("EmbedderKey = %q, %v; want openai", got, err)
-	}
-}
-
-func TestEmbedderConfig_AuthProviderWithoutAPIIsRefusedAtLoad(t *testing.T) {
-	_, err := Load(writeCfg(t, `
-defaults: { provider: anthropic, model: claude-sonnet-4-6 }
-providers:
-  bedrock-claude: { driver: anthropic, `+bedrockRuntimeAuth+` }
-models:
-  cohere-embed: { provider: bedrock-claude, model: eu.cohere.embed-v4:0, kind: embedder }
-memory:
-  embedder:
-    model: cohere-embed
-`))
-	if err == nil || !strings.Contains(err.Error(), "api: bedrock") {
-		t.Fatalf("Load = %v, want a refusal that says to set api: bedrock", err)
 	}
 }
 
@@ -185,13 +155,8 @@ memory:
     api: ` + key + `
     dimensions: ` + dims + "\n"
 	}
-	if _, err := Load(writeCfg(t, body("0"))); err != nil {
-		t.Fatalf("a config the validator accepts: %v", err)
-	}
-	_, err := Load(writeCfg(t, body("7")))
-	if err == nil || !strings.Contains(err.Error(), "dimensions 7 is not one of 0, 8") || !strings.Contains(err.Error(), "memory.embedder") {
-		t.Fatalf("Load = %v, want the validator's refusal under memory.embedder", err)
-	}
+	mustLoadYAML(t, body("0"))
+	refuseYAML(t, body("7"), "dimensions 7 is not one of 0, 8", "memory.embedder")
 }
 
 // rfcEVConfig is RFC EV §4's example, on a provider the way the bedrock preset
@@ -207,7 +172,6 @@ models:
   mantle-embed: { provider: bedrock-mantle, model: cohere.embed-v4:0, kind: embedder }
 memory:
   embedder:
-    api: bedrock
 ` + embedderLines
 }
 
@@ -222,10 +186,7 @@ func TestEmbedderConfig_BedrockExampleLoads(t *testing.T) {
 		{"cohere.embed-multilingual-v3", "1024"},
 		{"cohere.embed-multilingual-v3", "0"},
 	} {
-		cfg, err := Load(writeCfg(t, rfcEVConfig(tc.model, "    model: cohere-embed\n    dimensions: "+tc.dims+"\n")))
-		if err != nil {
-			t.Fatalf("%s/%s: %v", tc.model, tc.dims, err)
-		}
+		cfg := mustLoadYAML(t, rfcEVConfig(tc.model, "    api: bedrock\n    model: cohere-embed\n    dimensions: "+tc.dims+"\n"))
 		if got, err := cfg.EmbedderKey("bedrock-claude"); err != nil || got != EmbedderAPIBedrock {
 			t.Fatalf("EmbedderKey = %q, %v; want bedrock", got, err)
 		}
@@ -239,24 +200,19 @@ func TestEmbedderConfig_BedrockRefusals(t *testing.T) {
 		name, model, lines string
 		want               []string
 	}{
-		{"v4 width", "eu.cohere.embed-v4:0", "    model: cohere-embed\n    dimensions: 1000\n", []string{"memory.embedder", "1000", "256, 512, 1024, 1536"}},
-		{"v3 width", "cohere.embed-multilingual-v3", "    model: cohere-embed\n    dimensions: 512\n", []string{"memory.embedder", "512", "0 or 1024"}},
-		{"not cohere", "amazon.titan-embed-text-v2:0", "    model: cohere-embed\n", []string{"memory.embedder", "cohere.embed-v4:0"}},
-		{"application profile ARN", "\"arn:aws:bedrock:eu-central-1:123456789012:application-inference-profile/abc\"", "    model: cohere-embed\n", []string{"ARN"}},
-		{"mantle", "eu.cohere.embed-v4:0", "    model: mantle-embed\n", []string{"bedrock-mantle", "no embeddings"}},
-		{"base_url override", "eu.cohere.embed-v4:0", "    model: cohere-embed\n    base_url: https://elsewhere.example\n", []string{"memory.embedder.base_url", "api: bedrock"}},
-		{"api_key_env override", "eu.cohere.embed-v4:0", "    model: cohere-embed\n    api_key_env: LOOMCYCLE_SOME_KEY\n", []string{"memory.embedder.api_key_env", "api: bedrock"}},
+		{"v4 width", "eu.cohere.embed-v4:0", "    api: bedrock\n    model: cohere-embed\n    dimensions: 1000\n", []string{"memory.embedder", "1000", "256, 512, 1024, 1536"}},
+		{"v3 width", "cohere.embed-multilingual-v3", "    api: bedrock\n    model: cohere-embed\n    dimensions: 512\n", []string{"memory.embedder", "512", "0 or 1024"}},
+		{"not cohere", "amazon.titan-embed-text-v2:0", "    api: bedrock\n    model: cohere-embed\n", []string{"memory.embedder", "cohere.embed-v4:0"}},
+		{"application profile ARN", "\"arn:aws:bedrock:eu-central-1:123456789012:application-inference-profile/abc\"", "    api: bedrock\n    model: cohere-embed\n", []string{"ARN"}},
+		// No embedder derived from the driver speaks an AWS-authenticated
+		// provider's auth.
+		{"no api", "eu.cohere.embed-v4:0", "    model: cohere-embed\n", []string{"api: bedrock"}},
+		{"mantle", "eu.cohere.embed-v4:0", "    api: bedrock\n    model: mantle-embed\n", []string{"bedrock-mantle", "no embeddings"}},
+		{"base_url override", "eu.cohere.embed-v4:0", "    api: bedrock\n    model: cohere-embed\n    base_url: https://elsewhere.example\n", []string{"memory.embedder.base_url", "api: bedrock"}},
+		{"api_key_env override", "eu.cohere.embed-v4:0", "    api: bedrock\n    model: cohere-embed\n    api_key_env: LOOMCYCLE_SOME_KEY\n", []string{"memory.embedder.api_key_env", "api: bedrock"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Load(writeCfg(t, rfcEVConfig(tc.model, tc.lines)))
-			if err == nil {
-				t.Fatal("Load accepted it")
-			}
-			for _, w := range tc.want {
-				if !strings.Contains(err.Error(), w) {
-					t.Errorf("error %q does not mention %s", err, w)
-				}
-			}
+			refuseYAML(t, rfcEVConfig(tc.model, tc.lines), tc.want...)
 		})
 	}
 }

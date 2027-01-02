@@ -12,15 +12,12 @@ import (
 // defaults (GET and HEAD, bearer with a credential, the two limits) without
 // touching what was loaded.
 func TestWorkspaceEgress_LoadsRoutesAndResolvesTheirDefaults(t *testing.T) {
-	cfg, err := loadConversion(t, "workspace:\n  egress:\n    routes:\n"+
+	cfg := mustLoadOn(t, transcriptionBase, "workspace:\n  egress:\n    routes:\n"+
 		"      pypi: {url: \"https://pypi.org/\"}\n"+
 		"      crm: {url: \"https://api.crm.example/v2/\", methods: [GET, POST], credential: \"$cred:crm_token\"}\n"+
 		"      ledger: {url: \"https://ledger.example:8443/api/\", credential: \"$cred:ledger\", auth: header, header: X-Api-Key}\n"+
 		"    tenant_routes: true\n    tenant_hosts: [api.crm.example, books.example]\n"+
 		"    limits: {rate_per_minute: 60}\n")
-	if err != nil {
-		t.Fatal(err)
-	}
 	written := cfg.Workspace.Egress
 	if got := written.Routes["pypi"]; !reflect.DeepEqual(got, EgressRoute{URL: "https://pypi.org/"}) {
 		t.Errorf("pypi as written = %+v", got)
@@ -52,10 +49,7 @@ func TestWorkspaceEgress_LoadsRoutesAndResolvesTheirDefaults(t *testing.T) {
 // Absent, there are no routes, tenants may write none, and the limits are
 // the documented defaults.
 func TestWorkspaceEgress_AbsentHasNoRoutesAndTheDefaultLimits(t *testing.T) {
-	cfg, err := loadConversion(t, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := mustLoadOn(t, transcriptionBase, "")
 	r := cfg.Workspace.Resolved().Egress
 	if len(r.Routes) != 0 || r.TenantRoutes || len(r.TenantHosts) != 0 {
 		t.Errorf("absent egress = %+v", r)
@@ -70,7 +64,7 @@ func TestWorkspaceEgress_RefusesAnInvalidRoute(t *testing.T) {
 	route := func(name, body string) string {
 		return "workspace:\n  egress:\n    routes:\n      " + name + ": " + body + "\n"
 	}
-	for _, c := range []struct{ block, want string }{
+	refuseTexts(t, transcriptionBase, [][2]string{
 		{"workspace:\n  egress:\n    proxy: true\n", `workspace.egress: unknown key "proxy"`},
 		{"workspace:\n  egress:\n    limits: {rate: 5}\n", `workspace.egress.limits: unknown key "rate"`},
 		{route("pypi", "{url: \"https://pypi.org/\", mirror: true}"), `workspace.egress.routes.pypi: unknown key "mirror"`},
@@ -128,16 +122,12 @@ func TestWorkspaceEgress_RefusesAnInvalidRoute(t *testing.T) {
 		// Limits.
 		{"workspace:\n  egress:\n    limits: {rate_per_minute: -1}\n", "workspace.egress.limits: rate_per_minute and max_bytes may not be negative"},
 		{"workspace:\n  egress:\n    limits: {max_bytes: -1}\n", "may not be negative"},
-	} {
-		if _, err := loadConversion(t, c.block); err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%q: err = %v, want one saying %q", c.block, err, c.want)
-		}
-	}
+	})
 }
 
 // A refused credential is never quoted: a literal there is a secret.
 func TestWorkspaceEgress_RefusalNeverQuotesALiteralCredential(t *testing.T) {
-	_, err := loadConversion(t, "workspace:\n  egress:\n    routes:\n      crm: {url: \"https://a.example/\", credential: \"sk-canary-7f3a\"}\n")
+	_, err := loadOn(transcriptionBase, "workspace:\n  egress:\n    routes:\n      crm: {url: \"https://a.example/\", credential: \"sk-canary-7f3a\"}\n")
 	if err == nil || strings.Contains(err.Error(), "sk-canary-7f3a") {
 		t.Fatalf("err = %v, want a refusal that does not quote the value", err)
 	}
@@ -167,18 +157,12 @@ func TestWorkspaceEgress_RouteURLIsCoveredByAnAllowedURLsEntryOfItself(t *testin
 // MCP server may use (RFC GW D35; P4 plan O28 as ruled 2026-11-25). Absent,
 // none: such a workspace has no egress.
 func TestWorkspaceMCPEgress_LoadsTheOperatorRoutesItNames(t *testing.T) {
-	cfg, err := loadConversion(t, "workspace:\n  egress:\n    routes:\n      pypi: {url: \"https://pypi.org/\"}\n      npm: {url: \"https://registry.npmjs.org/\"}\n"+
+	cfg := mustLoadOn(t, transcriptionBase, "workspace:\n  egress:\n    routes:\n      pypi: {url: \"https://pypi.org/\"}\n      npm: {url: \"https://registry.npmjs.org/\"}\n"+
 		"  mcp:\n    enabled: true\n    egress: [pypi, npm]\n")
-	if err != nil {
-		t.Fatal(err)
-	}
 	if got := cfg.Workspace.Resolved().MCP.Egress; !reflect.DeepEqual(got, []string{"pypi", "npm"}) {
 		t.Fatalf("mcp.egress = %v", got)
 	}
-	cfg, err = loadConversion(t, "workspace:\n  mcp:\n    enabled: true\n")
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg = mustLoadOn(t, transcriptionBase, "workspace:\n  mcp:\n    enabled: true\n")
 	if got := cfg.Workspace.Resolved().MCP.Egress; len(got) != 0 {
 		t.Fatalf("absent mcp.egress = %v, want none", got)
 	}
@@ -186,14 +170,10 @@ func TestWorkspaceMCPEgress_LoadsTheOperatorRoutesItNames(t *testing.T) {
 
 func TestWorkspaceMCPEgress_RefusesANameThatIsNoOperatorRoute(t *testing.T) {
 	routes := "workspace:\n  egress:\n    routes:\n      pypi: {url: \"https://pypi.org/\"}\n  mcp:\n"
-	for _, c := range []struct{ block, want string }{
+	refuseTexts(t, transcriptionBase, [][2]string{
 		{routes + "    egress: [PyPI]\n", `workspace.mcp.egress[0]: "PyPI" is not a route name`},
 		{routes + "    egress: [pypi, pypi]\n", `workspace.mcp.egress[1]: "pypi" is listed twice`},
 		{routes + "    egress: [crm]\n", `workspace.mcp.egress[0]: "crm" is not an operator route (workspace.egress.routes)`},
 		{routes + "    egress: {pypi: true}\n", "cannot unmarshal"},
-	} {
-		if _, err := loadConversion(t, c.block); err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%q: err = %v, want one saying %q", c.block, err, c.want)
-		}
-	}
+	})
 }
