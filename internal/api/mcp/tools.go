@@ -110,7 +110,7 @@ func filterProps(fragment string, keep []string) string {
 // builtin wrappers (memory, channel, agentdef, skilldef, evaluation, context)
 // whose inner `op` field already discriminates the operation.
 func toolDescriptors() []loommcp.ToolDescriptor {
-	return append(append(baseToolDescriptors(), aclToolDescriptors()...), clientDefToolDescriptor(), egressRouteDefToolDescriptor(), outboundWebhookDefToolDescriptor(), designSystemDefToolDescriptor(), fontDefToolDescriptor(), telemetryToolDescriptor(), modelConfigToolDescriptor(), calcToolDescriptor(), workspaceToolDescriptor(), streamWalksToolDescriptor())
+	return append(append(baseToolDescriptors(), aclToolDescriptors()...), clientDefToolDescriptor(), egressRouteDefToolDescriptor(), outboundWebhookDefToolDescriptor(), designSystemDefToolDescriptor(), fontDefToolDescriptor(), telemetryToolDescriptor(), modelConfigToolDescriptor(), calcToolDescriptor(), workspaceToolDescriptor(), streamWalksToolDescriptor(), walkGroupToolDescriptor())
 }
 
 // reviewRunSchema is review_run's input.
@@ -361,7 +361,6 @@ func baseToolDescriptors() []loommcp.ToolDescriptor {
 				}
 			}`),
 		},
-		walkGroupToolDescriptor(),
 		{
 			Name:        "list_runs",
 			Description: "Enumerate runs in one of three ways \u2014 pass exactly one of `user_id`, `walk_id` or `parent_run_id`; there is no unfiltered listing of everything in the deployment. With `user_id`: that user's runs, newest first; optional `status` filters to queued / running / completed / failed / cancelled and `limit` (1\u2013200) caps the list. With `walk_id` \u2014 the run_id a team walk returned: the walk's own run and every run it spawned, oldest first, one page at a time; `limit` (1\u20131000, default 100) sizes the page and `cursor` continues from the previous page's `next_cursor`, which is empty on the last page (`status` does not apply). With `parent_run_id` \u2014 any run's run_id: that run's direct children (the runs it started itself, for example through the Agent tool), of every status, oldest first, paged like `walk_id`; the run itself and its grandchildren are not in it. Use it to find runs when you do not already hold an agent_id, or to see every agent one walk ran. Do NOT use it to poll one run you already have a handle for \u2014 get_run answers that directly and more cheaply. It returns run metadata, never transcripts or final text.",
