@@ -380,6 +380,8 @@ var tableCoverageMap = map[string]tableCoverage{
 		Reason: "positions of external change subscribers; meaningless on another instance"},
 	"channel_hook_state": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "advisory hook progress owned by the source; the target re-decides held messages"},
+	"team_walk_limit_hits": {Kind: coverOmitted, Backends: onBoth,
+		Reason: "how often the source's walks over a queued message ran out of time; the target counts its own walks"},
 	"dynamic_agents": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "TTL-bound, run-scoped registrations"},
 	// RFC GW P4: a tenant's egress routes. Carrying them needs a section and
