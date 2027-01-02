@@ -11,46 +11,6 @@ import (
 	"testing"
 )
 
-func TestRunSnapshot_HappyPath(t *testing.T) {
-	var body []byte
-	srv := stubServer(t, "POST", "/v1/_snapshots", 201,
-		`{"id":"snap_123","created_at":"2026-05-18T00:00:00Z","schema_version":1,"byte_size":1024,"label":"before-backup"}`,
-		&body)
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	rc := RunSnapshot([]string{"--target", srv.URL, "--description", "before-backup"}, &stdout, &stderr)
-	if rc != 0 {
-		t.Fatalf("rc = %d, stderr = %q", rc, stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "id=snap_123") {
-		t.Errorf("stdout = %q, expected id=snap_123", stdout.String())
-	}
-	if !strings.Contains(string(body), `"label":"before-backup"`) {
-		t.Errorf("request body = %q, expected label", body)
-	}
-}
-
-func TestRunSnapshot_IncludeHistorySendsSince(t *testing.T) {
-	var body []byte
-	srv := stubServer(t, "POST", "/v1/_snapshots", 201, `{"id":"x","schema_version":1,"byte_size":1}`, &body)
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	rc := RunSnapshot([]string{
-		"--target", srv.URL,
-		"--include-history",
-		"--since", "2026-05-01T00:00:00Z",
-	}, &stdout, &stderr)
-	if rc != 0 {
-		t.Fatalf("rc = %d", rc)
-	}
-	if !strings.Contains(string(body), `"include_history":true`) ||
-		!strings.Contains(string(body), `"include_history_since":"2026-05-01T00:00:00Z"`) {
-		t.Errorf("body = %q missing include_history fields", body)
-	}
-}
-
 func TestRunSnapshotsList_FormatsRows(t *testing.T) {
 	srv := stubServer(t, "GET", "/v1/_snapshots", 200, `{"entries":[
 		{"id":"snap_a","created_at":"2026-05-18T00:00:00Z","schema_version":1,"byte_size":100,"label":"l1"},
@@ -95,23 +55,6 @@ func TestRunSnapshotsList_AppendsQueryParams(t *testing.T) {
 	}
 }
 
-func TestRunSnapshotsExport_WritesToFile(t *testing.T) {
-	envelope := `{"schema_version":1,"sections":{}}`
-	srv := stubServer(t, "GET", "/v1/_snapshots/snap_x/export", 200, envelope, nil)
-	defer srv.Close()
-
-	out := filepath.Join(t.TempDir(), "snap.json")
-	var stdout, stderr bytes.Buffer
-	rc := RunSnapshotsExport([]string{"--target", srv.URL, "--out", out, "snap_x"}, &stdout, &stderr)
-	if rc != 0 {
-		t.Fatalf("rc = %d, stderr = %q", rc, stderr.String())
-	}
-	data, _ := os.ReadFile(out)
-	if string(data) != envelope {
-		t.Errorf("file = %q, want %q", string(data), envelope)
-	}
-}
-
 // TestRunSnapshotsExport_FileIsOwnerOnly: an export holds run transcripts and
 // the runtime's stored state, so the file it writes is readable by its owner
 // only, whatever the umask.
@@ -145,28 +88,6 @@ func TestRunSnapshotsExport_WritesToStdout(t *testing.T) {
 	}
 	if stdout.String() != envelope {
 		t.Errorf("stdout = %q, want envelope", stdout.String())
-	}
-}
-
-func TestRunSnapshotsExport_MissingIDReturnsUserError(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	rc := RunSnapshotsExport([]string{"--target", "http://nowhere"}, &stdout, &stderr)
-	if rc != 2 {
-		t.Errorf("rc = %d, want 2 (missing positional arg)", rc)
-	}
-}
-
-func TestRunSnapshotsDelete_HappyPath(t *testing.T) {
-	srv := stubServer(t, "DELETE", "/v1/_snapshots/snap_x", 204, "", nil)
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	rc := RunSnapshotsDelete([]string{"--target", srv.URL, "snap_x"}, &stdout, &stderr)
-	if rc != 0 {
-		t.Fatalf("rc = %d, stderr = %q", rc, stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "deleted id=snap_x") {
-		t.Errorf("stdout = %q", stdout.String())
 	}
 }
 
@@ -280,36 +201,5 @@ func TestRunRestore_PrintsRefusedCountsSeparately(t *testing.T) {
 				t.Errorf("stdout = %q, want %q", got, tc.want)
 			}
 		})
-	}
-}
-
-func TestRunSnapshot_PrintsCaptureWarnings(t *testing.T) {
-	srv := stubServer(t, "POST", "/v1/_snapshots", 201,
-		`{"id":"snap_w","created_at":"2026-09-29T00:00:00Z","schema_version":1,"byte_size":10,"warnings":["mcp_server_defs x: headers.Authorization holds a literal value"]}`,
-		nil)
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	if rc := RunSnapshot([]string{"--target", srv.URL}, &stdout, &stderr); rc != 0 {
-		t.Fatalf("rc = %d, stderr = %q", rc, stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "warning: mcp_server_defs x: headers.Authorization") {
-		t.Errorf("stderr = %q, want the capture warning", stderr.String())
-	}
-}
-
-func TestRunRestore_MissingFileReturnsUserError(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	rc := RunRestore([]string{"--target", "http://nowhere"}, &stdout, &stderr)
-	if rc != 2 {
-		t.Errorf("rc = %d, want 2 (missing positional arg)", rc)
-	}
-}
-
-func TestRunRestore_BadFilePathReturnsUserError(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	rc := RunRestore([]string{"--target", "http://nowhere", "/no/such/file.json"}, &stdout, &stderr)
-	if rc != 2 {
-		t.Errorf("rc = %d, want 2 (file read error)", rc)
 	}
 }

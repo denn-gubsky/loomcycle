@@ -1,7 +1,6 @@
 package config
 
 import (
-	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -17,9 +16,7 @@ func TestModelTenantPolicy_RefusesWhatWouldAllowMoreThanWritten(t *testing.T) {
 		"tenant_policy: [models]":          "must be a mapping",
 	} {
 		var c ModelConfigConfig
-		if err := yaml.Unmarshal([]byte(doc), &c); err == nil || !strings.Contains(err.Error(), says) {
-			t.Errorf("%s: %v, want %q", doc, err, says)
-		}
+		wantError(t, yaml.Unmarshal([]byte(doc), &c), says)
 	}
 	var c ModelConfigConfig
 	if err := yaml.Unmarshal([]byte("tenant_policy: {models: [], providers: [openai], self_service: false, own_providers: true, operator_key: deny}"), &c); err != nil {

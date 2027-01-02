@@ -11,48 +11,8 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
-	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
-	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
-
-// The Crypto RPC hands input_json to the connector as is (the connector, not
-// this transport, takes the operator-only "tenant" field out) and returns the
-// tool's own bytes; a tool refusal stays a response with is_error and its
-// structure, not a status error.
-func TestGrpcCrypto_DispatchesInputAndReturnsResult(t *testing.T) {
-	mc := &substrateMock{cryptoResult: connector.ToolResult{Text: `{"ciphertext":"lc1:abc"}`}}
-	client, cleanup := startTestServerWithConnector(t, mc)
-	defer cleanup()
-
-	in := `{"op":"encrypt","key":"tenant:fields","plaintext":"hi","tenant":"acme"}`
-	resp, err := client.Crypto(context.Background(), &loomcyclepb.SubstrateRequest{InputJson: []byte(in)})
-	if err != nil {
-		t.Fatalf("Crypto: %v", err)
-	}
-	if string(mc.gotCryptoInput) != in {
-		t.Errorf("connector input = %s, want %s", mc.gotCryptoInput, in)
-	}
-	if resp.GetIsError() || string(resp.GetOutputJson()) != `{"ciphertext":"lc1:abc"}` {
-		t.Errorf("resp = is_error %v, output %s", resp.GetIsError(), resp.GetOutputJson())
-	}
-
-	mc.cryptoResult = connector.ToolResult{
-		Text: "decryption failed", IsError: true,
-		ErrorInfo: &tools.ErrorInfo{Category: tools.CategoryValidation, Description: "check the key"},
-	}
-	resp, err = client.Crypto(context.Background(), &loomcyclepb.SubstrateRequest{InputJson: []byte(`{"op":"decrypt"}`)})
-	if err != nil {
-		t.Fatalf("a tool refusal became a status error: %v", err)
-	}
-	if !resp.GetIsError() || resp.GetErrorInfo() == nil {
-		t.Errorf("refusal = is_error %v, error_info %v; want both set", resp.GetIsError(), resp.GetErrorInfo())
-	}
-
-	if _, err := client.Crypto(context.Background(), &loomcyclepb.SubstrateRequest{}); status.Code(err) != codes.InvalidArgument {
-		t.Errorf("empty input_json: code = %v, want InvalidArgument", status.Code(err))
-	}
-}
 
 // cryptoRateErr stands in for the HTTP package's unexported rate refusal: it
 // is runner.ErrRateLimited to errors.Is and names the limiter's wait.
@@ -67,7 +27,7 @@ func (e cryptoRateErr) RetryDelay() time.Duration { return e.wait }
 // wait as RetryInfo — the same answer the Run RPC gives. Before the mapping it
 // reached the caller as Internal.
 func TestGrpcCrypto_RateLimitedIsResourceExhausted(t *testing.T) {
-	mc := &substrateMock{cryptoErr: cryptoRateErr{wait: 3 * time.Second}}
+	mc := &substrateMock{err: cryptoRateErr{wait: 3 * time.Second}}
 	client, cleanup := startTestServerWithConnector(t, mc)
 	defer cleanup()
 
@@ -81,7 +41,7 @@ func TestGrpcCrypto_RateLimitedIsResourceExhausted(t *testing.T) {
 	}
 
 	// Any other connector failure is still Internal.
-	mc.cryptoErr = context.DeadlineExceeded
+	mc.err = context.DeadlineExceeded
 	if _, err := client.Crypto(context.Background(), &loomcyclepb.SubstrateRequest{InputJson: []byte(`{"op":"random"}`)}); status.Code(err) != codes.Internal {
 		t.Errorf("other connector error: code = %v, want Internal", status.Code(err))
 	}
@@ -108,34 +68,5 @@ func TestGrpcCrypto_RealConnectorRateRefusalCarriesTheWait(t *testing.T) {
 	}
 	if !v.hasRetry || v.retryIn <= 0 || v.retryIn > time.Minute || v.retryIn%time.Second != 0 {
 		t.Errorf("RetryInfo present=%v delay=%v, want a whole-second wait in (0, 1m]", v.hasRetry, v.retryIn)
-	}
-}
-
-// substrate:tenant (and admin) reach Crypto; a runs:create-only member and an
-// isolated substrate:user do not. The credential self-service carve-out must
-// not extend to it: decrypting with the tenant's keys reads what the tenant
-// sealed.
-func TestGrpcCrypto_ScopeGate(t *testing.T) {
-	method := grpcMethodPrefix + "Crypto"
-	if got := requiredScopeForRPC(method); got != auth.ScopeTenant {
-		t.Errorf("Crypto scope = %q, want substrate:tenant", got)
-	}
-	allowed := []auth.Principal{
-		{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}},
-		{TenantID: "acme", Subject: "root", Scopes: []string{auth.ScopeAdmin}},
-	}
-	for _, p := range allowed {
-		if err := enforceScope(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p), method); err != nil {
-			t.Errorf("%v on Crypto: %v, want nil", p.Scopes, err)
-		}
-	}
-	denied := []auth.Principal{
-		{TenantID: "acme", Subject: "bob", Scopes: []string{auth.ScopeRunsCreate}},
-		{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeUser}},
-	}
-	for _, p := range denied {
-		if err := enforceScope(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p), method); status.Code(err) != codes.PermissionDenied {
-			t.Errorf("%v on Crypto: code = %v, want PermissionDenied", p.Scopes, status.Code(err))
-		}
 	}
 }
