@@ -166,7 +166,7 @@ func runsSection() schemaPlan {
 			PRIMARY KEY (tenant_id, scope, scope_id)
 		)`,
 		// RFC JR: walk groups and the places their walks hold. See postgres
-		// migration 0204, which these mirror.
+		// migration 0207, which these mirror.
 		`CREATE TABLE IF NOT EXISTS walk_groups (
 			tenant_id   TEXT NOT NULL DEFAULT '',
 			name        TEXT NOT NULL,

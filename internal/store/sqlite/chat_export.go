@@ -13,7 +13,7 @@ import (
 
 // MemoryPendingOfAgedSession: see the store.Store interface for the contract.
 func (s *Store) MemoryPendingOfAgedSession(ctx context.Context, sessionID string) ([]store.MemoryPendingRow, error) {
-	return s.readMemoryPending(ctx, sqlshared.AgedPendingWhere, sessionID, sessionID)
+	return s.readMemoryPending(ctx, nil, sqlshared.AgedPendingWhere, sessionID, sessionID)
 }
 
 // InterruptPageByRun: see the store.Store interface for the contract.

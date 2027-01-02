@@ -2249,12 +2249,29 @@ func (s *Store) ListWalks(ctx context.Context, f store.WalkFilter, limit int, cu
 	where := `r.walk_team IS NOT NULL`
 	var args []any
 	for _, eq := range []struct{ column, value string }{
-		{"tenant_id", f.TenantID}, {"user_id", f.UserID}, {"walk_team", f.Team},
+		{"tenant_id", f.TenantID}, {"walk_team", f.Team},
 	} {
 		if eq.value != "" {
 			where += ` AND r.` + eq.column + ` = ?`
 			args = append(args, eq.value)
 		}
+	}
+	if f.UserID != "" {
+		who := `r.user_id = ?`
+		args = append(args, f.UserID)
+		for _, l := range f.OrLabels {
+			switch {
+			case l.Name == "":
+				who += ` OR r.walk_labels IS NOT NULL`
+			case l.Value == "":
+				who += ` OR json_type(r.walk_labels, ?) IS NOT NULL`
+				args = append(args, `$."`+l.Name+`"`)
+			default:
+				who += ` OR json_extract(r.walk_labels, ?) = ?`
+				args = append(args, `$."`+l.Name+`"`, l.Value)
+			}
+		}
+		where += ` AND (` + who + `)`
 	}
 	// A label name may hold a dot, so its key is quoted in the path. The name
 	// is checked where the filter enters and is a bound value here.
@@ -3396,7 +3413,7 @@ func (s *Store) SnapshotReadMCPServerDefActive(ctx context.Context) ([]store.MCP
 
 // SnapshotReadMemory implements store.Store. Filters expired rows
 // (consistent with MemoryGet's behaviour at the same layer).
-func (s *Store) SnapshotReadMemory(ctx context.Context) ([]store.MemorySnapshotEntry, error) {
+func (s *Store) SnapshotReadMemory(ctx context.Context, check ...func(store.MemorySnapshotEntry) error) ([]store.MemorySnapshotEntry, error) {
 	now := time.Now().UnixNano()
 	rows, err := s.db.QueryContext(ctx,
 		// See the Postgres sibling: omitting the temporal columns here writes
@@ -3447,6 +3464,9 @@ func (s *Store) SnapshotReadMemory(ctx context.Context) ([]store.MemorySnapshotE
 		if invalidNs.Valid {
 			e.InvalidAt = time.Unix(0, invalidNs.Int64)
 		}
+		if err := store.CheckRow(e, check); err != nil {
+			return nil, err
+		}
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -3455,7 +3475,7 @@ func (s *Store) SnapshotReadMemory(ctx context.Context) ([]store.MemorySnapshotE
 // SnapshotReadChannelMessages implements store.Store. Filters expired
 // rows. Ordered by natural delivery sequence so restore replays
 // messages in their original order.
-func (s *Store) SnapshotReadChannelMessages(ctx context.Context) ([]store.ChannelMessage, error) {
+func (s *Store) SnapshotReadChannelMessages(ctx context.Context, check ...func(store.ChannelMessage) error) ([]store.ChannelMessage, error) {
 	now := time.Now().UnixNano()
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, channel, tenant_id, scope, scope_id, payload, published_at, expires_at, visible_at, published_by_user_id,
@@ -3503,6 +3523,9 @@ func (s *Store) SnapshotReadChannelMessages(ctx context.Context) ([]store.Channe
 		if publishedBy.Valid {
 			m.PublishedByUserID = publishedBy.String
 		}
+		if err := store.CheckRow(m, check); err != nil {
+			return nil, err
+		}
 		out = append(out, m)
 	}
 	return out, rows.Err()
@@ -3538,7 +3561,7 @@ func (s *Store) SnapshotReadChannelCursors(ctx context.Context) ([]store.Channel
 // SnapshotReadEvaluations implements store.Store. Ordered by
 // created_at ASC so the envelope's evaluations section preserves
 // submission order; post-restore aggregates see the same time series.
-func (s *Store) SnapshotReadEvaluations(ctx context.Context) ([]store.EvaluationRow, error) {
+func (s *Store) SnapshotReadEvaluations(ctx context.Context, check ...func(store.EvaluationRow) error) ([]store.EvaluationRow, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT eval_id, run_id, def_id, score, dimensions, judgement, rationale,
 		        emitter_role, emitter_agent_id, emitter_run_id, created_at
@@ -3590,6 +3613,9 @@ func (s *Store) SnapshotReadEvaluations(ctx context.Context) ([]store.Evaluation
 			r.EmitterRunID = emitterRunID.String
 		}
 		r.CreatedAt = time.Unix(0, createdNs)
+		if err := store.CheckRow(r, check); err != nil {
+			return nil, err
+		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -5360,13 +5386,13 @@ func (s *Store) MemoryPendingTargetsAllTenants(ctx context.Context, scope store.
 
 // SnapshotReadMemoryPending returns every un-drained queue row, every tenant's
 // and target's, each target's rows in drain order.
-func (s *Store) SnapshotReadMemoryPending(ctx context.Context) ([]store.MemoryPendingRow, error) {
-	return s.readMemoryPending(ctx, `drained_at IS NULL`)
+func (s *Store) SnapshotReadMemoryPending(ctx context.Context, check ...func(store.MemoryPendingRow) error) ([]store.MemoryPendingRow, error) {
+	return s.readMemoryPending(ctx, check, `drained_at IS NULL`)
 }
 
 // readMemoryPending reads the queue rows a fixed WHERE selects, in one stable
 // order. where is never caller text.
-func (s *Store) readMemoryPending(ctx context.Context, where string, args ...any) ([]store.MemoryPendingRow, error) {
+func (s *Store) readMemoryPending(ctx context.Context, check []func(store.MemoryPendingRow) error, where string, args ...any) ([]store.MemoryPendingRow, error) {
 	// #nosec G202 -- where is a constant of this package or sqlshared; values are bound
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, tenant_id, scope, scope_id, payload, origin, source_session_id, source_run_id, created_at
@@ -5397,6 +5423,9 @@ func (s *Store) readMemoryPending(ctx context.Context, where string, args ...any
 		r.SourceSessionID = srcSession.String
 		r.SourceRunID = srcRun.String
 		r.CreatedAt = time.Unix(0, createdNs)
+		if err := store.CheckRow(r, check); err != nil {
+			return nil, err
+		}
 		out = append(out, r)
 	}
 	return out, rows.Err()

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
@@ -15,6 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/runstate"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/walkaccess"
 )
 
 const (
@@ -32,13 +34,34 @@ const (
 	// walkNeedsBatch bounds the walks one look reads, so that one crowded
 	// batch does not make many walks' answers partial.
 	walkNeedsBatch = 10
+
+	// walkStreamAccessTTL is how long a stream trusts the rules it was opened
+	// with: a colleague's walk stops within this, and the rule cache's few
+	// seconds, of the rule or the group membership being taken away (RFC JQ).
+	walkStreamAccessTTL = 30 * time.Second
 )
 
 // StreamWalks is the run-state stream of many team walks: every transition of
 // a matching walk's own run and of the runs in it. The one implementation
 // behind GET /v1/walks/stream, the gRPC StreamWalks and MCP stream_walks, so
-// who sees what is decided here, by the listing's rule (listWalks).
+// who sees what is decided here, by the listing's rule (listWalks): one's own
+// walks, and the labelled ones a rule grants, without their content.
 func (s *Server) StreamWalks(ctx context.Context, req connector.WalkStreamRequest, visit connector.WalkStreamVisitor) error {
+	return s.streamWalks(ctx, req, visit, walkStreamAccessTTL, s.currentRules)
+}
+
+// currentRules is p with the access rules as they stand now.
+func (s *Server) currentRules(ctx context.Context, p auth.Principal) (auth.Principal, error) {
+	if s.aclResolver == nil {
+		return p, nil
+	}
+	return s.aclResolver.Resolve(ctx, p)
+}
+
+// streamWalks is StreamWalks with its re-check's interval and source, which a
+// test sets.
+func (s *Server) streamWalks(ctx context.Context, req connector.WalkStreamRequest, visit connector.WalkStreamVisitor,
+	accessTTL time.Duration, rules func(context.Context, auth.Principal) (auth.Principal, error)) error {
 	if s.runStateBus == nil {
 		return connector.ErrRunStateStreamUnavailable
 	}
@@ -46,17 +69,16 @@ func (s *Server) StreamWalks(ctx context.Context, req connector.WalkStreamReques
 		return err
 	}
 	tenant, all := s.principalTenantScope(ctx, req.Tenant)
-	userID := ""
 	p, ok := auth.PrincipalFromContext(ctx)
-	own := auth.OwnRowsOnly(p, ok)
-	if own {
-		userID = p.Subject
-	}
+	w := &walkStream{s: s, req: req, visit: visit, tree: s.runTree(ctx), teams: map[string]string{}, looks: map[string][]time.Time{}, told: map[string]string{},
+		own: auth.OwnRowsOnly(p, ok), userID: p.Subject, accessTTL: accessTTL, rules: rules}
+	w.allow(p)
 	// Judged before an event takes a place in the buffer, so a busy tenant's
-	// other runs cannot push a walk's out of it.
-	sub := s.runStateBus.SubscribeMatching(userID, walkStreamBuffer, func(e runstate.RunStateEvent) bool {
+	// other runs cannot push a walk's out of it. A colleague's run is judged by
+	// its labels alone here, under the bus's lock; event asks the rules.
+	sub := s.runStateBus.SubscribeMatching("", walkStreamBuffer, func(e runstate.RunStateEvent) bool {
 		switch {
-		case !all && e.TenantID != tenant, own && (userID == "" || e.UserID != userID):
+		case !all && e.TenantID != tenant, w.own && !w.maybeShown(e):
 			return false
 		case !labelsMatch(req.Labels, e.ParentContext):
 			return false
@@ -67,7 +89,6 @@ func (s *Server) StreamWalks(ctx context.Context, req connector.WalkStreamReques
 	})
 	defer sub.Close()
 
-	w := &walkStream{s: s, req: req, visit: visit, tree: s.runTree(ctx), teams: map[string]string{}, looks: map[string][]time.Time{}, told: map[string]string{}}
 	err := w.run(ctx, sub)
 	if errors.Is(err, connector.ErrStopStreaming) {
 		return nil
@@ -99,6 +120,68 @@ type walkStream struct {
 	teams map[string]string      // walk run id -> its team
 	looks map[string][]time.Time // walk run id -> when to look at who it needs
 	told  map[string]string      // walk run id -> the needs_person last sent
+
+	// own: the caller reads only its own walks (userID's), and the labelled
+	// ones its rules grant. caller holds the rules as last read, every
+	// accessTTL. own, userID and orLabels, what the rules name, are read on the
+	// publishers' goroutines too.
+	own       bool
+	userID    string
+	caller    auth.Principal
+	accessTTL time.Duration
+	rules     func(context.Context, auth.Principal) (auth.Principal, error)
+	orLabels  atomic.Pointer[[]store.WalkLabelMatch]
+}
+
+// allow makes p, with the rules it holds, the caller the stream serves.
+func (w *walkStream) allow(p auth.Principal) {
+	w.caller = p
+	f := store.WalkFilter{UserID: p.Subject}
+	walkaccess.Widen(auth.WithPrincipal(context.Background(), p), &f)
+	w.orLabels.Store(&f.OrLabels)
+}
+
+// maybeShown reports whether the caller may see the run of e: its own, or one
+// with a label its rules name. Wider than the rules, never narrower.
+func (w *walkStream) maybeShown(e runstate.RunStateEvent) bool {
+	if w.userID == "" {
+		return false
+	}
+	if e.UserID == w.userID {
+		return true
+	}
+	if e.ParentContext == nil {
+		return false
+	}
+	for _, l := range *w.orLabels.Load() {
+		if v, ok := e.ParentContext.Labels[l.Name]; ok && (l.Value == "" || l.Value == v) || l.Name == "" && len(e.ParentContext.Labels) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// view says what the caller may see of run under the rules last read.
+func (w *walkStream) view(ctx context.Context, run store.Run) walkaccess.View {
+	if !w.own {
+		return walkaccess.Full
+	}
+	return walkaccess.Of(auth.WithPrincipal(ctx, w.caller), run)
+}
+
+// recheck reads the caller's rules again. When they cannot be read it keeps
+// none, so only the caller's own walks are sent until a later re-check reads
+// them.
+func (w *walkStream) recheck(ctx context.Context) {
+	p, err := w.rules(ctx, w.caller)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.WarnContext(ctx, "walk stream: the caller's access rules could not be read again; only its own walks are sent", "err", err)
+		}
+		p = w.caller
+		p.Effective = nil
+	}
+	w.allow(p)
 }
 
 func (w *walkStream) run(ctx context.Context, sub *runstate.Subscription) error {
@@ -108,6 +191,12 @@ func (w *walkStream) run(ctx context.Context, sub *runstate.Subscription) error 
 	}
 	timer := time.NewTimer(time.Hour)
 	defer timer.Stop()
+	var recheck <-chan time.Time
+	if w.own {
+		t := time.NewTicker(w.accessTTL)
+		defer t.Stop()
+		recheck = t.C
+	}
 	for {
 		if next, ok := w.nextLook(); ok {
 			timer.Reset(max(0, time.Until(next)))
@@ -117,6 +206,8 @@ func (w *walkStream) run(ctx context.Context, sub *runstate.Subscription) error 
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-recheck:
+			w.recheck(ctx)
 		case <-timer.C:
 			if err := w.look(ctx); err != nil {
 				return err
@@ -163,7 +254,11 @@ func (w *walkStream) event(ctx context.Context, evt runstate.RunStateEvent) erro
 	if inWalk != "" && !w.teamMatches(w.teamOf(ctx, inWalk)) {
 		inWalk = ""
 	}
-	if ownTeam == "" && inWalk == "" || !w.tree.Reaches(evt.RunID) {
+	if ownTeam == "" && inWalk == "" {
+		return nil
+	}
+	view := w.view(ctx, store.Run{ID: evt.RunID, AgentID: evt.AgentID, UserID: evt.UserID, TenantID: evt.TenantID, ParentContext: evt.ParentContext})
+	if view == walkaccess.Hidden || !w.tree.Reaches(evt.RunID) {
 		return nil
 	}
 	if ownTeam != "" {
@@ -181,6 +276,9 @@ func (w *walkStream) event(ctx context.Context, evt runstate.RunStateEvent) erro
 		return nil
 	}
 	out := runStateEventToConnector(evt)
+	if view != walkaccess.Full {
+		out.Withhold()
+	}
 	return w.visit(connector.WalkStreamFrame{Event: &out})
 }
 
@@ -255,7 +353,7 @@ func (w *walkStream) look(ctx context.Context) error {
 				continue
 			}
 			// An ended walk's own event says so, and that nobody is needed.
-			if run.Status == store.RunRunning && w.tree.ReachesKnown(runLink(run)) {
+			if run.Status == store.RunRunning && w.view(ctx, run) != walkaccess.Hidden && w.tree.ReachesKnown(runLink(run)) {
 				walks = append(walks, run)
 			}
 		}
@@ -277,6 +375,9 @@ func (w *walkStream) look(ctx context.Context) error {
 			// A "running" event with no wait says the run's wait is over.
 			evt.AwaitedState, evt.AwaitedOn = awaited.ForRun(ctx, w.s.store, run.ID)
 			evt.NeedsPerson = n
+			if w.view(ctx, run) != walkaccess.Full {
+				evt.Withhold()
+			}
 			if err := w.visit(connector.WalkStreamFrame{Event: &evt}); err != nil {
 				return err
 			}

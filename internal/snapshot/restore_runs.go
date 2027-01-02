@@ -153,6 +153,10 @@ func restorePausedRunsSection(ctx context.Context, rs *restoreRun) error {
 				result.PausedRunsRestored++
 			}
 
+			if e.TranscriptError != "" {
+				result.Warnings = append(result.Warnings, fmt.Sprintf("paused_run %s: the snapshot has none of its transcript, so it cannot be resumed from it: reading it failed when the snapshot was made: %s", e.RunID, e.TranscriptError))
+			}
+
 			// Transcript events for the run, written as one batch in captured
 			// order under seqs this store mints. The captured seq is the
 			// source's key in a table-global sequence and is not carried.

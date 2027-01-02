@@ -414,18 +414,50 @@ curl "…/v1/walks?label=project:p-17&status=running"
   carries them in `parent_context.labels`, a member's sub-agents too. A walk that
   a member starts keeps the outer walk's labels and may add its own, but not
   change one.
-- **A label grants nothing, and anyone who starts a walk can write any label.** Do not
-  decide by a label who may do what. Everyone who can read the walk reads its labels, so
+- **A label grants nothing by itself, and anyone who starts a walk can write any label.** Do
+  not decide by a label who may act. Everyone who can read the walk reads its labels, so
   a value holding a secret the server knows is refused.
 - **The listing** is newest first. `label` is repeatable and every one must match;
   `team`, `status` (repeatable, any of them), `limit` (1 to 100, default 50) and
   `cursor` narrow and page it. Without a label it lists every walk you may read, walks
   a schedule, webhook or subscription started included: those have no labels.
 - **Who sees a walk** is the rule of `GET /v1/runs/{run_id}`: a tenant operator sees its
-  tenant's walks, anyone else the walks they started. An admin may name a `tenant`.
+  tenant's walks, anyone else the walks they started and the ones a rule shows them (see
+  below). An admin may name a `tenant`.
 - A page can be short, or empty, while `next_cursor` is not: only an empty
   `next_cursor` is the end.
 - A row has the walk's `terminal`, not its final text: read the run for that.
+
+**Showing a project's walks to colleagues.** People see only the walks they started. To let
+a group follow one project, an operator writes a rule on the label:
+
+```yaml
+acls:
+  project-17:
+    description: Follow the walks of project p-17
+    rules:
+      - { effect: allow, actions: [read], resources: ["walk:project/p-17"] }
+acl_bindings:
+  - { acl: project-17, group: p17-people, tenant: acme }
+```
+
+They then find those walks in the listing and on the live stream of walks, and read each
+walk's run and the runs in it, as rows: the status, the starter, the labels, the state it is
+in, which runs wait for a person, the tokens and the cost. Such a row says
+`"content": "withheld"`, and has no `result`, `spec`, `draft`, `held_review` or `error`; the
+`stop_reason` of a cancelled run is `cancelled`, without the reason somebody gave. The
+transcript, the prompts and a run's own event stream stay closed, and nobody can steer,
+cancel, answer or review another person's walk this way.
+
+- `walk:project/*` covers every value of the label and `walk:*` every walk that has a label.
+  A walk without labels is never shown.
+- When a walk has several labels, one allow is enough, and a deny on any of them refuses.
+- In a value, write `/` as `%2F`, a space as `%20`, and `*`, `?` and `%` as `%2A`, `%3F` and
+  `%25`.
+- Since anyone who starts a walk chooses its labels, a label can show a person's own walk to
+  the group. It can never open somebody else's.
+- A token limited to some agents still sees only the walks those agents could have started,
+  and an isolated member sees only its own.
 
 **The walks of one task.** A walk started with `board_chunk_id` is found by that chunk,
 with no label:
@@ -479,7 +511,9 @@ curl -N "…/v1/walks/stream?label=project:p-17&walks_only=true"
 ```
 
 - `label`, `team` and `tenant` narrow it as they narrow the listing, and the same walks are
-  visible. `walks_only=true` leaves out the runs inside the walks.
+  visible. One that only a rule shows you is sent without its `error` and marked
+  `"content": "withheld"`. When the rule or your group membership is taken away, it stops
+  coming within a minute. `walks_only=true` leaves out the runs inside the walks.
 - `stream_open` comes first. Open the stream, then list the walks when it arrives: nothing
   falls between the two.
 - `run_state` is one transition, with the fields of the per-user stream
@@ -576,8 +610,10 @@ turn. The member then reads `awaited_state: "input"`, and:
 - if the state is armed for review, each answer is held for a verdict first, and
   the member parks once it is approved. Parking never skips a verdict.
 
-A parked member waits for as long as it takes, and its walk with it. To limit
-that, add `interactive_ttl_seconds` to the retune: when no message arrives within
+A parked member waits for as long as it takes, and its walk with it, except in a
+walk a channel subscription started: that one is cancelled 24 hours after it
+started ([Armed subscriptions](#armed-subscriptions--a-promoted-team-that-runs-itself)).
+To limit the wait yourself, add `interactive_ttl_seconds` to the retune: when no message arrives within
 it, the member is released as above. Its `stop_reason` is then `idle_timeout`,
 which tells a release nobody made from one a person did. The time starts again
 at each message, applies from the member's next park, and 0 removes it. The
@@ -784,8 +820,24 @@ on a subscribed source becomes a wave of agent runs. Arrive at it deliberately.
 - **A failing walk backs off** (exponential, capped at 10 minutes, cleared by a
   success). A failed walk does not ack its source, so without this a poison
   message would drive the same failure every tick.
+- **Walks run side by side.** A replica runs up to 4 subscribed walks at once,
+  of which one tenant has at most 2, and a team never has two. A walk with no
+  place waits for one. A walk that waits for a person keeps its place while it
+  waits, so a tenant with two such walks starts no other until one ends.
+- **A subscribed walk is cancelled 24 hours after it started**, time spent
+  parked or paused included, and gives up its place. Its members' runs are
+  cancelled with it. ⚠️ If it had not acknowledged its message yet, a later sweep
+  **runs the whole wave again, and it is billed again**; its failed results have
+  gone to the sink. With the default `after_results` that is a walk still in its
+  Starter, one with a member parked or held for review there included. A walk
+  past its Starter, or with `ack: after_read`, has acknowledged the message, so
+  it is not run again. Answer within a day, or set `interactive_ttl_seconds`.
+- **Each walk pins a database connection until it ends** in a cluster without
+  `cluster.session_lock: lease`, so 4 walks hold 4. Their members' runs pin none,
+  but need connections from the same pool to record their work: a small
+  `storage.pg_max_open_conns` (about 4 to 6) can run out. Raise it, or use `lease`.
 - The sweep runs every 15 seconds: the worst-case latency between a message
-  landing and its wave starting.
+  landing and its wave starting, when there is a place for the walk.
 
 **`system-channels` — the runtime's own `_system/*` channels.** Declares the
 five a workflow can actually read, so a Starter can source a clock or an

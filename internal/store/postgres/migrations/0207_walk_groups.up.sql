@@ -1,4 +1,4 @@
--- 0204_walk_groups.up.sql — a shared limit on team walks, with a queue (RFC JR).
+-- 0207_walk_groups.up.sql — a shared limit on team walks, with a queue (RFC JR).
 --
 -- walk_places holds one row per walk of a group that runs or waits. Whether it
 -- counts is runs.status, read by the run's primary key, so a run frees its

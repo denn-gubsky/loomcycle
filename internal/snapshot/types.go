@@ -1343,7 +1343,7 @@ type PausedRunEntry struct {
 	DeliveryAltKey   string            `json:"delivery_alt_key,omitempty"`
 	TranscriptEvents []TranscriptEvent `json:"transcript_events"`
 	// TranscriptError records a per-run transcript-read failure. Set
-	// when GetTranscript returned an error during capture; the entry
+	// when reading the run's events failed during capture; the entry
 	// is otherwise included in the snapshot (RunID, AgentID etc.
 	// survive). Operators inspect this field to know which runs lost
 	// their replay context and may need manual recovery.
