@@ -24,6 +24,9 @@ func TestMergeSampling_PerFieldOverlay(t *testing.T) {
 	if MergeSampling(nil, nil) != nil || !reflect.DeepEqual(MergeSampling(base, nil), base) {
 		t.Error("nil must merge as nothing set")
 	}
+	if got, over := MergeSampling(nil, &Sampling{TopP: new(0.5)}), (&Sampling{TopP: new(0.5)}); !reflect.DeepEqual(got, over) {
+		t.Errorf("over nothing: %+v, want %+v", got, over)
+	}
 }
 
 func TestSampling_CloneAndMergeCoverEveryField(t *testing.T) {
