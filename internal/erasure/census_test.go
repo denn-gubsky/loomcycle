@@ -197,6 +197,7 @@ var storeCensus = map[string]decision{
 	"token_usage.user_id":                  usage,
 	"token_usage.credential_scope_id":      usage,
 	"token_usage.user_tier":                kind,
+	"walk_groups.updated_by":               author,
 	"usage_archive.user_id":                usage,
 	"usage_archive.user_tier":              kind,
 	"usage_carry.user_id":                  {erased, "usage_carry", plain},

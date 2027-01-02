@@ -396,7 +396,9 @@ was about:
          "board_chunk_id": "c1", "board_scope": "tenant", "labels": {"project": "p-17"}}
 ```
 
-`terminal` is the end state and is there only when the walk completed. The board
+`started` is false for a walk that was cancelled, or refused, while it waited
+in its walk group. `terminal` is the end state and is there only when the walk
+completed. The board
 fields are there only for a walk bound to a chunk, `labels` only when it has
 some. A code hook reads `ev.walk`. The call is made once and not repeated after
 a failure, so treat it as a hint and read `GET /v1/walks` for what is true.
