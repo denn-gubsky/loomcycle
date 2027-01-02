@@ -66,6 +66,8 @@ func TestHTTPSurface_RepresentativeRoutes(t *testing.T) {
 		{"POST", "/v1/_document/project", typeLevel("write", "document"), true},
 		{"PUT", "/v1/_limits", instance("manage", "runtime", "limits"), true},
 		{"GET", "/v1/_limits", instance("read", "runtime", "limits"), true},
+		{"PUT", "/v1/_walk_groups", instance("manage", "runtime", "limits"), true},
+		{"GET", "/v1/_walk_groups", instance("read", "runtime", "limits"), true},
 		{"POST", "/v1/_users", instance("manage", "principal", "user:*"), true},
 		// RFC IP: a guest is asked about as the user it is, not as "guests".
 		{"GET", "/v1/_users/guests", instance("read", "principal", "user:*"), true},

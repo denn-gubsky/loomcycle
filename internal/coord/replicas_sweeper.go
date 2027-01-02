@@ -297,7 +297,9 @@ func (s *ReplicasSweeper) reapReplica(ctx context.Context, replicaID string) err
 		   SET status = 'failed',
 		       completed_at = now(),
 		       error = 'owner replica died before the queued run started',
-		       stop_reason = 'replica_died',
+		       -- A walk waiting in its group (RFC JR): the one waited for there.
+		       stop_reason = CASE WHEN EXISTS (SELECT 1 FROM walk_places p WHERE p.run_id = runs.id)
+		                          THEN 'queue_lost' ELSE 'replica_died' END,
 		       draft = NULL,
 		       queued_input = NULL,
 		       idempotency_key = NULL,
