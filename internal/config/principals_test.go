@@ -336,8 +336,7 @@ document_sources:
 	}
 }
 
-// A gate's secret may not be a principal's bearer: whoever holds the bearer
-// could sign any identity the gate maps.
+// A gate's secret may not be a principal's bearer.
 func TestLoad_AForwardAuthGateRefusesAPrincipalsBearer(t *testing.T) {
 	const env = "LOOMCYCLE_RELOADTEST_SHARED"
 	t.Setenv(env, strings.Repeat("s", 40))
