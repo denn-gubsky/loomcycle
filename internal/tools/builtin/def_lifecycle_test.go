@@ -373,6 +373,8 @@ func TestDefLifecycle_ForkByNameFindsTheOwnThenTheSharedParent(t *testing.T) {
 		if second := mustDef(t, tool, acme, fork); second["parent_def_id"] != first["def_id"] {
 			t.Errorf("second fork's parent = %v, want acme's own %v", second["parent_def_id"], first["def_id"])
 		}
+		// A fork may send no overlay: a copy of its parent.
+		mustDef(t, tool, acme, `{"op":"fork","name":"seeded"}`)
 		for _, v := range listedVersions(t, tool, asTenant(base, "globex"), "seeded") {
 			if v["def_id"] != shared {
 				t.Errorf("globex lists acme's fork %v", v["def_id"])

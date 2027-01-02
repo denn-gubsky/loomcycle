@@ -177,6 +177,11 @@ func TestAgentDef_EveryOverlayFieldIsStoredInheritedAndCompared(t *testing.T) {
 			if with["deduplicated"] == true || with["def_id"] == without["def_id"] {
 				t.Errorf("a create changing only %s came back as the version before it", f.field)
 			}
+			// The same create again is answered with the version there is, or a
+			// caller re-registering its agents would add one each time.
+			if again := mustDef(t, tool, ctx, createInput("x-"+f.field, overlay(f.value))); again["deduplicated"] != true || again["def_id"] != with["def_id"] {
+				t.Errorf("an identical create made %v, want %v deduplicated", again["def_id"], with["def_id"])
+			}
 			if moved := with["content_sha256"] != without["content_sha256"]; moved != hashed[f.field] {
 				t.Errorf("the content hash moved: %v, want %v", moved, hashed[f.field])
 			}

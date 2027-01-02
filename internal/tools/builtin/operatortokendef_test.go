@@ -339,11 +339,14 @@ func TestOperatorTokenDef_RestrictionsAreStoredAndSurviveRotation(t *testing.T) 
 	} {
 		t.Run(tc.fields, func(t *testing.T) {
 			name := fmt.Sprintf("t%d", i)
-			for _, call := range []string{
-				`{"op":"create","name":"` + name + `","tenant_id":"acme",` + tc.fields + `}`,
-				`{"op":"rotate","name":"` + name + `"}`,
-			} {
+			var defID string
+			for _, op := range []string{"create", "rotate"} {
+				call := `{"op":"create","name":"` + name + `","tenant_id":"acme",` + tc.fields + `}`
+				if op == "rotate" {
+					call = `{"op":"rotate","def_id":"` + defID + `"}`
+				}
 				out := mustOp(t, tool, ctx, call)
+				defID, _ = out["def_id"].(string)
 				stored := storedRow(t, st, out).RestrictionsJSON
 				got, err := auth.ParseRestrictions(stored)
 				if err != nil {
