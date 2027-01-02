@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -37,6 +38,8 @@ func TestTeamDef_AnOverlayNotReadAsWrittenIsRefusedAndStoresNothing(t *testing.T
 			withTopKey(`"hoks":{"run_end":["audit"]}`), "hoks", []string{`unknown key "hoks"`, `"hooks"`}},
 		"a key the runtime does not know": {
 			withTopKey(`"extras":1`), "extras", []string{`unknown key "extras"`}},
+		"a walk group's number in the team": {
+			withTopKey(`"walk_limit":{"group":"g","max_running":2}`), "walk_limit.max_running", []string{`unknown key "max_running"`}},
 		"a key repeated exactly": {
 			`{"entry":"nowhere",` + strings.TrimPrefix(validTeamGraph, "{"), "entry", []string{"written twice"}},
 		"an unknown key in a team's own agent": {
@@ -204,4 +207,37 @@ func teamOpByID(t *testing.T, tool *TeamDef, ctx context.Context, op, defID stri
 		t.Fatalf("%s %s: %v", op, defID, err)
 	}
 	return res
+}
+
+// A fork keeps the walk group its parent names, changes it, or leaves it with
+// an explicit null.
+func TestTeamDefFork_TheWalkGroupIsKeptChangedOrLeft(t *testing.T) {
+	tool, base, done := teamDefFixture(t)
+	defer done()
+	ctx := asOperator(base)
+	if res := teamOp(t, tool, ctx, "create", "grouped", withTopKey(`"walk_limit":{"group":"a"}`)); res.IsError {
+		t.Fatal(res.Text)
+	}
+	for _, tc := range []struct{ overlay, want string }{
+		{`{"max_iterations":4}`, "a"}, {`{"walk_limit":{"group":"b"}}`, "b"}, {`{"walk_limit":null}`, ""},
+	} {
+		res := teamOp(t, tool, ctx, "fork", "grouped", tc.overlay)
+		if res.IsError {
+			t.Fatalf("fork %s: %s", tc.overlay, res.Text)
+		}
+		var out struct {
+			DefID string `json:"def_id"`
+		}
+		if err := json.Unmarshal([]byte(res.Text), &out); err != nil {
+			t.Fatal(err)
+		}
+		row, err := tool.Store.TeamDefGet(ctx, out.DefID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		def, err := teamgraph.Parse(row.Definition)
+		if err != nil || def.WalkGroup() != tc.want {
+			t.Errorf("fork %s = group %q (%v), want %q", tc.overlay, def.WalkGroup(), err, tc.want)
+		}
+	}
 }

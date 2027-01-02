@@ -129,6 +129,25 @@ type Definition struct {
 	// or skill stores, and resolves only from inside a walk of this team.
 	// Content, and hashed.
 	Local *Local `json:"local,omitempty"`
+
+	// WalkLimit names the walk group the team's walks count in (RFC JR); nil =
+	// no limit. Content, and hashed: a start takes the group from the promoted
+	// version, so leaving one must show as a new version. The group's number is
+	// not here: it is the tenant's setting, shared by every team that names it.
+	WalkLimit *WalkLimit `json:"walk_limit,omitempty"`
+}
+
+// WalkLimit is a team's side of a walk group.
+type WalkLimit struct {
+	Group string `json:"group"`
+}
+
+// WalkGroup is the group the team's walks count in, "" for none.
+func (d Definition) WalkGroup() string {
+	if d.WalkLimit == nil {
+		return ""
+	}
+	return d.WalkLimit.Group
 }
 
 // TeamChannels is the workflow's own channel allowlist, same shape as an

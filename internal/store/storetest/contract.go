@@ -789,11 +789,6 @@ func Run(t *testing.T, factory Factory) {
 		// RFC BL P2: the watermark-authenticity lookup — tenant-confined, and
 		// "exists but unsettled" distinguishable from "no such session".
 		{"SessionSettledAt", testSessionSettledAt},
-		// RFC AF (v1.0.1): the cluster hook registry persists the
-		// authoritative tenant_id. Exercises the new column's INSERT/SELECT
-		// ordinals on a REAL backend (the go-postgres CI job) — SQLite skips
-		// (hook DB methods are Postgres-only). Guards the BUG-2 class:
-		// a shifted placeholder/scan that the SQLite path can't catch.
 	}
 	// The subtests run in parallel. Each builds its own store, and on
 	// Postgres that is a freshly migrated schema: run one after another the

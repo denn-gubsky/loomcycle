@@ -39,6 +39,7 @@ LB: round-robin or least-connections, any HTTP load balancer. **No sticky sessio
 | **Channel notify fanout** | `loomcycle.channel` LISTEN/NOTIFY | **v0.12.3** |
 | **Per-user fairness** | `user_quotas` table with atomic UPDATE | **v0.12.1** |
 | **Per-tenant run cap** | `tenant_run_counts` table: one absolute count per tenant and replica, summed over the live replicas under a per-tenant transaction lock ([Fairness](../internal/help/builtin/fairness.md)) |
+| **Walk groups** | `walk_groups` and `walk_places` tables: a place is given under a row lock on the group, so the limit holds over all replicas ([Teams](configuration/teams.md#limiting-how-many-walks-run-at-once)). A place freed on another replica is noticed within about 2 seconds. A waiting walk started inside a run belongs to the replica holding that run, and ends `queue_lost` with it | after **v1.197.0** |
 | **Dead-replica reaping** | `coord.ReplicasSweeper` every 60s, 90s stale threshold | **v0.12.4** |
 | **Singleton sweepers** | `pg_try_advisory_lock` wrapping heartbeat/memory/channels/interrupts/metrics/dynamic_agents | **v0.12.4** |
 | **Session-continuation lock** | `pg_try_advisory_lock(hash(session_id))` on a pinned conn, or a renewed row in `cluster_leases` with `cluster.session_lock: lease` ([Session locks](#session-locks)) | **v0.12.5**; leases after **v1.197.0** |
