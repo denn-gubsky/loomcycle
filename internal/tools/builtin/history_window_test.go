@@ -47,17 +47,7 @@ func seedConversation(t *testing.T, s store.Store, turns ...string) string {
 
 func windowResult(t *testing.T, h *History, sessionID, quote string, contextN int) map[string]any {
 	t.Helper()
-	req := fmt.Sprintf(`{"op":"window","scope":"self","session_id":%q,"quote":%q,"context":%d}`,
-		sessionID, quote, contextN)
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"), json.RawMessage(req))
-	if res.IsError {
-		t.Fatalf("window: %s", res.Text)
-	}
-	var out map[string]any
-	if err := json.Unmarshal([]byte(res.Text), &out); err != nil {
-		t.Fatalf("decode: %v (%s)", err, res.Text)
-	}
-	return out
+	return mustDef(t, h, alice(), chatCall("window", "self", sessionID, fmt.Sprintf(`,"quote":%q,"context":%d`, quote, contextN)))
 }
 
 // TestHistoryWindow_ReturnsTheTurnAFactCameFromAndItsNeighbours is the reach-through.
@@ -133,51 +123,27 @@ func TestHistoryWindow_MatchesASpanThatDiffersOnlyCosmetically(t *testing.T) {
 	}
 }
 
-// TestHistoryWindow_RefusesWithoutAQuote. The span is the anchor; without it there is
-// no window to compute, and defaulting to the start of the chat would be the guess the
-// design refuses to make.
-func TestHistoryWindow_RefusesWithoutAQuote(t *testing.T) {
-	h, s := historyFixture(t)
-	id := seedConversation(t, s, "hello", "hi")
-	req := fmt.Sprintf(`{"op":"window","scope":"self","session_id":%q}`, id)
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"), json.RawMessage(req))
-	if !res.IsError {
-		t.Fatal("window without a quote should refuse")
-	}
-}
-
-// TestHistoryWindow_AnArchivedSourceSaysTheSpanSurvives. Retention snapshots the span
-// onto the fact BEFORE removing the session, so the evidence outlives the transcript.
-// What is lost is the surrounding context, and the message has to say which — "not
-// found" alone reads as data loss.
-func TestHistoryWindow_AnArchivedSourceSaysTheSpanSurvives(t *testing.T) {
-	h, _ := historyFixture(t)
-	req := `{"op":"window","scope":"self","session_id":"s_gone","quote":"anything"}`
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"), json.RawMessage(req))
-	if !res.IsError {
-		t.Fatal("a window into a session that is not there should refuse")
-	}
-	if !strings.Contains(res.Text, "span survives") {
-		t.Errorf("the refusal must distinguish an archived source from data loss: %q", res.Text)
-	}
-}
-
-// TestHistoryWindow_IsScopeGatedLikeEveryOtherTranscriptRead. The op reads a
-// conversation, so it inherits History's own gate rather than introducing a second
-// one — a fact id is a coordinate, never an authorisation.
-func TestHistoryWindow_IsScopeGatedLikeEveryOtherTranscriptRead(t *testing.T) {
+func TestHistoryWindow_Refusals(t *testing.T) {
 	h, s := historyFixture(t)
 	id := seedConversation(t, s, "a secret", "noted")
-
-	// A DIFFERENT agent, granted only its own chats.
-	req := fmt.Sprintf(`{"op":"window","scope":"self","session_id":%q,"quote":"a secret"}`, id)
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentB", "alice", "t1"), json.RawMessage(req))
-	if !res.IsError {
-		t.Fatalf("another agent's chat was readable through window: %s", res.Text)
-	}
+	wantCallsRefused(t, h, alice(), []refusedCall{
+		// The span is the anchor: to default to the start of the chat would be
+		// a guess.
+		{"no quote", chatCall("window", "self", id, ""), "quote"},
+		// Retention copies the span onto the fact before it removes the
+		// session, so only the context around it is lost. "Not found" alone
+		// reads as data loss.
+		{"an archived source", chatCall("window", "self", "s_gone", `,"quote":"anything"`), "span survives"},
+	})
+	// The op reads a conversation, so History's own scopes decide: a fact's id
+	// is a coordinate, not a permission.
+	other := histCtx([]string{"self"}, "agentB", "alice", "t1")
+	wantCallsRefused(t, h, other, []refusedCall{
+		{"another agent's chat", chatCall("window", "self", id, `,"quote":"a secret"`), `" not found`},
+	})
 }
 
-// TestHistoryWindow_SegmentsTurnsExACTLYAsTheConversationRenderingDoes.
+// TestHistoryWindow_SegmentsTurnsExactlyAsTheConversationRenderingDoes.
 //
 // This is the invariant the whole reach-through rests on, and it is quiet enough to
 // break unnoticed. A fact's source span was quoted out of the CONVERSATION rendering —
@@ -196,14 +162,10 @@ func TestHistoryWindow_SegmentsTurnsExactlyAsTheConversationRenderingDoes(t *tes
 	)
 
 	// The conversation rendering, which is what a fact's span is quoted from.
-	req := fmt.Sprintf(`{"op":"get","scope":"self","session_id":%q,"format":"conversation"}`, id)
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"), json.RawMessage(req))
-	if res.IsError {
-		t.Fatalf("get: %s", res.Text)
+	rendered, _ := mustDef(t, h, alice(), chatCall("get", "self", id, `,"format":"conversation"`))["markdown"].(string)
+	if rendered == "" {
+		t.Fatal("no conversation rendering")
 	}
-	var got map[string]any
-	_ = json.Unmarshal([]byte(res.Text), &got)
-	rendered, _ := got["markdown"].(string)
 
 	// A window wide enough to cover the whole chat must reproduce it verbatim.
 	win := windowResult(t, h, id, "first question", windowMaxContext)
@@ -228,19 +190,10 @@ func TestHistoryWindow_InRunFitsAQuarterOfTheEffectiveWindow(t *testing.T) {
 		"the budget doubled "+strings.Repeat("z", 50000),
 	)
 	ctx := tools.WithEffectiveContextWindow(
-		tools.WithRunID(histCtx([]string{"self"}, "agentA", "alice", "t1"), "r_reader"), 16384)
+		tools.WithRunID(alice(), "r_reader"), 16384)
 	window := func(quote string) map[string]any {
 		t.Helper()
-		req := fmt.Sprintf(`{"op":"window","scope":"self","session_id":%q,"quote":%q,"context":2}`, id, quote)
-		res, _ := h.Execute(ctx, json.RawMessage(req))
-		if res.IsError {
-			t.Fatalf("window: %s", res.Text)
-		}
-		var out map[string]any
-		if err := json.Unmarshal([]byte(res.Text), &out); err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-		return out
+		return mustDef(t, h, ctx, chatCall("window", "self", id, fmt.Sprintf(`,"quote":%q,"context":2`, quote)))
 	}
 	size := func(out map[string]any) int {
 		b, _ := json.Marshal(out["turns"])

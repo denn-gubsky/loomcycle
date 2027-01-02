@@ -162,67 +162,50 @@ func TestMemoryPlacement_WritesNothing(t *testing.T) {
 	}
 }
 
-// TestMemoryPlacement_DraftOntologyPlacesNothing: the confirm gate governs placement like
-// it governs everything else the ontology says. A half-written document must not start
-// moving facts between partitions.
-func TestMemoryPlacement_DraftOntologyPlacesNothing(t *testing.T) {
-	m, ctx := placementFixture(t, false)
-	got := placements(t, m, ctx, `{"op":"placement","scope":"user","items":[{"type":"service","subject":"checkout-api"}]}`)
-	if got[0]["moved"] != false || got[0]["scope"] != "user" {
-		t.Errorf("a draft ontology must place nothing: %v", got[0])
-	}
-	if s, _ := got[0]["reason"].(string); !strings.Contains(s, "draft") {
-		t.Errorf("the reason should name the draft gate, got %q", s)
-	}
-}
-
-// The grant is the enable switch: declaring a scope changes nothing until the operator
-// also grants the writer.
-func TestMemoryPlacement_UngrantedTenantPlacesNothing(t *testing.T) {
-	m, ctx := placementFixture(t, true, "agent", "user")
-	got := placements(t, m, ctx, `{"op":"placement","scope":"user","items":[{"type":"service","subject":"checkout-api"}]}`)
-	if got[0]["moved"] != false || got[0]["scope"] != "user" {
-		t.Errorf("without the tenant grant nothing may be placed there: %v", got[0])
-	}
-	if s, _ := got[0]["reason"].(string); !strings.Contains(s, "not granted") {
-		t.Errorf("the reason should name the missing grant, got %q", s)
-	}
-}
-
-// A scope the run holds read-only (its caller may not write it) is no place to
-// put a fact: the write that follows would be refused, so placement leaves the
-// fact in the caller's scope and says the grant is missing.
-func TestMemoryPlacement_ReadOnlyTenantPlacesNothing(t *testing.T) {
-	m, ctx := placementFixture(t, true)
-	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
-		rp.Memory.ReadOnlyScopes = []string{"tenant"}
-		rp.SqlMem.ReadOnlyScopes = []string{"tenant"}
-	})
-	got := placements(t, m, ctx, `{"op":"placement","scope":"user","items":[{"type":"service","subject":"checkout-api"}]}`)
-	if got[0]["moved"] != false || got[0]["scope"] != "user" {
-		t.Errorf("a read-only tenant scope must not receive a placement: %v", got[0])
-	}
-	if s, _ := got[0]["reason"].(string); !strings.Contains(s, "not granted") {
-		t.Errorf("the reason should name the missing grant, got %q", s)
+// A type declared for the tenant moves a fact there only when the operator
+// confirmed the ontology and the run may write the tenant scope. Otherwise the
+// fact stays in the caller's scope and the answer says why.
+func TestMemoryPlacement_AGateKeepsTheFactInTheCallersScope(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		confirmed bool
+		scopes    []string
+		readOnly  []string
+		reason    string
+	}{
+		// A half-written document must not start moving facts.
+		{name: "the ontology is a draft", reason: "draft"},
+		// The grant is the switch: declaring a scope changes nothing without it.
+		{name: "the run has no tenant scope", confirmed: true, scopes: []string{"agent", "user"}, reason: "not granted"},
+		// The write that follows would be refused.
+		{name: "the run may only read the tenant scope", confirmed: true, readOnly: []string{"tenant"}, reason: "not granted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, ctx := placementFixture(t, tc.confirmed, tc.scopes...)
+			ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
+				rp.Memory.ReadOnlyScopes, rp.SqlMem.ReadOnlyScopes = tc.readOnly, tc.readOnly
+			})
+			got := placements(t, m, ctx, `{"op":"placement","scope":"user","items":[{"type":"service","subject":"checkout-api"}]}`)
+			reason, _ := got[0]["reason"].(string)
+			if got[0]["moved"] != false || got[0]["scope"] != "user" || !strings.Contains(reason, tc.reason) {
+				t.Errorf("placement = %v, want it kept in user because %q", got[0], tc.reason)
+			}
+		})
 	}
 }
 
 func TestMemoryPlacement_RefusesAnEmptyOrOversizedBatch(t *testing.T) {
 	m, ctx := placementFixture(t, true)
-	if r := memExecJSON(t, m, ctx, `{"op":"placement","scope":"user"}`); !r.IsError {
-		t.Error("an empty batch should be refused with guidance, not answered")
+	batch := func(n int) string {
+		return `{"op":"placement","scope":"user","items":[` +
+			strings.TrimSuffix(strings.Repeat(`{"type":"service","subject":"s"},`, n), ",") + `]}`
 	}
-	var b strings.Builder
-	b.WriteString(`{"op":"placement","scope":"user","items":[`)
-	for i := 0; i < placementBatchMax+1; i++ {
-		if i > 0 {
-			b.WriteString(",")
-		}
-		b.WriteString(`{"type":"service","subject":"s"}`)
-	}
-	b.WriteString(`]}`)
-	if r := memExecJSON(t, m, ctx, b.String()); !r.IsError {
-		t.Errorf("a batch over %d should be refused", placementBatchMax)
+	wantCallsRefused(t, m, ctx, []refusedCall{
+		{"no items", `{"op":"placement","scope":"user"}`, "items is required"},
+		{"over the limit", batch(placementBatchMax + 1), "split the batch"},
+	})
+	if got := placements(t, m, ctx, batch(placementBatchMax)); len(got) != placementBatchMax {
+		t.Errorf("a batch at the limit got %d answers, want %d", len(got), placementBatchMax)
 	}
 }
 

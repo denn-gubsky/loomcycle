@@ -636,27 +636,6 @@ func TestSplit_StoreWithoutVectorsReportsItCannotRun(t *testing.T) {
 	}
 }
 
-// TestSplit_InputAndAccessAreChecked — an unknown mode names split, propose is
-// refused outside misfits and split, and a plain reader may not run it.
-func TestSplit_InputAndAccessAreChecked(t *testing.T) {
-	d, base, _ := documentFixture(t)
-	k := newSplitCorpus(t, d, base, conceptOntologyMD)
-	for body, want := range map[string]string{
-		`{"op":"node_stats","mode":"nope"}`:                    "is not report, compute, misfits, growth, split or assign",
-		`{"op":"node_stats","mode":"growth","propose":true}`:   "propose is taken only with mode misfits, split or assign",
-		`{"op":"node_stats","mode":"split","quiet_periods":2}`: "quiet_periods is taken only with mode growth",
-		`{"op":"node_stats","mode":"split","scheme":"nope"}`:   `no scheme "nope" is in force`,
-	} {
-		_, res := docExec(t, d, k.f.operator, body)
-		if !res.IsError || !strings.Contains(res.Text, want) {
-			t.Errorf("%s: %s; want %q", body, res.Text, want)
-		}
-	}
-	if _, res := docExec(t, d, k.f.reader, `{"op":"node_stats","mode":"split"}`); !res.IsError || !strings.Contains(res.Text, "permission") {
-		t.Errorf("a plain reader ran split: %s", res.Text)
-	}
-}
-
 // TestNodeStats_AnswerIsUnchangedWithoutSplitOptions — plan §2, byte-identical when
 // unused: report, compute, misfits and growth answer with the fields they had before
 // mode split, and a split report writes nothing (ontology, node_stats rows, series).

@@ -44,41 +44,29 @@ func wantOnlyUA(t *testing.T, got []string, want string) {
 	}
 }
 
-// Many sites refuse Go's own "Go-http-client/1.1"; a call that names no
-// User-Agent goes out with loomcycle's.
-func TestHTTP_CallWithoutUserAgentSendsTheConfiguredOne(t *testing.T) {
-	srv, seen := uaServer(t)
-	h := &HTTP{HostAllowlist: []string{mustHost(t, srv.URL)}, AllowPrivateIPs: true, UserAgent: "loomcycle/v9.9.9 (+test)"}
-	body, _ := json.Marshal(map[string]string{"method": "GET", "url": srv.URL})
-	if res, err := h.Execute(context.Background(), body); err != nil || res.IsError {
-		t.Fatalf("Execute: %v %q", err, res.Text)
-	}
-	wantOnlyUA(t, seen(), "loomcycle/v9.9.9 (+test)")
-}
-
-// A backend built without a UserAgent (a construction site that forgot it)
-// still sends the version-less default, never Go's.
-func TestHTTP_UnsetUserAgentFallsBackToTheDefault(t *testing.T) {
-	srv, seen := uaServer(t)
-	h := &HTTP{HostAllowlist: []string{mustHost(t, srv.URL)}, AllowPrivateIPs: true}
-	body, _ := json.Marshal(map[string]string{"method": "GET", "url": srv.URL})
-	if res, err := h.Execute(context.Background(), body); err != nil || res.IsError {
-		t.Fatalf("Execute: %v %q", err, res.Text)
-	}
-	wantOnlyUA(t, seen(), config.DefaultToolUserAgent(""))
-}
-
-// The HTTP tool's caller may name its own User-Agent, in any header-name case.
-func TestHTTP_CallerUserAgentWinsInAnyCase(t *testing.T) {
-	for _, name := range []string{"User-Agent", "user-agent", "USER-AGENT"} {
-		t.Run(name, func(t *testing.T) {
+// Many sites refuse Go's own "Go-http-client/1.1", so every call names
+// loomcycle, or what its caller asked for.
+func TestHTTP_UserAgentSent(t *testing.T) {
+	const configured = "loomcycle/v9.9.9 (+test)"
+	for _, tc := range []struct{ rule, configured, header, want string }{
+		{"the configured one", configured, "", configured},
+		// A construction site that forgot UserAgent.
+		{"the version-less default when none is configured", "", "", config.DefaultToolUserAgent("")},
+		{"the caller's", configured, "User-Agent", "caller-agent/1"},
+		{"the caller's, header in lower case", configured, "user-agent", "caller-agent/1"},
+		{"the caller's, header in upper case", configured, "USER-AGENT", "caller-agent/1"},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
 			srv, seen := uaServer(t)
-			h := &HTTP{HostAllowlist: []string{mustHost(t, srv.URL)}, AllowPrivateIPs: true, UserAgent: "loomcycle/v9.9.9"}
-			body, _ := json.Marshal(map[string]any{"method": "GET", "url": srv.URL, "headers": map[string]string{name: "caller-agent/1"}})
-			if res, err := h.Execute(context.Background(), body); err != nil || res.IsError {
-				t.Fatalf("Execute: %v %q", err, res.Text)
+			h := &HTTP{HostAllowlist: []string{mustHost(t, srv.URL)}, AllowPrivateIPs: true, UserAgent: tc.configured}
+			in := map[string]any{"method": "GET", "url": srv.URL}
+			if tc.header != "" {
+				in["headers"] = map[string]string{tc.header: "caller-agent/1"}
 			}
-			wantOnlyUA(t, seen(), "caller-agent/1")
+			if res := execDef(t, h, context.Background(), string(mustMarshal(t, in))); res.IsError {
+				t.Fatalf("GET: %s", res.Text)
+			}
+			wantOnlyUA(t, seen(), tc.want)
 		})
 	}
 }

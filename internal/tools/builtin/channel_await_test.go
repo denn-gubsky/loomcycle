@@ -3,7 +3,6 @@ package builtin
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"testing"
 	"time"
 
@@ -166,13 +165,9 @@ func TestChannelAwait_ACLRefusedOnUnsubscribedChannel(t *testing.T) {
 	tool, ctx, cleanup := awaitFixture(t)
 	defer cleanup()
 	// "secret" is publish-only for this agent — await (subscribe-side) refuses.
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"await","channels":["c1","secret"],"mode":"any"}`))
-	if !res.IsError {
-		t.Fatalf("await over an unsubscribed channel must be refused; got %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "subscribe") {
-		t.Errorf("refusal should mention subscribe ACL; got %s", res.Text)
-	}
+	wantCallsRefused(t, tool, ctx, []refusedCall{
+		{"one it may not read", `{"op":"await","channels":["c1","secret"],"mode":"any"}`, `subscribe not allowed on channel "secret"`},
+	})
 }
 
 func TestChannelAwait_NonCommitting(t *testing.T) {
@@ -239,27 +234,5 @@ func TestChannelAwait_MultiWakeReArm(t *testing.T) {
 		}
 	case <-time.After(6 * time.Second):
 		t.Fatal("await did not return — second wake likely dropped (re-arm race)")
-	}
-}
-
-func TestChannelAwait_InSchemaEnum(t *testing.T) {
-	var schema struct {
-		Properties struct {
-			Op struct {
-				Enum []string `json:"enum"`
-			} `json:"op"`
-		} `json:"properties"`
-	}
-	if err := json.Unmarshal([]byte(channelInputSchema), &schema); err != nil {
-		t.Fatalf("channelInputSchema invalid JSON: %v", err)
-	}
-	found := false
-	for _, op := range schema.Properties.Op.Enum {
-		if op == "await" {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("op enum %v missing \"await\"", schema.Properties.Op.Enum)
 	}
 }

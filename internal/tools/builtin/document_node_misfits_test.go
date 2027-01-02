@@ -309,24 +309,27 @@ func TestMisfit_StoreWithoutVectorsReportsItCannotRun(t *testing.T) {
 	}
 }
 
-// TestMisfit_InputAndAccessAreChecked — propose is refused outside mode misfits,
-// an unknown mode names misfits, and a plain run may not run the pass.
-func TestMisfit_InputAndAccessAreChecked(t *testing.T) {
+// node_stats takes each argument only with the mode it belongs to, names the
+// modes it has, and runs for no plain reader.
+func TestNodeStats_InputAndAccessAreChecked(t *testing.T) {
 	d, base, _ := documentFixture(t)
 	k := newStatsCorpus(t, d, base)
-	for body, want := range map[string]string{
-		`{"op":"node_stats","propose":true}`:                   "propose is taken only with mode misfits",
-		`{"op":"node_stats","mode":"compute","propose":true}`:  "propose is taken only with mode misfits",
-		`{"op":"node_stats","mode":"nope"}`:                    "is not report, compute, misfits, growth, split or assign",
-		`{"op":"node_stats","mode":"misfits","scheme":"nope"}`: `no scheme "nope" is in force`,
-	} {
-		_, res := docExec(t, d, k.f.operator, body)
-		if !res.IsError || !strings.Contains(res.Text, want) {
-			t.Errorf("%s: %s; want %q", body, res.Text, want)
-		}
-	}
-	if _, res := docExec(t, d, k.f.reader, `{"op":"node_stats","mode":"misfits"}`); !res.IsError || !strings.Contains(res.Text, "permission") {
-		t.Errorf("a plain reader ran misfits: %s", res.Text)
+	wantCallsRefused(t, d, k.f.operator, []refusedCall{
+		{"unknown mode", `{"op":"node_stats","mode":"nope"}`, "is not report, compute, misfits, growth, split or assign"},
+		{"propose without a mode", `{"op":"node_stats","propose":true}`, "propose is taken only with mode misfits, split or assign"},
+		{"propose with compute", `{"op":"node_stats","mode":"compute","propose":true}`, "propose is taken only with mode misfits, split or assign"},
+		{"propose with growth", `{"op":"node_stats","mode":"growth","propose":true}`, "propose is taken only with mode misfits, split or assign"},
+		{"quiet_periods without a mode", `{"op":"node_stats","quiet_periods":3}`, "quiet_periods is taken only with mode growth"},
+		{"quiet_periods with split", `{"op":"node_stats","mode":"split","quiet_periods":2}`, "quiet_periods is taken only with mode growth"},
+		{"quiet_periods below the range", `{"op":"node_stats","mode":"growth","quiet_periods":-1}`, "quiet_periods must be 1 to 120"},
+		{"quiet_periods above the range", `{"op":"node_stats","mode":"growth","quiet_periods":121}`, "quiet_periods must be 1 to 120"},
+		{"misfits of an unknown scheme", `{"op":"node_stats","mode":"misfits","scheme":"nope"}`, `no scheme "nope" is in force`},
+		{"split of an unknown scheme", `{"op":"node_stats","mode":"split","scheme":"nope"}`, `no scheme "nope" is in force`},
+	})
+	for _, mode := range []string{"misfits", "growth", "split"} {
+		t.Run("plain reader, "+mode, func(t *testing.T) {
+			wantRefused(t, execDef(t, d, k.f.reader, `{"op":"node_stats","mode":"`+mode+`"}`), mode, "permission")
+		})
 	}
 }
 
