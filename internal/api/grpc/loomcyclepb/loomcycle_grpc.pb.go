@@ -77,6 +77,7 @@ const (
 	Loomcycle_UsageReport_FullMethodName                  = "/loomcycle.v1.Loomcycle/UsageReport"
 	Loomcycle_TokenLimit_FullMethodName                   = "/loomcycle.v1.Loomcycle/TokenLimit"
 	Loomcycle_RetentionOverride_FullMethodName            = "/loomcycle.v1.Loomcycle/RetentionOverride"
+	Loomcycle_WalkGroup_FullMethodName                    = "/loomcycle.v1.Loomcycle/WalkGroup"
 	Loomcycle_TenantTelemetry_FullMethodName              = "/loomcycle.v1.Loomcycle/TenantTelemetry"
 	Loomcycle_ModelConfig_FullMethodName                  = "/loomcycle.v1.Loomcycle/ModelConfig"
 	Loomcycle_MergeSubjects_FullMethodName                = "/loomcycle.v1.Loomcycle/MergeSubjects"
@@ -430,6 +431,13 @@ type LoomcycleClient interface {
 	//
 	// Mirrors GET/PUT/DELETE /v1/_retention/overrides.
 	RetentionOverride(ctx context.Context, in *RetentionOverrideRequest, opts ...grpc.CallOption) (*RetentionOverrideResponse, error)
+	// WalkGroup lists, sets or deletes a tenant's walk groups (RFC JR): how many
+	// team walks of one group run at once. One op-based RPC (op ∈
+	// list|set|delete). Every member lists its tenant's; writing is an admin's
+	// for any tenant and a tenant operator's for its own.
+	//
+	// Mirrors GET/PUT/DELETE /v1/_walk_groups.
+	WalkGroup(ctx context.Context, in *WalkGroupRequest, opts ...grpc.CallOption) (*WalkGroupResponse, error)
 	// TenantTelemetry reads, sets, deletes or tests a tenant's own trace export:
 	// one op-based RPC (op ∈ get|set|delete|test). A policy points the tenant's
 	// own spans at an OTLP collector of the tenant's, beside (never instead of)
@@ -1599,6 +1607,16 @@ func (c *loomcycleClient) RetentionOverride(ctx context.Context, in *RetentionOv
 	return out, nil
 }
 
+func (c *loomcycleClient) WalkGroup(ctx context.Context, in *WalkGroupRequest, opts ...grpc.CallOption) (*WalkGroupResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WalkGroupResponse)
+	err := c.cc.Invoke(ctx, Loomcycle_WalkGroup_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *loomcycleClient) TenantTelemetry(ctx context.Context, in *TenantTelemetryRequest, opts ...grpc.CallOption) (*TenantTelemetryResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(TenantTelemetryResponse)
@@ -2661,6 +2679,13 @@ type LoomcycleServer interface {
 	//
 	// Mirrors GET/PUT/DELETE /v1/_retention/overrides.
 	RetentionOverride(context.Context, *RetentionOverrideRequest) (*RetentionOverrideResponse, error)
+	// WalkGroup lists, sets or deletes a tenant's walk groups (RFC JR): how many
+	// team walks of one group run at once. One op-based RPC (op ∈
+	// list|set|delete). Every member lists its tenant's; writing is an admin's
+	// for any tenant and a tenant operator's for its own.
+	//
+	// Mirrors GET/PUT/DELETE /v1/_walk_groups.
+	WalkGroup(context.Context, *WalkGroupRequest) (*WalkGroupResponse, error)
 	// TenantTelemetry reads, sets, deletes or tests a tenant's own trace export:
 	// one op-based RPC (op ∈ get|set|delete|test). A policy points the tenant's
 	// own spans at an OTLP collector of the tenant's, beside (never instead of)
@@ -3499,6 +3524,9 @@ func (UnimplementedLoomcycleServer) TokenLimit(context.Context, *TokenLimitReque
 }
 func (UnimplementedLoomcycleServer) RetentionOverride(context.Context, *RetentionOverrideRequest) (*RetentionOverrideResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RetentionOverride not implemented")
+}
+func (UnimplementedLoomcycleServer) WalkGroup(context.Context, *WalkGroupRequest) (*WalkGroupResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method WalkGroup not implemented")
 }
 func (UnimplementedLoomcycleServer) TenantTelemetry(context.Context, *TenantTelemetryRequest) (*TenantTelemetryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method TenantTelemetry not implemented")
@@ -4397,6 +4425,24 @@ func _Loomcycle_RetentionOverride_Handler(srv interface{}, ctx context.Context, 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(LoomcycleServer).RetentionOverride(ctx, req.(*RetentionOverrideRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Loomcycle_WalkGroup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WalkGroupRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LoomcycleServer).WalkGroup(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Loomcycle_WalkGroup_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LoomcycleServer).WalkGroup(ctx, req.(*WalkGroupRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5907,6 +5953,10 @@ var Loomcycle_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RetentionOverride",
 			Handler:    _Loomcycle_RetentionOverride_Handler,
+		},
+		{
+			MethodName: "WalkGroup",
+			Handler:    _Loomcycle_WalkGroup_Handler,
 		},
 		{
 			MethodName: "TenantTelemetry",

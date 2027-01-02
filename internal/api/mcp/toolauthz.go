@@ -59,6 +59,11 @@ var tenantConfinableTools = map[string]bool{
 	// its own tenant's agents. It also needs substrate:tenant by name
 	// (toolScope): a member must not switch storage back on.
 	"retention_override": true,
+	// walk_group: the connector takes the tenant from the PRINCIPAL for anyone
+	// but an admin and refuses a write to another. Every member lists; set and
+	// delete need substrate:tenant (toolOpMissingScope), as PUT and DELETE
+	// /v1/_walk_groups do.
+	"walk_group": true,
 	// telemetry: a tenant's own trace export. The connector takes the tenant
 	// from the PRINCIPAL for anyone but an admin and refuses another one. It
 	// also needs substrate:tenant by name (toolScope): where the
@@ -517,6 +522,11 @@ var mcpToolTwins = map[string]mcpToolTwin{
 		"set":   {Method: "PUT", Path: "/v1/_retention/overrides"},
 		"clear": {Method: "DELETE", Path: "/v1/_retention/overrides"},
 	}},
+	"walk_group": {DefaultOp: "list", Ops: map[string]mcpOpTwin{
+		"list":   {Method: "GET", Path: "/v1/_walk_groups"},
+		"set":    {Method: "PUT", Path: "/v1/_walk_groups"},
+		"delete": {Method: "DELETE", Path: "/v1/_walk_groups"},
+	}},
 	"telemetry": {DefaultOp: "get", Ops: map[string]mcpOpTwin{
 		"get":    {Method: "GET", Path: "/v1/_telemetry"},
 		"set":    {Method: "PUT", Path: "/v1/_telemetry"},
@@ -756,6 +766,8 @@ func toolOpMissingScope(ctx context.Context, toolName string, args json.RawMessa
 		return builtin.TeamDefMissingScope(ctx, args)
 	case "scheduledef", "webhookdef":
 		return builtin.TriggerDefMissingScope(ctx, args)
+	case "walk_group":
+		return walkGroupMissingScope(ctx, args)
 	}
 	return "", ""
 }

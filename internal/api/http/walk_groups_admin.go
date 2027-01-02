@@ -1,32 +1,25 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
-// The /v1/_walk_groups calls (RFC JR): the tenant's walk groups and how many
-// walks each runs at once. Confined as /v1/_limits: an admin reaches every
-// tenant and names one with ?tenant= (or `tenant`), anybody else gets its own,
-// and only an operator may write.
+// A tenant's walk groups (RFC JR) and how many walks each runs at once.
+// Confined as the token budgets are: an admin reaches every tenant and names
+// one, anybody else gets its own, and only an operator may write.
 
-type walkGroupResponse struct {
-	Tenant     string `json:"tenant"`
-	Name       string `json:"name"`
-	MaxRunning int    `json:"max_running"`
-	// Running and Queued count the group's walks now.
-	Running   int    `json:"running"`
-	Queued    int    `json:"queued"`
-	UpdatedAt string `json:"updated_at,omitempty"`
-	UpdatedBy string `json:"updated_by,omitempty"`
-}
-
-func walkGroupToResponse(g store.WalkGroupUse) walkGroupResponse {
-	out := walkGroupResponse{Tenant: g.TenantID, Name: g.Name, MaxRunning: g.MaxRunning,
+func walkGroupView(g store.WalkGroupUse) connector.WalkGroup {
+	out := connector.WalkGroup{Tenant: g.TenantID, Name: g.Name, MaxRunning: g.MaxRunning,
 		Running: g.Running, Queued: g.Queued, UpdatedBy: g.UpdatedBy}
 	if !g.UpdatedAt.IsZero() {
 		out.UpdatedAt = g.UpdatedAt.UTC().Format(time.RFC3339)
@@ -34,39 +27,103 @@ func walkGroupToResponse(g store.WalkGroupUse) walkGroupResponse {
 	return out
 }
 
-func (s *Server) walkGroupsStore(w http.ResponseWriter) bool {
-	if s.store == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "store_unavailable", "store not configured; walk groups require a persistent store")
-		return false
+// WalkGroup implements connector.Connector: the one implementation of list,
+// set and delete, behind HTTP, gRPC and MCP alike.
+func (s *Server) WalkGroup(ctx context.Context, req connector.WalkGroupRequest) (connector.WalkGroupResult, error) {
+	none := connector.WalkGroupResult{Groups: []connector.WalkGroup{}}
+	switch req.Op {
+	case "list", "set", "delete":
+	default:
+		return none, connector.WithMessage(connector.ErrWalkGroupInvalid, fmt.Sprintf("op must be one of: list, set, delete (got %q)", req.Op))
 	}
-	return true
+	if s.store == nil {
+		return none, connector.WithMessage(connector.ErrWalkGroupStoreUnavailable, "store not configured; walk groups require a persistent store")
+	}
+	if req.Op == "list" {
+		tenant, all := s.principalTenantScope(ctx, req.Tenant)
+		rows, err := s.store.WalkGroupList(ctx, tenant, all)
+		if err != nil {
+			return none, err
+		}
+		for _, g := range rows {
+			none.Groups = append(none.Groups, walkGroupView(g))
+		}
+		return none, nil
+	}
+
+	// Asked here as well as at each transport's gate, so one that read the op
+	// wrongly cannot let a member write.
+	if p, ok := auth.PrincipalFromContext(ctx); ok && (!auth.HasScope(p.Scopes, auth.ScopeTenant) || p.Restrictions.RunPlaneOnly()) {
+		return none, connector.WithMessage(connector.ErrWalkGroupForbidden, "walk groups are written by an admin or a tenant operator")
+	}
+	if err := s.connectorAsk(ctx, authz.Surface{Action: "manage", Type: "runtime", Name: "limits"}); err != nil {
+		return none, err
+	}
+	tenant, err := walkGroupWriteTenant(ctx, req.Tenant)
+	if err != nil {
+		return none, err
+	}
+	if req.Op == "delete" {
+		if req.Name == "" {
+			return none, connector.WithMessage(connector.ErrWalkGroupInvalid, "name is required")
+		}
+		err := s.store.WalkGroupDelete(ctx, tenant, req.Name)
+		switch {
+		case errors.Is(err, store.ErrWalkGroupInUse):
+			return none, connector.WithMessage(connector.ErrWalkGroupInUse, "walks of this group are running or waiting; cancel them or let them end first")
+		case isNotFound(err):
+			return none, connector.WithMessage(connector.ErrWalkGroupNotFound, "no walk group of that name")
+		}
+		return none, err
+	}
+
+	row := store.WalkGroupRow{TenantID: tenant, Name: req.Name, MaxRunning: req.MaxRunning,
+		UpdatedAt: time.Now().UTC(), UpdatedBy: principalSubject(ctx)}
+	if err := row.Validate(); err != nil {
+		return none, connector.WithMessage(connector.ErrWalkGroupInvalid, err.Error())
+	}
+	if err := s.store.WalkGroupPut(ctx, row); err != nil {
+		return none, err
+	}
+	// A higher number starts waiting walks at once; a lower one stops none and
+	// holds new ones back.
+	s.walkQueue.kick()
+	g, err := s.store.WalkGroupGet(ctx, tenant, req.Name)
+	if err != nil {
+		return none, err
+	}
+	return connector.WalkGroupResult{Groups: []connector.WalkGroup{walkGroupView(g)}}, nil
+}
+
+// walkGroupWriteTenant is the tenant a write is for: the one the caller names
+// when it may reach every tenant, else its own. Naming another is refused
+// rather than written to the caller's own.
+func walkGroupWriteTenant(ctx context.Context, wire string) (string, error) {
+	own, all := tenantScopeFromCtx(ctx)
+	switch {
+	case all && wire != "":
+		return wire, nil
+	case all:
+		return tenantFromCtx(ctx), nil
+	case wire != "" && wire != own:
+		return "", connector.WithMessage(connector.ErrWalkGroupForbidden, "a walk group of another tenant is written by an admin")
+	}
+	return own, nil
 }
 
 // handleWalkGroupsList serves GET /v1/_walk_groups.
 func (s *Server) handleWalkGroupsList(w http.ResponseWriter, r *http.Request) {
-	if !s.walkGroupsStore(w) {
-		return
-	}
-	tenant, all := s.principalTenantScope(r.Context(), r.URL.Query().Get("tenant"))
-	rows, err := s.store.WalkGroupList(r.Context(), tenant, all)
+	res, err := s.WalkGroup(r.Context(), connector.WalkGroupRequest{Op: "list", Tenant: r.URL.Query().Get("tenant")})
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeWalkGroupError(w, err)
 		return
 	}
-	out := make([]walkGroupResponse, 0, len(rows))
-	for _, g := range rows {
-		out = append(out, walkGroupToResponse(g))
-	}
-	writeWalkGroupJSON(w, map[string]any{"groups": out})
+	writeWalkGroupJSON(w, res)
 }
 
 // handleWalkGroupPut serves PUT /v1/_walk_groups: create a group or change its
-// number. The number takes effect at once: a higher one starts waiting walks,
-// a lower one stops none and holds new ones back.
+// number.
 func (s *Server) handleWalkGroupPut(w http.ResponseWriter, r *http.Request) {
-	if !s.walkGroupsStore(w) {
-		return
-	}
 	var body struct {
 		Tenant     *string `json:"tenant"`
 		Name       string  `json:"name"`
@@ -78,71 +135,39 @@ func (s *Server) handleWalkGroupPut(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "bad_request", "invalid JSON body: "+err.Error())
 		return
 	}
-	tenant, ok := walkGroupWriteTenant(w, r, deref(body.Tenant))
-	if !ok {
-		return
-	}
-	row := store.WalkGroupRow{TenantID: tenant, Name: body.Name, MaxRunning: body.MaxRunning,
-		UpdatedAt: time.Now().UTC(), UpdatedBy: principalSubject(r.Context())}
-	if err := row.Validate(); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
-		return
-	}
-	if err := s.store.WalkGroupPut(r.Context(), row); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
-		return
-	}
-	s.walkQueue.kick()
-	g, err := s.store.WalkGroupGet(r.Context(), tenant, body.Name)
+	res, err := s.WalkGroup(r.Context(), connector.WalkGroupRequest{Op: "set", Tenant: deref(body.Tenant), Name: body.Name, MaxRunning: body.MaxRunning})
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeWalkGroupError(w, err)
 		return
 	}
-	writeWalkGroupJSON(w, walkGroupToResponse(g))
+	writeWalkGroupJSON(w, res.Groups[0])
 }
 
 // handleWalkGroupDelete serves DELETE /v1/_walk_groups?name=.
 func (s *Server) handleWalkGroupDelete(w http.ResponseWriter, r *http.Request) {
-	if !s.walkGroupsStore(w) {
+	q := r.URL.Query()
+	if _, err := s.WalkGroup(r.Context(), connector.WalkGroupRequest{Op: "delete", Tenant: q.Get("tenant"), Name: q.Get("name")}); err != nil {
+		writeWalkGroupError(w, err)
 		return
 	}
-	name := r.URL.Query().Get("name")
-	if name == "" {
-		writeJSONError(w, http.StatusBadRequest, "bad_request", "name is required")
-		return
-	}
-	tenant, ok := walkGroupWriteTenant(w, r, r.URL.Query().Get("tenant"))
-	if !ok {
-		return
-	}
-	err := s.store.WalkGroupDelete(r.Context(), tenant, name)
-	switch {
-	case errors.Is(err, store.ErrWalkGroupInUse):
-		writeJSONError(w, http.StatusConflict, "walk_group_in_use", "walks of this group are running or waiting; cancel them or let them end first")
-	case isNotFound(err):
-		writeJSONError(w, http.StatusNotFound, "walk_group_not_found", "no walk group of that name")
-	case err != nil:
-		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
-	default:
-		w.WriteHeader(http.StatusNoContent)
-	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
-// walkGroupWriteTenant is the tenant a write is for: the one the caller names
-// when it may reach every tenant, else its own. Naming another is refused
-// rather than written to the caller's own.
-func walkGroupWriteTenant(w http.ResponseWriter, r *http.Request, wire string) (string, bool) {
-	own, all := tenantScopeFromCtx(r.Context())
+func writeWalkGroupError(w http.ResponseWriter, err error) {
 	switch {
-	case all && wire != "":
-		return wire, true
-	case all:
-		return tenantFromCtx(r.Context()), true
-	case wire != "" && wire != own:
-		writeJSONError(w, http.StatusForbidden, "forbidden", "a walk group of another tenant is written by an admin")
-		return "", false
+	case errors.Is(err, connector.ErrWalkGroupInvalid):
+		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
+	case errors.Is(err, connector.ErrWalkGroupForbidden):
+		writeJSONError(w, http.StatusForbidden, "forbidden", err.Error())
+	case errors.Is(err, connector.ErrWalkGroupNotFound):
+		writeJSONError(w, http.StatusNotFound, "walk_group_not_found", err.Error())
+	case errors.Is(err, connector.ErrWalkGroupInUse):
+		writeJSONError(w, http.StatusConflict, "walk_group_in_use", err.Error())
+	case errors.Is(err, connector.ErrWalkGroupStoreUnavailable):
+		writeJSONError(w, http.StatusServiceUnavailable, "store_unavailable", err.Error())
+	default:
+		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
 	}
-	return own, true
 }
 
 func writeWalkGroupJSON(w http.ResponseWriter, v any) {

@@ -493,6 +493,7 @@ export type {
   // Pause / Resume / State
   PauseResult,
   RetentionOverride,
+  WalkGroup,
   MergePatch,
   ModelConfigAgent,
   ModelConfigCandidateInput,

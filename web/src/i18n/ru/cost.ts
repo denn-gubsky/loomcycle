@@ -260,7 +260,7 @@ export const cost: Translations<typeof en> = {
   "cost.chart.weekOf": "неделя с {date}",
 
   "cost.limits.title": "Лимиты",
-  "cost.limits.subtitle": "месячные бюджеты токенов · календарный месяц, UTC",
+  "cost.limits.subtitle": "месячные бюджеты токенов (календарный месяц, UTC) · одновременные обходы команд",
   "cost.limits.tenant": "тенант",
   "cost.limits.tenantAll": "(все — выбор администратора)",
   "cost.limits.count": {
@@ -330,6 +330,35 @@ export const cost: Translations<typeof en> = {
   "cost.limits.userSubject": "субъект пользователя",
   "cost.limits.setBudget": "Задать бюджет",
   "cost.limits.cancel": "Отмена",
+
+  "cost.walkGroups.label": "группы обходов",
+  "cost.walkGroups.short": "Сколько обходов команд одной группы выполняется одновременно.",
+  "cost.walkGroups.about":
+    "Группа обходов задает, сколько обходов команд выполняется одновременно. В ней учитывается каждая команда, в определении которой есть {field}, кто бы ни запустил обход. Обход сверх этого числа ждет и запускается сам, когда другой завершится. Новое число действует сразу: меньшее не останавливает ни одного обхода. Группу, обходы которой выполняются или ждут, удалить нельзя, а команда без своей группы не запускается.",
+  "cost.walkGroups.count": {
+    one: "{count} группа",
+    few: "{count} группы",
+    many: "{count} групп",
+    other: "{count} группы",
+  },
+  "cost.walkGroups.waiting": {
+    one: "{count} ожидает",
+    few: "{count} ожидают",
+    many: "{count} ожидают",
+    other: "{count} ожидают",
+  },
+  "cost.walkGroups.rowTitle": "{name} — выполняется {running} из {max}, ожидает {queued}",
+  "cost.walkGroups.running": "выполняется сейчас",
+  "cost.walkGroups.queued": "ожидает сейчас",
+  "cost.walkGroups.max": "обходов одновременно (1–1000)",
+  "cost.walkGroups.name": "название",
+  "cost.walkGroups.new": "+ Новая группа",
+  "cost.walkGroups.newTitle": "Создать группу обходов",
+  "cost.walkGroups.newCrumb": "новая группа",
+  "cost.walkGroups.create": "Создать группу",
+  "cost.walkGroups.nameRequired": "укажите название группы",
+  "cost.walkGroups.enterNumber": "введите целое число от 1 до 1000",
+  "cost.walkGroups.confirmRemove": "Убрать группу обходов {name}? Команды, которые ее указывают, не будут запускаться.",
 
   "cost.routing.title": "Маршрутизация",
   "cost.routing.subtitle": "какой провайдер и какая модель сейчас работают для каждого уровня",

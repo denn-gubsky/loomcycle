@@ -8647,7 +8647,7 @@ func (s *Server) singleRunResponse(ctx context.Context, run store.Run, live bool
 	}
 	if run.Status == store.RunQueued {
 		if pos, ok := s.walkQueuePosition(ctx, run); ok {
-			resp.QueuePosition, resp.QueueReason = pos, walkQueueReason
+			resp.QueuePosition, resp.QueueReason = pos, connector.QueueReasonWalkLimit
 		} else if q, ok := s.queuePositionOf(run.AgentID); ok {
 			resp.QueuePosition, resp.QueueReason = q.Position, q.Reason
 		}

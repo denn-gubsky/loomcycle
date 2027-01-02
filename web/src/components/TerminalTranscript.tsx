@@ -266,7 +266,8 @@ export function formatLine(row: TranscriptEvent, t: RunsT = englishRunsT): Forma
       return { key, ts, kind, cls: "tl-meta", payload: t("runs.terminal.awaiting") };
     case "queued": {
       // The run was accepted but waits for a run slot: its user's cap of runs
-      // is in use, or its tenant's, or every slot of the runtime is taken.
+      // is in use, or its tenant's, or every slot of the runtime is taken. A team
+      // walk waits for a place in its walk group.
       const a = ev.admission;
       const pos = a?.position ? t("runs.terminal.position", { n: a.position }) : "";
       const why =
@@ -276,7 +277,9 @@ export function formatLine(row: TranscriptEvent, t: RunsT = englishRunsT): Forma
             ? t("runs.terminal.queued.tenantCap")
             : a?.reason === "sub_run_cap"
               ? t("runs.terminal.queued.subRunCap")
-              : t("runs.terminal.queued.slot");
+              : a?.reason === "walk_limit"
+                ? t("runs.terminal.queued.walkLimit")
+                : t("runs.terminal.queued.slot");
       return { key, ts, kind, cls: "tl-meta", payload: `${why}${pos}` };
     }
     case "admitted": {

@@ -251,6 +251,7 @@ import type {
   MemorySearchResponse,
   PauseResult,
   RetentionOverride,
+  WalkGroup,
   ModelConfigPatch,
   ModelConfigPolicy,
   ModelConfigResult,
@@ -2484,6 +2485,46 @@ export class LoomcycleClient {
     if (opts?.scopeId) params.set("scope_id", opts.scopeId);
     if (opts?.tenant) params.set("tenant", opts.tenant);
     return deleteRequest(this.ctx, `/v1/_limits?${params.toString()}`, opts);
+  }
+
+  /** The tenant's walk groups: how many team walks of each run at once, and
+   *  how many run and wait now. Every member reads them. Mirrors
+   *  `GET /v1/_walk_groups`. */
+  async listWalkGroups(opts?: {
+    /** Admin-only tenant focus; an admin without it sees every tenant's. */
+    tenant?: string;
+    signal?: AbortSignal;
+  }): Promise<{ groups: WalkGroup[] }> {
+    const q = opts?.tenant ? `?tenant=${encodeURIComponent(opts.tenant)}` : "";
+    return jsonFetch<{ groups: WalkGroup[] }>(this.ctx, `/v1/_walk_groups${q}`, opts);
+  }
+
+  /** Create a walk group, or change how many of its walks run at once (1 to
+   *  1000). It applies at once: raised, the next waiting walks start; lowered,
+   *  none is stopped and none starts until fewer run. For an admin or a tenant
+   *  operator; `tenant` is admin-only. Mirrors `PUT /v1/_walk_groups`. */
+  async setWalkGroup(
+    body: { name: string; max_running: number; tenant?: string },
+    opts?: { signal?: AbortSignal },
+  ): Promise<WalkGroup> {
+    return putJSON<WalkGroup>(this.ctx, "/v1/_walk_groups", body, opts);
+  }
+
+  /** Remove a walk group. Refused with `code: "walk_group_in_use"` while walks
+   *  of it run or wait, and `"walk_group_not_found"` when there is none. A team
+   *  that still names it then starts no walk. Mirrors
+   *  `DELETE /v1/_walk_groups`. */
+  async deleteWalkGroup(
+    name: string,
+    opts?: {
+      /** Admin-only target tenant. */
+      tenant?: string;
+      signal?: AbortSignal;
+    },
+  ): Promise<void> {
+    const params = new URLSearchParams({ name });
+    if (opts?.tenant) params.set("tenant", opts.tenant);
+    return deleteRequest(this.ctx, `/v1/_walk_groups?${params.toString()}`, opts);
   }
 
   /** The timed no-trace overrides in force: agents whose runs are being
@@ -5517,6 +5558,7 @@ export class LoomcycleClient {
     if (target.idempotencyKey !== undefined) body.idempotency_key = target.idempotencyKey;
     if (target.interruptOnCap !== undefined) body.interrupt_on_cap = target.interruptOnCap;
     if (target.limits !== undefined) body.limits = target.limits;
+    if (target.admission !== undefined) body.admission = target.admission;
     if (target.labels !== undefined) body.labels = target.labels;
     if (target.parentContext !== undefined) body.parent_context = target.parentContext;
     return postJSON<TeamRunResult | TeamRunDetached>(this.ctx, "/v1/_teamdef", body, opts);
