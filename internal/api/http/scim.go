@@ -1406,35 +1406,43 @@ func (g *scimTenantGroups) load(ctx context.Context, st store.Store, tenant stri
 // provider group key. It is compared with the SCIM members to find whom an
 // earlier push changed but did not sync: that push stored the memberships
 // first, so its repeat finds no change there. A member somebody else added is
-// left out. group is that loomcycle group. mayJoin is false when a sync would
-// put no member in a group of that key (the gate makes none, or its name is
-// unusable, taken, or one a sync makes no group under), so that a write of it
-// does not try every member again.
-func (s *Server) scimGroupHolders(ctx context.Context, c scimCtx, groups *scimTenantGroups, key string) (group string, holders []string, mayJoin bool, err error) {
+// left out. group is that loomcycle group, "" when there is none.
+func (s *Server) scimGroupHolders(ctx context.Context, c scimCtx, groups *scimTenantGroups, key string) (group string, holders []string, err error) {
 	if err := groups.load(ctx, s.store, c.tenant); err != nil {
-		return "", nil, false, err
+		return "", nil, err
 	}
-	// What the sync of somebody in no group would do names the group.
-	plan := identity.SyncPlan(c.g.Name, c.tenant, c.g.Identity, []string{key}, identityGroups(groups.all), nil)
-	if len(plan.Create) > 0 {
-		refused, err := s.syncMakesNoGroup(ctx, c.tenant, plan.Create[0].Name)
-		return "", nil, !refused && err == nil, err
-	}
-	if len(plan.Add) == 0 {
-		return "", nil, false, nil
+	plan := c.joinPlan(groups, key)
+	if len(plan.Add) == 0 || len(plan.Create) > 0 {
+		return "", nil, nil
 	}
 	holders, err = s.scimGateMembers(ctx, c, plan.Add[0])
-	return plan.Add[0], holders, err == nil, err
+	return plan.Add[0], holders, err
 }
 
-// syncMakesNoGroup reports a name syncGroupsWith provisions no group under: a
-// manager group's, or one an exemption lists (aclDropExemptGroupClaims).
-func (s *Server) syncMakesNoGroup(ctx context.Context, tenant, name string) (bool, error) {
-	if s.managerGroupsOf(nil)[name] {
-		return true, nil
+// joinPlan is what the sync of somebody in no group would do for the provider
+// group key: it names the loomcycle group. groups must be loaded.
+func (c scimCtx) joinPlan(groups *scimTenantGroups, key string) identity.Plan {
+	return identity.SyncPlan(c.g.Name, c.tenant, c.g.Identity, []string{key}, identityGroups(groups.all), nil)
+}
+
+// scimMayJoin reports whether a sync would put a member in the loomcycle group
+// of the provider group key, so that a write of a group nobody can join does not
+// try every member again. It must refuse every name syncGroupsWith makes no group
+// under: one an exemption lists (aclDropExemptGroupClaims) and a manager group's.
+func (s *Server) scimMayJoin(ctx context.Context, c scimCtx, groups *scimTenantGroups, key string) (bool, error) {
+	if err := groups.load(ctx, s.store, c.tenant); err != nil {
+		return false, err
 	}
-	exempt, err := s.aclExemptGroupNames(ctx, tenant)
-	return exempt[name], err
+	plan := c.joinPlan(groups, key)
+	if len(plan.Create) == 0 {
+		return len(plan.Add) > 0, nil
+	}
+	name := plan.Create[0].Name
+	exempt, err := s.aclExemptGroupNames(ctx, c.tenant)
+	if err != nil {
+		return false, err
+	}
+	return !exempt[name] && !s.managerGroupsOf(nil)[name], nil
 }
 
 // scimGateMembers is the users the gate itself added to a loomcycle group.
@@ -1680,7 +1688,7 @@ func (s *Server) handleSCIMCreateGroup(w http.ResponseWriter, r *http.Request) {
 		// nobody in it has. Those a locked list keeps there stay (scimLeaving).
 		var name string
 		var holders []string
-		if name, holders, _, err = s.scimGroupHolders(ctx, c, &groups, key); err == nil {
+		if name, holders, err = s.scimGroupHolders(ctx, c, &groups, key); err == nil {
 			_, notMembers := diffSubjects(holders, subs)
 			err = s.scimResync(ctx, c, &groups, unionSubjects(added, s.scimLeaving(ctx, c, &groups, scimStrays(name, notMembers))))
 		}
@@ -1800,10 +1808,17 @@ func (s *Server) applySCIMGroup(w http.ResponseWriter, r *http.Request, c scimCt
 		return
 	}
 	var groups scimTenantGroups
-	group, holders, mayJoin, err := s.scimGroupHolders(ctx, c, &groups, g.DisplayKey)
+	group, holders, err := s.scimGroupHolders(ctx, c, &groups, g.DisplayKey)
 	if err != nil {
 		s.scimNotFoundOr500(w, err, "Group")
 		return
+	}
+	mayJoin := true // a rename syncs every member whatever this says
+	if !renamed {
+		if mayJoin, err = s.scimMayJoin(ctx, c, &groups, g.DisplayKey); err != nil {
+			s.scimNotFoundOr500(w, err, "Group")
+			return
+		}
 	}
 	stranded, err := s.scimStranded(ctx, c, &groups)
 	if err != nil {
@@ -2062,7 +2077,7 @@ func (s *Server) handleSCIMDeleteGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var groups scimTenantGroups
-	group, holders, _, err := s.scimGroupHolders(ctx, c, &groups, g.DisplayKey)
+	group, holders, err := s.scimGroupHolders(ctx, c, &groups, g.DisplayKey)
 	if err != nil {
 		s.scimNotFoundOr500(w, err, "Group")
 		return
