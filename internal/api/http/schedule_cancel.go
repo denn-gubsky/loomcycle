@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -33,8 +32,7 @@ import (
 // crash left its row — has nothing to stop: its row is finished as cancelled
 // (finishUnheldRun), and the slot is free.
 func (s *Server) CancelScheduledRun(ctx context.Context, runID, reason string) (bool, error) {
-	if e, ok := s.walks.get(runID); ok {
-		e.cancel(cancel.CauseWithReason(strings.TrimSpace(reason)))
+	if s.walks.stop(runID, reason) {
 		return true, nil
 	}
 	if s.store == nil {

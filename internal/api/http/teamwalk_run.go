@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/url"
 	"strings"
@@ -145,6 +146,19 @@ func (s *Server) openTeamWalkRun(ctx context.Context, spec builtin.WalkRunSpec) 
 	if clientKey {
 		identity.IdempotencyKey = clientWalkKey(ident.TenantID, ident.UserID, spec.IdempotencyKey)
 	}
+	// The walk's row says running before s.walks.add below holds the walk. A
+	// cancel that comes between the two is kept and takes effect there, so the
+	// id is chosen and announced before the row exists.
+	if identity.ID == "" {
+		identity.ID = store.NewRunID()
+	}
+	s.walks.begin(identity.ID)
+	opened := false
+	defer func() {
+		if cause := s.walks.begun(identity.ID); cause != nil && !opened {
+			s.cancelUnstartedWalk(ctx, identity.ID, cancel.ReasonFromCause(cause))
+		}
+	}()
 	var sessionID, runID string
 	switch {
 	case spec.Turn:
@@ -223,9 +237,8 @@ func (s *Server) openTeamWalkRun(ctx context.Context, spec builtin.WalkRunSpec) 
 	// of a breakpoint's `abort` answer — the run-id cancel route refused it as
 	// not interactive, and the agents route cannot address `team:<name>`.
 	walkCtx, cancelWalk := context.WithCancelCause(walkCtx)
+	opened = true
 	s.walks.add(runID, sessionID, meta, cancelWalk)
-	// Once it can be stopped, not before: a cancel that arrives first finds no
-	// live walk and is refused, and the walk goes on.
 	s.publishRunState(meta, "running", "", "")
 	stopHeartbeat := s.heartbeatWalk(walkCtx, runID)
 	walkCtx = tools.WithRunID(walkCtx, runID)
@@ -388,6 +401,16 @@ func (s *Server) heartbeatWalk(ctx context.Context, runID string) (stop func()) 
 type walkCancels struct {
 	mu sync.Mutex
 	m  map[string]walkCancel
+	// starting holds the walks between begin and begun, which may be running
+	// by their row and not yet in m.
+	starting map[string]*walkStarting
+}
+
+type walkStarting struct {
+	// A walk just queued can get its turn while the call that queued it has
+	// not returned, so two starts may hold one id.
+	starts int
+	cause  error // the cancel that came meanwhile
 }
 
 type walkCancel struct {
@@ -405,6 +428,63 @@ func (w *walkCancels) add(runID, sessionID string, meta runStateMeta, fn context
 		w.m = map[string]walkCancel{}
 	}
 	w.m[runID] = walkCancel{sessionID: sessionID, meta: meta, cancel: fn}
+	if b := w.starting[runID]; b != nil && b.cause != nil {
+		fn(b.cause)
+	}
+}
+
+// begin announces that runID is about to start: until begun, a stop of it is
+// kept for add.
+func (w *walkCancels) begin(runID string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.starting == nil {
+		w.starting = map[string]*walkStarting{}
+	}
+	if w.starting[runID] == nil {
+		w.starting[runID] = &walkStarting{}
+	}
+	w.starting[runID].starts++
+}
+
+// begun ends what begin announced, and returns the cause of a stop that came
+// in between, which add has passed on if it was called.
+func (w *walkCancels) begun(runID string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	b := w.starting[runID]
+	if b.starts--; b.starts == 0 {
+		delete(w.starting, runID)
+	}
+	return b.cause
+}
+
+// stop cancels a walk live or starting on this replica, and reports whether it
+// is one. The first stop of a starting walk is the one recorded.
+func (w *walkCancels) stop(runID, reason string) bool {
+	cause := cancel.CauseWithReason(strings.TrimSpace(reason))
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if e, ok := w.m[runID]; ok {
+		e.cancel(cause)
+		return true
+	}
+	b := w.starting[runID]
+	if b == nil {
+		return false
+	}
+	if b.cause == nil {
+		b.cause = cause
+	}
+	return true
+}
+
+// holds reports a walk live or starting on this replica.
+func (w *walkCancels) holds(runID string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, live := w.m[runID]
+	return live || w.starting[runID] != nil
 }
 
 func (w *walkCancels) remove(runID string) {
@@ -438,7 +518,7 @@ func (w *walkCancels) get(runID string) (walkCancel, bool) {
 func (s *Server) cancelTeamWalk(ctx context.Context, runID, reason string) (stopped, isWalk bool, err error) {
 	e, ok := s.walks.get(runID)
 	if !ok {
-		return s.cancelWaitingWalk(ctx, runID, reason)
+		return s.cancelUnheldWalk(ctx, runID, reason)
 	}
 	if e.sessionID != "" && s.store != nil {
 		sess, gerr := s.store.GetSession(ctx, e.sessionID)
@@ -456,15 +536,16 @@ func (s *Server) cancelTeamWalk(ctx context.Context, runID, reason string) (stop
 	return true, true, nil
 }
 
-// cancelWaitingWalk is cancelTeamWalk for a walk still waiting in its group,
-// which no server holds: isWalk is false for anything else.
-func (s *Server) cancelWaitingWalk(ctx context.Context, runID, reason string) (stopped, isWalk bool, err error) {
+// cancelUnheldWalk is cancelTeamWalk for a walk that is not live: one waiting
+// in its group, which no server holds, or one starting here. isWalk is false
+// for anything else.
+func (s *Server) cancelUnheldWalk(ctx context.Context, runID, reason string) (stopped, isWalk bool, err error) {
 	if s.store == nil {
 		return false, false, nil
 	}
 	run, err := s.tenantStore(ctx).GetRun(ctx, runID)
-	if err != nil || run.Status != store.RunQueued || store.WalkTeam(run.AgentID) == "" {
-		return false, false, nil // not one this caller can see waiting
+	if err != nil || store.WalkTeam(run.AgentID) == "" || (run.Status != store.RunQueued && !s.walks.holds(runID)) {
+		return false, false, nil // not one this caller can see waiting or starting
 	}
 	if !runOwnershipOK(ctx, run) || !s.allowlistReachesRun(ctx, runID) {
 		return false, true, connector.ErrRunNotInFlight
@@ -472,15 +553,28 @@ func (s *Server) cancelWaitingWalk(ctx context.Context, runID, reason string) (s
 	if err := s.authorizeWalkCancel(ctx, run.AgentID); err != nil {
 		return false, true, err
 	}
-	if s.cancelQueuedWalk(ctx, run, reason) {
+	if run.Status == store.RunQueued && s.cancelQueuedWalk(ctx, run, reason) {
 		return true, true, nil
 	}
-	// Its turn came meanwhile: here, or on another replica, which the caller's
-	// own route reaches.
-	if _, live := s.walks.get(runID); live {
-		return s.cancelTeamWalk(ctx, runID, reason)
+	// Its turn came: here, or on another replica, which the caller's own route
+	// reaches.
+	stopped = s.walks.stop(runID, reason)
+	return stopped, stopped, nil
+}
+
+// cancelUnstartedWalk ends a walk that was cancelled while it started and did
+// not start, if its row still waits for another try.
+func (s *Server) cancelUnstartedWalk(ctx context.Context, runID, reason string) {
+	run, err := s.store.GetRun(context.WithoutCancel(ctx), runID)
+	if err != nil {
+		if !isNotFound(err) { // not found: the start failed before its row
+			slog.WarnContext(ctx, "team walk: could not read a walk cancelled while it started", "run_id", runID, "err", err)
+		}
+		return
 	}
-	return false, false, nil
+	if run.Status == store.RunQueued {
+		s.cancelQueuedWalk(ctx, run, reason)
+	}
 }
 
 // cancelQueuedWalk ends a waiting walk as cancelled. Its caller has been
@@ -515,18 +609,13 @@ func (s *Server) authorizeWalkCancel(ctx context.Context, agentID string) error 
 	return &connector.ACLRefusal{Code: code, Body: res.Text, Msg: msg}
 }
 
-// stopLocalWalk stops a walk live on this replica, with no ownership check:
-// it is reached through the turn-cancel registry by a cancel another replica
-// routed here, and that replica checked the caller against the walk's row
-// before routing it (CancelTurn), as it does for any run. A walk ends rather
-// than parks, so the caller's answer comes from that row too.
+// stopLocalWalk stops a walk live or starting on this replica, with no
+// ownership check: it is reached through the turn-cancel registry by a cancel
+// another replica routed here, and that replica checked the caller against the
+// walk's row before routing it (CancelTurn), as it does for any run. A walk
+// ends rather than parks, so the caller's answer comes from that row too.
 func (s *Server) stopLocalWalk(runID, reason string) bool {
-	e, ok := s.walks.get(runID)
-	if !ok {
-		return false
-	}
-	e.cancel(cancel.CauseWithReason(strings.TrimSpace(reason)))
-	return true
+	return s.walks.stop(runID, reason)
 }
 
 // clientWalkKey is what a caller's idempotency_key on a team walk is stored as
