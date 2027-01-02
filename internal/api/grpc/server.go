@@ -833,6 +833,50 @@ func (s *Server) ListWalks(ctx context.Context, req *loomcyclepb.ListWalksReques
 	return out, nil
 }
 
+// ListWalkSteps mirrors HTTP's GET /v1/walks/{walk_id}/steps. The connector
+// decides who reads what, and records the read where a rule asks for it.
+func (s *Server) ListWalkSteps(ctx context.Context, req *loomcyclepb.ListWalkStepsRequest) (*loomcyclepb.ListWalkStepsResponse, error) {
+	if s.connector == nil {
+		return nil, status.Error(codes.Unavailable, "connector not wired")
+	}
+	res, err := s.connector.ListWalkSteps(ctx, req.GetWalkId(), int(req.GetLimit()), req.GetCursor())
+	var nf *store.ErrNotFound
+	switch {
+	case errors.Is(err, connector.ErrInvalidWalkSteps):
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, connector.ErrAuditUnavailable):
+		return nil, status.Error(codes.Unavailable, err.Error())
+	case errors.As(err, &nf):
+		return nil, status.Errorf(codes.NotFound, "no walk found for walk_id %q", req.GetWalkId())
+	case err != nil:
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	out := &loomcyclepb.ListWalkStepsResponse{WalkId: res.WalkID, Status: res.Status, Terminal: res.Terminal,
+		Recorded: res.Recorded, NextCursor: res.NextCursor, Content: res.Content, ByWithheld: res.ByWithheld}
+	for _, st := range res.Steps {
+		step := &loomcyclepb.WalkStep{Step: teamStepToProto(&st.TeamStepInfo), Decision: st.Decision, MembersTruncated: st.MembersTruncated}
+		step.Step.EndedAt = st.EndedAt
+		for _, m := range st.Members {
+			member := &loomcyclepb.WalkStepMember{RunId: m.RunID, Agent: m.Agent, Status: m.Status, Answer: m.Answer, AnswerTruncated: m.AnswerTruncated}
+			for _, v := range m.Verdicts {
+				member.Verdicts = append(member.Verdicts, &loomcyclepb.WalkStepVerdict{Verdict: v.Verdict, Round: int32(v.Round), At: v.At,
+					By: v.By, ByTenant: v.ByTenant, Feedback: v.Feedback, FeedbackTruncated: v.FeedbackTruncated})
+			}
+			step.Members = append(step.Members, member)
+		}
+		out.Steps = append(out.Steps, step)
+	}
+	return out, nil
+}
+
+func teamStepToProto(ts *providers.TeamStepInfo) *loomcyclepb.TeamStep {
+	return &loomcyclepb.TeamStep{
+		State: ts.State, Visit: int32(ts.Visit), Handler: ts.Handler, Agent: ts.Agent, Outcome: ts.Outcome,
+		Edge: ts.Edge, Next: ts.Next, Limit: ts.Limit, CancelledRun: ts.CancelledRun, Error: ts.Error,
+		StartedAt: ts.StartedAt.Format(time.RFC3339Nano), EndedAt: ts.EndedAt.Format(time.RFC3339Nano),
+	}
+}
+
 // UsageReport is the gRPC twin of GET /v1/_usage (RFC AV): grouped token-usage +
 // cost aggregation over the ledger ∪ archive. group_by is whitelist-validated;
 // tenant scope mirrors principalTenantScope — an admin/legacy caller honors the
@@ -2651,11 +2695,7 @@ func eventToProto(ev providers.Event) *loomcyclepb.Event {
 	}
 	out.TeamProgress = teamProgressToProto(ev.TeamProgress)
 	if ts := ev.TeamStep; ts != nil {
-		out.TeamStep = &loomcyclepb.TeamStep{
-			State: ts.State, Visit: int32(ts.Visit), Handler: ts.Handler, Agent: ts.Agent, Outcome: ts.Outcome,
-			Edge: ts.Edge, Next: ts.Next, Limit: ts.Limit, CancelledRun: ts.CancelledRun, Error: ts.Error,
-			StartedAt: ts.StartedAt.Format(time.RFC3339Nano), EndedAt: ts.EndedAt.Format(time.RFC3339Nano),
-		}
+		out.TeamStep = teamStepToProto(ts)
 	}
 	if v := ev.ReviewVerdict; v != nil {
 		out.ReviewVerdict = &loomcyclepb.ReviewVerdict{Verdict: v.Verdict, Round: int32(v.Round), At: v.At.Format(time.RFC3339Nano)}

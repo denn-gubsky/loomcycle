@@ -21,6 +21,12 @@ NAME=loomcycle-scale PG_PORT="${PG_PORT:-15490}"
 SHORT="${SHORT:-}"
 OLD="$DIR/loomcycle-old" NEW="$DIR/loomcycle-new"
 export SCALE_RESULTS="$DIR/results"
+# Postgres's WAL is kept in memory where there is a /dev/shm. Every commit waits
+# for it, and a virtual machine's disk may stall for most of a second now and
+# then, which would be measured as loomcycle's delay. A directory and not a
+# container's own tmpfs, which would be empty after run 4 restarts Postgres.
+WAL=""
+[ ! -d /dev/shm ] || WAL="/dev/shm/$NAME/wal"
 mkdir -p "$SCALE_RESULTS"
 
 die() { echo "vm.sh: $*" >&2; exit 1; }
@@ -37,13 +43,35 @@ pg_sql() { docker exec -i "$NAME" psql -U postgres -v ON_ERROR_STOP=1 -q "$@"; }
 
 pg_stop() { docker rm -f "$NAME" "$NAME-pooler" >/dev/null 2>&1 || true; }
 
+# wal_dir makes the WAL's directory in one only this user can enter. Everyone may
+# write to /dev/shm, and root in a container empties the WAL: a link somebody
+# else left under this name would have it empty another directory.
+wal_dir() {
+    [ -n "$WAL" ] || return 0
+    local own="${WAL%/*}"
+    mkdir -m 700 "$own" 2>/dev/null || true
+    [ ! -L "$own" ] && [ -d "$own" ] && [ -O "$own" ] || die "$own is not a directory of this user's; remove it first"
+    chmod 700 "$own"
+    mkdir -p "$WAL"
+}
+
+# wal_drop removes the WAL, whose files are not this user's.
+wal_drop() {
+    [ -n "$WAL" ] || return 0
+    wal_dir
+    docker run --rm -v "${WAL%/*}:/own" "$PG_IMAGE" rm -rf /own/wal
+    rmdir "${WAL%/*}"
+}
+
 # pg_start CONNECTIONS, on the volume this script works with.
 pg_start() {
     docker rm -f "$NAME" >/dev/null 2>&1 || true
+    wal_dir
     docker run -d --name "$NAME" -p "127.0.0.1:$PG_PORT:5432" --shm-size 1g \
-        -e POSTGRES_PASSWORD=scale -v "$NAME-data:/var/lib/postgresql/data" "$PG_IMAGE" \
+        -e POSTGRES_PASSWORD=scale -v "$NAME-data:/var/lib/postgresql/data" \
+        ${WAL:+-v "$WAL:/wal" -e POSTGRES_INITDB_WALDIR=/wal} "$PG_IMAGE" \
         -c max_connections="$1" -c shared_buffers="$(long 8GB 256MB)" -c effective_cache_size="$(long 20GB 1GB)" \
-        -c max_wal_size="$(long 16GB 1GB)" -c checkpoint_timeout=15min -c random_page_cost=1.1 \
+        -c max_wal_size="$(long 8GB 1GB)" -c checkpoint_timeout=15min -c random_page_cost=1.1 \
         -c maintenance_work_mem="$(long 2GB 128MB)" -c max_locks_per_transaction=256 >/dev/null
     local n
     for ((n = 0; n < 120; n++)); do
@@ -56,13 +84,25 @@ pg_start() {
     die "Postgres did not start"
 }
 
-# copy FROM TO: one volume over another, with Postgres stopped cleanly.
+# copy FROM TO: one volume over another, with Postgres stopped cleanly. Saved
+# data holds its WAL; the data in use has a link to it.
 copy() {
     docker volume inspect "$1" >/dev/null 2>&1 || die "there is no saved data $1; run the steps before this one first"
     docker stop -t 300 "$NAME" >/dev/null 2>&1 || true
     docker rm -f "$NAME" >/dev/null 2>&1 || true
     docker volume rm -f "$2" >/dev/null
-    docker run --rm -v "$1:/from:ro" -v "$2:/to" "$PG_IMAGE" cp -a /from/. /to/
+    wal_dir
+    docker run --rm -v "$1:/from:ro" -v "$2:/to" ${WAL:+-v "$WAL:/wal"} "$PG_IMAGE" sh -ec '
+        cp -a /from/. /to/
+        if [ -L /from/pg_wal ]; then
+            rm /to/pg_wal
+            cp -a /wal /to/pg_wal
+        elif [ -d /wal ]; then
+            find /wal -mindepth 1 -delete
+            cp -a /to/pg_wal/. /wal/
+            rm -r /to/pg_wal
+            ln -s /wal /to/pg_wal
+        fi'
 }
 save() { say "saving the data as $1"; copy "$NAME-data" "$NAME-$1"; }
 restore() { say "restoring the data $1"; copy "$NAME-$1" "$NAME-data"; pg_start "$2"; }
@@ -87,6 +127,7 @@ data() {
     need_builds
     pg_stop
     docker volume rm -f "$NAME-data" >/dev/null
+    wal_drop
     pg_start 400
     pg_sql -c "CREATE DATABASE main" -c "CREATE DATABASE aux"
     pg_sql -d aux -c "CREATE EXTENSION IF NOT EXISTS vector"
@@ -231,6 +272,7 @@ run() {
 clean() {
     pg_stop
     docker volume rm -f "$NAME-data" "$NAME-old" "$NAME-new" >/dev/null
+    wal_drop
     rm -f "$OLD" "$NEW"
     say "removed; the results stay in $SCALE_RESULTS"
 }

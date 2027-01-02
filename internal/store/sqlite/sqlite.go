@@ -6236,6 +6236,9 @@ func (s *Store) ChannelAckAs(ctx context.Context, key store.ChannelCursorKey, cu
 	); err != nil {
 		return err
 	}
+	if err := sqlshared.TeamWalkLimitAckedTx(ctx, sqlshared.SQLiteConn(tx.conn), key, cursor); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -6467,7 +6470,7 @@ func (s *Store) ChannelSweepExpired(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, nil
 	}
-	return int(n), nil
+	return int(n), sqlshared.TeamWalkLimitPrune(ctx, s.shared())
 }
 
 // ---- v0.8.5 Self-Evolution Substrate ----
@@ -7692,6 +7695,9 @@ func (s *Store) TeamDefDelete(ctx context.Context, tenantID, name string, seen .
 		return false, fmt.Errorf("teamdef delete rows: %w", err)
 	}
 	n, _ := res.RowsAffected()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM team_walk_limit_hits WHERE tenant_id = ? AND team = ?`, tenantID, name); err != nil {
+		return false, fmt.Errorf("teamdef delete walk limit counts: %w", err)
+	}
 	// The team's own channels go with it — only when this transaction removed
 	// the team, so deleting a name that is not (or no longer) a team of this
 	// tenant destroys nothing. Exactly "_team/<team>/<one segment>": a prefix

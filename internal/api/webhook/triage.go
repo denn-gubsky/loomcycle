@@ -162,7 +162,7 @@ func (rec *Receiver) handleTest(w http.ResponseWriter, r *http.Request) {
 	// The same def recent-deliveries lists, so an admin dry-runs a
 	// tenant-owned webhook with the same ?tenant= focus.
 	wd, owner, ok := lookup.ResolveWebhook(r.Context(), rec.store, rec.cfg, triageTenant(r), name)
-	if !ok || webhookInert(wd) {
+	if !ok || wd.Inert() {
 		// Same 404 posture as the receiver: an unknown or inert webhook is not
 		// addressable for a dry-run either, so the dry-run never reports
 		// would_accept for a def a real delivery would refuse.

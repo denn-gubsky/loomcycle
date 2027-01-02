@@ -5,8 +5,9 @@ import { type AuthGuardView, getAuthGuard, markAuthAlarmSeen } from "../api";
 import { useWebT } from "../i18n";
 import { attackNotice } from "../lib/signInAttacks";
 
-// Somebody is guessing credentials from many addresses, or a right secret came
-// from an address that was guessing (RFC JB §8.1). Rendered for an admin only:
+// Somebody is guessing credentials from many addresses, a right secret came
+// from an address that was guessing (RFC JB §8.1), or a subscribed team's message
+// was given up on. Rendered for an admin only:
 // an attack crosses tenants. It stays until an admin presses "Seen", which is
 // kept on the server, so it then goes for every admin.
 const POLL_MS = 30_000;
@@ -73,6 +74,11 @@ export default function SignInAttackBanner() {
         {notice.leaks > 0 && (
           <p>
             <strong>{t("banner.attack.leak", { count: notice.leaks })}</strong> {t("banner.attack.leakAdvice")}
+          </p>
+        )}
+        {notice.stoppedTeams.length > 0 && (
+          <p>
+            <strong>{t("banner.attack.teamStopped")}</strong> {t("banner.attack.teamStoppedAdvice", { teams: notice.stoppedTeams.join("; ") })}
           </p>
         )}
         {notice.emailError && <p>{t("banner.attack.emailFailed", { error: notice.emailError })}</p>}

@@ -74,6 +74,7 @@ const (
 	Loomcycle_ListWalkRuns_FullMethodName                 = "/loomcycle.v1.Loomcycle/ListWalkRuns"
 	Loomcycle_ListChildRuns_FullMethodName                = "/loomcycle.v1.Loomcycle/ListChildRuns"
 	Loomcycle_ListWalks_FullMethodName                    = "/loomcycle.v1.Loomcycle/ListWalks"
+	Loomcycle_ListWalkSteps_FullMethodName                = "/loomcycle.v1.Loomcycle/ListWalkSteps"
 	Loomcycle_UsageReport_FullMethodName                  = "/loomcycle.v1.Loomcycle/UsageReport"
 	Loomcycle_TokenLimit_FullMethodName                   = "/loomcycle.v1.Loomcycle/TokenLimit"
 	Loomcycle_RetentionOverride_FullMethodName            = "/loomcycle.v1.Loomcycle/RetentionOverride"
@@ -402,6 +403,15 @@ type LoomcycleClient interface {
 	//
 	// Mirrors GET /v1/walks.
 	ListWalks(ctx context.Context, in *ListWalksRequest, opts ...grpc.CallOption) (*ListWalksResponse, error)
+	// ListWalkSteps reads what happened at each step of one team walk, in the
+	// order the steps ended, while the walk runs and after: the transition
+	// taken, and the runs the step started with their answers and the verdicts
+	// on them. A walk the caller cannot read is the NotFound an unknown walk
+	// gets. A page of a colleague's walk that a rule with the verb `open` shows
+	// is recorded in the audit log first, and is Unavailable when it cannot be.
+	//
+	// Mirrors GET /v1/walks/{walk_id}/steps.
+	ListWalkSteps(ctx context.Context, in *ListWalkStepsRequest, opts ...grpc.CallOption) (*ListWalkStepsResponse, error)
 	// UsageReport aggregates the token-usage + cost ledger (RFC AV): summed
 	// tokens + cost grouped by the requested dimensions over an optional tenant +
 	// time window. Tenant-scoped like the HTTP twin (a substrate:tenant caller is
@@ -1577,6 +1587,16 @@ func (c *loomcycleClient) ListWalks(ctx context.Context, in *ListWalksRequest, o
 	return out, nil
 }
 
+func (c *loomcycleClient) ListWalkSteps(ctx context.Context, in *ListWalkStepsRequest, opts ...grpc.CallOption) (*ListWalkStepsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListWalkStepsResponse)
+	err := c.cc.Invoke(ctx, Loomcycle_ListWalkSteps_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *loomcycleClient) UsageReport(ctx context.Context, in *UsageReportRequest, opts ...grpc.CallOption) (*UsageReportResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(UsageReportResponse)
@@ -2650,6 +2670,15 @@ type LoomcycleServer interface {
 	//
 	// Mirrors GET /v1/walks.
 	ListWalks(context.Context, *ListWalksRequest) (*ListWalksResponse, error)
+	// ListWalkSteps reads what happened at each step of one team walk, in the
+	// order the steps ended, while the walk runs and after: the transition
+	// taken, and the runs the step started with their answers and the verdicts
+	// on them. A walk the caller cannot read is the NotFound an unknown walk
+	// gets. A page of a colleague's walk that a rule with the verb `open` shows
+	// is recorded in the audit log first, and is Unavailable when it cannot be.
+	//
+	// Mirrors GET /v1/walks/{walk_id}/steps.
+	ListWalkSteps(context.Context, *ListWalkStepsRequest) (*ListWalkStepsResponse, error)
 	// UsageReport aggregates the token-usage + cost ledger (RFC AV): summed
 	// tokens + cost grouped by the requested dimensions over an optional tenant +
 	// time window. Tenant-scoped like the HTTP twin (a substrate:tenant caller is
@@ -3516,6 +3545,9 @@ func (UnimplementedLoomcycleServer) ListChildRuns(context.Context, *ListChildRun
 func (UnimplementedLoomcycleServer) ListWalks(context.Context, *ListWalksRequest) (*ListWalksResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListWalks not implemented")
 }
+func (UnimplementedLoomcycleServer) ListWalkSteps(context.Context, *ListWalkStepsRequest) (*ListWalkStepsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListWalkSteps not implemented")
+}
 func (UnimplementedLoomcycleServer) UsageReport(context.Context, *UsageReportRequest) (*UsageReportResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UsageReport not implemented")
 }
@@ -4371,6 +4403,24 @@ func _Loomcycle_ListWalks_Handler(srv interface{}, ctx context.Context, dec func
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(LoomcycleServer).ListWalks(ctx, req.(*ListWalksRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Loomcycle_ListWalkSteps_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListWalkStepsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LoomcycleServer).ListWalkSteps(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Loomcycle_ListWalkSteps_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LoomcycleServer).ListWalkSteps(ctx, req.(*ListWalkStepsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5941,6 +5991,10 @@ var Loomcycle_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListWalks",
 			Handler:    _Loomcycle_ListWalks_Handler,
+		},
+		{
+			MethodName: "ListWalkSteps",
+			Handler:    _Loomcycle_ListWalkSteps_Handler,
 		},
 		{
 			MethodName: "UsageReport",

@@ -103,7 +103,10 @@ var tenantConfinableTools = map[string]bool{
 	"configured_run": true,
 	"list_runs":      true,
 	"list_walks":     true,
-	"stream_walks":   true, // the connector applies list_walks' rule
+	// The connector holds a walk, and each run in it, to get_run's rule, and
+	// records a colleague's read of what was said.
+	"list_walk_steps": true,
+	"stream_walks":    true, // the connector applies list_walks' rule
 	// delete_run_tree: the connector requires read access to the root through
 	// the tenant gate and refuses a tree that leaves the root's tenant. It
 	// additionally needs runs:delete (toolScope), which a member holds
@@ -509,6 +512,7 @@ var mcpToolTwins = map[string]mcpToolTwin{
 	"get_run":                {Method: "GET", Path: "/v1/runs/r"},
 	"list_runs":              {Method: "GET", Path: "/v1/runs"},
 	"list_walks":             {Method: "GET", Path: "/v1/walks"},
+	"list_walk_steps":        {Method: "GET", Path: "/v1/walks/x/steps"},
 	"stream_walks":           {Method: "GET", Path: "/v1/walks/stream"},
 	"stream_user_run_states": {Method: "GET", Path: "/v1/users/u/agents/stream"},
 	"compact_run":            {Method: "POST", Path: "/v1/runs/r/compact"},

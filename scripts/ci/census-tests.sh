@@ -34,6 +34,9 @@ go)
   # shellcheck disable=SC2086 # pkgs is a space-separated list
   scripts/ci/in-modules.sh go test -count=1 -timeout 1200s \
     -run "^Test[A-Za-z0-9_]*(${GO_PATTERN})" -- $pkgs
+  # The packages the race job splits: their tests kept out of -race run here,
+  # where the package is already built without it.
+  scripts/ci/race-excluded-tests.sh github.com/denn-gubsky/loomcycle/{internal/api/http,internal/tools/builtin,cmd/loomcycle,internal/fluid/shell}
   ;;
 ts)
   # A test that reads the Go tree, the proto or the docs (../../ from tests/).

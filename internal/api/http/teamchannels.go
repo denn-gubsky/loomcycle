@@ -38,6 +38,8 @@ type teamChannelIO struct {
 	// its own channels from the version it is walking, never from the store.
 	def   teamgraph.Definition
 	scope store.TeamScope
+	// batch, on a subscribed walk, is told what the walk reads and acks.
+	batch *subscribedBatch
 }
 
 // newTeamChannelIO returns the executor for a walk, or nil when the server has
@@ -47,7 +49,9 @@ func (s *Server) newTeamChannelIO(ctx context.Context, d teamgraph.Definition) *
 		return nil
 	}
 	sc, _ := store.TeamScopeFromContext(ctx)
-	return &teamChannelIO{srv: s, acl: d.Channels, tenant: tenantFromCtx(ctx), def: d, scope: sc}
+	io := &teamChannelIO{srv: s, acl: d.Channels, tenant: tenantFromCtx(ctx), def: d, scope: sc}
+	io.batch = claimSubscribedBatch(ctx, io)
+	return io
 }
 
 // allowed checks a channel against the TEAM's allowlist, reusing the agent
@@ -159,6 +163,7 @@ func (io *teamChannelIO) Read(ctx context.Context, channel string, want, batch, 
 			if err != nil {
 				return nil, "", err
 			}
+			io.batch.read(channel, scope, msgs)
 			return toTeamMessages(msgs)
 		}
 		if waker == nil {
@@ -215,7 +220,11 @@ func (io *teamChannelIO) Ack(ctx context.Context, channel, cursor string) error 
 	if err != nil {
 		return err
 	}
-	return io.srv.store.ChannelAck(ctx, io.tenant, channel, scope, scopeID, cursor)
+	if err := io.srv.store.ChannelAck(ctx, io.tenant, channel, scope, scopeID, cursor); err != nil {
+		return err
+	}
+	io.batch.acked(channel)
+	return nil
 }
 
 func (io *teamChannelIO) Publish(ctx context.Context, channel string, payload json.RawMessage) error {

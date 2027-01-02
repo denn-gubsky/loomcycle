@@ -225,6 +225,9 @@ func (s *Store) ChannelsDelete(ctx context.Context, tenantID, name string) error
 	if _, err := tx.Exec(ctx, `DELETE FROM channel_hook_state WHERE `+where, args...); err != nil {
 		return fmt.Errorf("channels delete hook state cascade: %w", err)
 	}
+	if _, err := tx.Exec(ctx, `DELETE FROM team_walk_limit_hits WHERE `+where, args...); err != nil {
+		return fmt.Errorf("channels delete walk limit counts cascade: %w", err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("channels delete commit: %w", err)
 	}
@@ -248,6 +251,9 @@ func (s *Store) ChannelPurge(ctx context.Context, tenantID, name string, scope s
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM channel_hook_state WHERE `+where, tenantID, name, string(scope)); err != nil {
 		return 0, fmt.Errorf("channel purge hook state: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM team_walk_limit_hits WHERE `+where, tenantID, name, string(scope)); err != nil {
+		return 0, fmt.Errorf("channel purge walk limit counts: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("channel purge commit: %w", err)

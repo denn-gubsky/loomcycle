@@ -125,6 +125,7 @@ var grpcRPCs = map[string]RPC{
 	"ListWalkRuns":        rpc(ScopeRunsRead, true, typeLevel("read", "run")),
 	"ListChildRuns":       rpc(ScopeRunsRead, true, typeLevel("read", "run")),
 	"ListWalks":           rpc(ScopeRunsRead, true, typeLevel("read", "run")),
+	"ListWalkSteps":       rpc(ScopeRunsRead, true, typeLevel("read", "run")),
 	"StreamWalks":         rpc(ScopeRunsRead, true, typeLevel("read", "run")),
 	"StreamUserRunStates": rpc(ScopeRunsRead, true, typeLevel("read", "run")),
 	// Instance configuration: any authenticated principal, as GET /v1/config;
@@ -333,6 +334,7 @@ var mcpToolRows = map[string]MCPTool{
 	"get_run":                {ScopeRunsRead, true},
 	"list_runs":              {ScopeRunsRead, true},
 	"list_walks":             {ScopeRunsRead, true},
+	"list_walk_steps":        {ScopeRunsRead, true},
 	"stream_walks":           {ScopeRunsRead, true},
 	"stream_user_run_states": {ScopeRunsRead, true},
 	"file":                   {ScopeRunsRead, false},

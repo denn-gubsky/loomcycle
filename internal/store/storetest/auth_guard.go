@@ -28,6 +28,7 @@ func authGuardTests() []struct {
 		{"AuthAttackOneRunsPerTarget", testAuthAttackOneRunsPerTarget},
 		{"AuthAttackEndsWhenIdleOnce", testAuthAttackEndsWhenIdleOnce},
 		{"AuthAlarmMailGoesToOneEmail", testAuthAlarmMail},
+		{"AuthAlarmRaisedAloneLeavesRoomForAttacks", testAuthAlarmRaise},
 		{"AuthGuardDeleteExpiredKeepsWhatIsLive", testAuthGuardDeleteExpiredKeepsWhatIsLive},
 	}
 }
@@ -276,6 +277,26 @@ func testAuthGuardDeleteExpiredKeepsWhatIsLive(t *testing.T, s store.Store) {
 	}
 	if list, _ := s.AuthAlarmList(ctx, 10); len(list) != 1 || list[0].AttackID != "long" {
 		t.Fatalf("alarms = %+v; want the running attack's", list)
+	}
+}
+
+// An alarm of no attack is listed and emailed, but not out of the emails kept
+// for attacks.
+func testAuthAlarmRaise(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	must0(t, s.AuthAlarmRaise(ctx, store.AuthAlarmRow{ID: "alm_1", Kind: store.AuthAlarmTeamWalkStopped, Target: "team acme/wave",
+		CreatedAt: pwgT0, MailState: store.AuthAlarmMailPending}))
+	if list, err := s.AuthAlarmList(ctx, 10); err != nil || len(list) != 1 || list[0].Kind != store.AuthAlarmTeamWalkStopped || list[0].Target != "team acme/wave" {
+		t.Fatalf("alarms = %+v, %v", list, err)
+	}
+	claim := store.AuthAlarmMailClaim{Now: pwgT0, CreatedUntil: pwgT0, CreatedAfter: pwgT0.Add(-time.Hour), StaleBefore: pwgT0.Add(-time.Minute),
+		CountAfter: pwgT0.Add(-time.Hour), Max: 2, ForAttacks: 2}
+	if rows, err := s.AuthAlarmMailClaim(ctx, "m1", claim); len(rows) != 0 || err != nil {
+		t.Fatalf("claimed %+v, %v out of the emails kept for attacks", rows, err)
+	}
+	claim.Max = 3
+	if rows, err := s.AuthAlarmMailClaim(ctx, "m2", claim); len(rows) != 1 || err != nil {
+		t.Fatalf("claimed %+v, %v; want the alarm", rows, err)
 	}
 }
 

@@ -38,6 +38,9 @@ type mockConnector struct {
 	listWalksFilter atomic.Value // connector.WalkFilter
 	listWalksResult connector.WalkRuns
 	listWalksErr    error
+	walkStepsArgs   atomic.Value // listWalkCall
+	walkStepsResult connector.WalkSteps
+	walkStepsErr    error
 	walkGroupReq    connector.WalkGroupRequest
 	walkGroupRes    connector.WalkGroupResult
 	walkGroupErr    error
@@ -259,6 +262,10 @@ func (m *mockConnector) ListWalkRuns(_ context.Context, walkID string, limit int
 
 // ListChildRuns records its call where ListWalkRuns does, under a marker, so
 // a test can tell which listing the handler chose.
+func (m *mockConnector) ListWalkSteps(_ context.Context, walkID string, limit int, cursor string) (connector.WalkSteps, error) {
+	m.walkStepsArgs.Store(listWalkCall{walkID, limit, cursor})
+	return m.walkStepsResult, m.walkStepsErr
+}
 func (m *mockConnector) ListWalks(_ context.Context, f connector.WalkFilter) (connector.WalkRuns, error) {
 	m.listWalksFilter.Store(f)
 	return m.listWalksResult, m.listWalksErr
@@ -666,8 +673,8 @@ func TestServer_ToolsList_ReturnsFullCatalogue(t *testing.T) {
 	if err := json.Unmarshal(resps[0].Result, &result); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if len(result.Tools) != 79 {
-		t.Errorf("got %d tools, want 79 (+walk_group; +stream_walks; +list_walks; +modelconfig; +fontdef; +designsystemdef; +outboundwebhookdef; +egressroutedef; +workspace; +calc; +telemetry; +review; +ontology; +clientdef; +file; +groupdef, +acldef, +aclbinding, +authz; +crypto, +retention_override, +delete_run_tree, +list_team_channels, +peek_team_channel, +release_team_channel; register_hook, list_hooks and delete_hook removed; +hookdef, +review_run, +configured_run, +decision on top of retune_run and the identity (was directory)/erasure/history/teamdef/credentialdef/path/document/volumedef/documentsourcedef list)", len(result.Tools))
+	if len(result.Tools) != 80 {
+		t.Errorf("got %d tools, want 80 (+list_walk_steps; +walk_group; +stream_walks; +list_walks; +modelconfig; +fontdef; +designsystemdef; +outboundwebhookdef; +egressroutedef; +workspace; +calc; +telemetry; +review; +ontology; +clientdef; +file; +groupdef, +acldef, +aclbinding, +authz; +crypto, +retention_override, +delete_run_tree, +list_team_channels, +peek_team_channel, +release_team_channel; register_hook, list_hooks and delete_hook removed; +hookdef, +review_run, +configured_run, +decision on top of retune_run and the identity (was directory)/erasure/history/teamdef/credentialdef/path/document/volumedef/documentsourcedef list)", len(result.Tools))
 	}
 	names := map[string]bool{}
 	for _, td := range result.Tools {

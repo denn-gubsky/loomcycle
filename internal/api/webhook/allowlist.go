@@ -54,8 +54,11 @@ func credentialEnv(w config.Webhook, static bool, operatorList, verifies map[str
 //     secrets, or verifies a yaml webhook (deliveries work; their runs start
 //     without it).
 //
-// A yaml team's own webhook whose secret env is not a LOOMCYCLE_* name is
-// reported too: the team is written and runs, and that webhook answers 503.
+// A yaml team's own webhook whose secret env cannot verify it (not a
+// LOOMCYCLE_* name, one of loomcycle's own secrets) or is unset is reported too:
+// the team is written and runs, and that webhook answers 503.
+//
+// Stored definitions are not here: lookup.UnverifiableWebhooks reads those.
 //
 // Logged once at boot so an operator seeing "env_allowlist=N names" also sees
 // exactly which webhook will 503 and why — the discoverability gap that made
@@ -121,8 +124,10 @@ func UnresolvableStaticSecrets(cfg *config.Config, allow map[string]bool, getenv
 		}
 	}
 	for name, a := range cfg.TeamWebhookAuths() {
-		if err := config.CheckRuntimeWebhookSecretEnv(a); err != nil {
+		if err := config.CheckRuntimeWebhookVerifies(a); err != nil {
 			warns = append(warns, fmt.Sprintf("team webhook %q: %v — every delivery 503s", name, err))
+		} else if _, envName := a.SecretEnv(); envName != "" && getenv(envName) == "" {
+			warns = append(warns, fmt.Sprintf("team webhook %q: secret env %q is unset/empty — every delivery 503s", name, envName))
 		}
 	}
 	return warns

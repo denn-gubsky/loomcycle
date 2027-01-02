@@ -20,6 +20,7 @@ var memberTools = map[string]string{
 	"review_run":             "review gate: runOwnershipOK",
 	"retune_run":             "runForSteer: liveRunOwnershipOK",
 	"list_runs":              "connector ListRuns / walkRuns / childRuns: OwnRowsOnly / OwnedRowVisible",
+	"list_walk_steps":        "connector ListWalkSteps: walkaccess on the walk and each member; a colleague's read is recorded",
 	"stream_user_run_states": "OwnRowsOnly: another user's id is refused",
 	"interruption_resolve":   "callerOwnsRun",
 	"file":                   "File twin: runOwnershipOK on the run",

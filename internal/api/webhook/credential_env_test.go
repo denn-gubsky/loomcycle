@@ -320,13 +320,23 @@ func TestReceiver_AStoredDefinitionVerifiesOnlyWithALoomcycleVariable(t *testing
 	}
 }
 
-// Boot names a yaml team's webhook that cannot verify, and no other.
-func TestUnresolvableStaticSecrets_NamesATeamWebhookOutsideTheNamespace(t *testing.T) {
+// Boot names each yaml team's webhook that cannot verify, and no other.
+func TestUnresolvableStaticSecrets_NamesATeamWebhookThatCannotVerify(t *testing.T) {
 	cfg := &config.Config{Teams: map[string]config.Team{"triage": {Definition: json.RawMessage(`{"local":{"webhooks":{
 		"old":{"channel":"./e","auth":{"signing_secret_env":"TEAM_HOOK_SECRET"}},
+		"own":{"channel":"./e","auth":{"signing_secret_env":"LOOMCYCLE_AUTH_TOKEN"}},
+		"unset":{"channel":"./e","auth":{"signing_secret_env":"LOOMCYCLE_UNSET_SECRET"}},
+		"stored":{"channel":"./e","auth":{"secret":"$cred:hook"}},
 		"good":{"channel":"./e","auth":{"signing_secret_env":"LOOMCYCLE_TEAM_SECRET"}}}}}`)}}}
-	warns := UnresolvableStaticSecrets(cfg, BuildEnvAllowlist(cfg), mapGetenv(nil))
-	if len(warns) != 1 || !strings.Contains(warns[0], `"triage/old"`) || !strings.Contains(warns[0], "TEAM_HOOK_SECRET") {
-		t.Errorf("warnings = %q, want one naming triage/old and its variable", warns)
+	warns := UnresolvableStaticSecrets(cfg, BuildEnvAllowlist(cfg), mapGetenv(map[string]string{"LOOMCYCLE_TEAM_SECRET": "s", "LOOMCYCLE_AUTH_TOKEN": "t"}))
+	slices.Sort(warns)
+	want := [][2]string{{`"triage/old"`, "TEAM_HOOK_SECRET"}, {`"triage/own"`, "LOOMCYCLE_AUTH_TOKEN"}, {`"triage/unset"`, "LOOMCYCLE_UNSET_SECRET"}}
+	if len(warns) != len(want) {
+		t.Fatalf("warnings = %q, want %d", warns, len(want))
+	}
+	for i, w := range want {
+		if !strings.Contains(warns[i], w[0]) || !strings.Contains(warns[i], w[1]) {
+			t.Errorf("warning %q, want it to name %s and %s", warns[i], w[0], w[1])
+		}
 	}
 }

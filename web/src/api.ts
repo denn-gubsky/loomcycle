@@ -1715,7 +1715,7 @@ export interface AuthGuardEmailState {
 
 export interface AuthGuardAlarm {
   id: string;
-  kind: "attack_started" | "attack_ended" | "caught_source_real_credential";
+  kind: "attack_started" | "attack_ended" | "caught_source_real_credential" | "team_walk_stopped";
   attack_id?: string;
   source_id?: string;
   address?: string;
