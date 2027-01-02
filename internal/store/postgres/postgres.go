@@ -51,6 +51,9 @@ type Config struct {
 	// is set and not DSN, migrations use it, and DirectPool holds connections
 	// to it; DSN may then be a pooler in transaction mode.
 	DirectDSN string
+	// ReplicaID names this process among those that share the database: it has
+	// its own row in usage_counters. "" when it is alone.
+	ReplicaID string
 	// MaxOpenConns caps the pool size. Default 32.
 	MaxOpenConns int32
 	// MinIdleConns is the floor of warm idle connections. Default 4.
@@ -104,6 +107,9 @@ type Store struct {
 
 	// direct goes past the pooler that pool uses; nil when there is none.
 	direct *pgxpool.Pool
+
+	// replicaID is Config.ReplicaID.
+	replicaID string
 
 	// pgvectorEnabled means "vector ops are actually serviceable on this
 	// database". Open() sets it only when ALL THREE hold:
@@ -221,7 +227,7 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 		return nil, err
 	}
 
-	s := &Store{pool: pool, direct: direct, nowFn: time.Now}
+	s := &Store{pool: pool, direct: direct, replicaID: cfg.ReplicaID, nowFn: time.Now}
 
 	// v0.9.0 Vector Memory: when operator opted in via
 	// LOOMCYCLE_PGVECTOR_ENABLED=1, verify the extension actually
@@ -654,8 +660,10 @@ func (s *Store) RecordCallUsage(ctx context.Context, row store.TokenUsageRow) er
 	if row.CostCurrency != "" {
 		costArg = row.Cost
 	}
+	// One statement, so a call is in the ledger and in its month's counter
+	// (usage_counters.go) or in neither.
 	_, err = s.pool.Exec(ctx,
-		`INSERT INTO token_usage (
+		`WITH call AS (INSERT INTO token_usage (
 			run_id, session_id, tenant_id, user_id, agent_id, parent_run_id,
 			iteration, provider, model, credential_source, credential_scope_id,
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
@@ -663,7 +671,13 @@ func (s *Store) RecordCallUsage(ctx context.Context, row store.TokenUsageRow) er
 			duration_ms, ttft_ms, load_ms, prefill_ms, decode_ms, queue_ms,
 			purpose, audio_seconds, input_chars, tier, user_tier, function_key,
 			cache_write_long_tokens, origin, pieces
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)`,
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)
+			RETURNING tenant_id, COALESCE(user_id,'') AS user_id,
+				input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens AS tokens)
+		INSERT INTO usage_counters AS c (month, tenant_id, user_id, replica_id, tokens)
+		SELECT $34, tenant_id, user_id, $35, tokens FROM call WHERE tokens > 0
+		ON CONFLICT (month, tenant_id, user_id, replica_id)
+		DO UPDATE SET tokens = c.tokens + EXCLUDED.tokens, updated_at = now()`,
 		row.RunID, nullableText(row.SessionID), row.TenantID, nullableText(row.UserID),
 		nullableText(row.AgentID), nullableText(row.ParentRunID),
 		row.Iteration, row.Provider, row.Model, row.CredentialSource, row.CredentialScopeID,
@@ -673,6 +687,7 @@ func (s *Store) RecordCallUsage(ctx context.Context, row store.TokenUsageRow) er
 		nullableMs(row.PrefillMs), nullableMs(row.DecodeMs), nullableMs(row.QueueMs),
 		purpose, audioSeconds, row.InputChars, row.Tier, row.UserTier, row.FunctionKey,
 		row.CacheWriteLongTokens, row.Origin, row.Pieces,
+		usageMonth(ts), s.replicaID,
 	)
 	if err != nil {
 		return fmt.Errorf("record call usage: %w", err)

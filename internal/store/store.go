@@ -1105,6 +1105,14 @@ type RetentionOverrideRow struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// UsageCounterTotal is one (tenant, user)'s tokens in a month, from the
+// counters a shared ledger's writers keep.
+type UsageCounterTotal struct {
+	TenantID string
+	UserID   string
+	Tokens   int64
+}
+
 // UsageCarryRow is month-to-date token usage a snapshot restore carried in
 // from another instance, one row per (tenant, user, month). Month is the UTC
 // month start the tokens belong to; UserID is "" for runs with no user.
