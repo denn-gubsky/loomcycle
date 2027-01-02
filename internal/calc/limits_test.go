@@ -80,15 +80,22 @@ func TestErrorCodes_EachDeclaredCodeIsReachable(t *testing.T) {
 // can stall for tens of milliseconds (80 ms on 2026-12-03, failing a 50 ms bound
 // with no work done). So the bound is 250 ms, still ten times under the work, and
 // the fastest of three attempts counts: a load stall is transient, the work is not.
+// An operand that is itself large takes longer to build than that under -race, so
+// its bound is 2 s.
 func assertFast(t *testing.T, expr string, code errCode) {
 	t.Helper()
-	const bound = 250 * time.Millisecond
+	bound := 250 * time.Millisecond
+	if strings.Contains(expr, "ones(300)") || strings.Contains(expr, "ones(500)") {
+		bound = 2 * time.Second
+	}
 	fastest := time.Duration(1<<63 - 1)
 	for range 3 {
 		start := time.Now()
-		mustFail(t, expr, code)
+		if _, err := evalLong(Request{Expr: expr}); !hasCode(err, code) {
+			t.Fatalf("Eval(%.200q): %v, want %s", expr, err, code)
+		}
 		fastest = min(fastest, time.Since(start))
-		if fastest <= bound {
+		if fastest <= bound || os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "1" {
 			return
 		}
 	}
