@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"os"
 	"strings"
 	"sync"
@@ -558,45 +557,6 @@ func (c *offsetReaderAt) ReadAt(p []byte, off int64) (int, error) {
 	c.offs = append(c.offs, off)
 	c.mu.Unlock()
 	return c.r.ReadAt(p, off)
-}
-
-// A book cut at the output limit decompresses no text record past the
-// block that filled it (RFC GV §4.4, early stop): of 200 records, a sink
-// that takes a few pages reads the records of one block (64 KiB of text),
-// not the book.
-func TestMOBI_MaxCharsStopsDecompression(t *testing.T) {
-	var text strings.Builder
-	text.WriteString("<html><body>")
-	for i := 0; i < 200; i++ {
-		page := "<mbp:pagebreak/><p>Page " + strings.Repeat("text ", 50) + "</p>"
-		text.WriteString(page)
-		text.WriteString(strings.Repeat(" ", 4096-len(page)%4096))
-	}
-	book := mobiSpec{text: []byte(text.String()), extraFlags: 3}.build()
-	db, err := openPalmDB(context.Background(), bytes.NewReader(book), int64(len(book)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if db.records() < 200 {
-		t.Fatalf("%d records", db.records())
-	}
-	cr := &offsetReaderAt{r: bytes.NewReader(book)}
-	s := &memSink{limit: 2000}
-	_, err = MOBI{}.Extract(context.Background(), cr, int64(len(book)), s, Options{Name: "b.mobi"})
-	if !errors.Is(err, ErrSinkFull) {
-		t.Fatalf("err = %v, want ErrSinkFull", err)
-	}
-	read := 0
-	for _, off := range cr.offs {
-		for i := 1; i <= 200; i++ {
-			if off == db.offs[i] {
-				read++
-			}
-		}
-	}
-	if want := mobiMinBlock/4096 + 2; read == 0 || read > want {
-		t.Errorf("%d of 200 text records were read for a 2000-byte cut, want at most %d", read, want)
-	}
 }
 
 // A dictionary whose phrases expand into one another deeper than

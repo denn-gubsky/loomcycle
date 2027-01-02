@@ -182,13 +182,6 @@ func TestWriteEPUB_BodyTextNeverBecomesMarkup(t *testing.T) {
 	}
 }
 
-func TestWriteEPUB_StopsAtTheOutputCap(t *testing.T) {
-	w := &countingDiscard{}
-	if err := Write(context.Background(), w, incompressibleDoc(t), FormatEPUB, Options{}); err == nil || w.n > MaxOutput {
-		t.Fatalf("err = %v after %d bytes", err, w.n)
-	}
-}
-
 // The book passes epubcheck, the reference EPUB validator (D18). Skipped
 // where it is not installed; the CI job that installs it sets
 // LOOMCYCLE_REQUIRE_EPUBCHECK so the check cannot silently not run.

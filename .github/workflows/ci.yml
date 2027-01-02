@@ -683,10 +683,14 @@ jobs:
             split: 3/3
           - shard: store, snapshot
             within: ./internal/store/... ./internal/snapshot/...
+          # Each test starts a browser and waits for it: several processes again.
+          - shard: fluid/shell
+            within: ./internal/fluid/shell/
+            split: 1/1
           - shard: rest
             within: ./...
             # Every package a shard above names, or it runs twice.
-            without: ./internal/api/http/ ./internal/tools/builtin/ ./cmd/loomcycle/ ./internal/store/... ./internal/snapshot/...
+            without: ./internal/api/http/ ./internal/tools/builtin/ ./cmd/loomcycle/ ./internal/store/... ./internal/snapshot/... ./internal/fluid/shell/
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -800,6 +804,15 @@ jobs:
           # in-modules.sh runs each package from its own module's directory.
           # shellcheck disable=SC2086 # PKGS is a space-separated list
           scripts/ci/in-modules.sh go test "${flags[@]}" -timeout 3600s -- $PKGS
+
+      # The tests a package keeps out of -race (//go:build !race), plain.
+      - name: Test (kept out of the race detector)
+        if: ${{ !cancelled() && steps.sel.outputs.pkgs != '' && (matrix.split == '' || startsWith(matrix.split, '1/')) }}
+        env:
+          PKGS: ${{ steps.sel.outputs.pkgs }}
+        run: |
+          # shellcheck disable=SC2086 # PKGS is a space-separated list
+          scripts/ci/race-excluded-tests.sh $PKGS
 
       # The importers of a changed package, on a pull request: the same tests,
       # without the race detector (see Select packages).
