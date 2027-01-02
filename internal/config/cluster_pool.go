@@ -1,10 +1,12 @@
 package config
 
-import (
-	"fmt"
+import "fmt"
 
-	"github.com/denn-gubsky/loomcycle/internal/store"
-)
+// DefaultPgMaxOpenConns is the Postgres pool size when
+// storage.pg_max_open_conns is unset. store/postgres opens the pool with its own
+// DefaultMaxOpenConns and a test there holds the two equal: it cannot import this
+// package, because tests of packages config imports open Postgres stores.
+const DefaultPgMaxOpenConns int32 = 32
 
 // clusterPoolWarning says when a cluster replica's Postgres pool cannot cover
 // its run limit, "" otherwise. A computing continuation pins one connection for
@@ -23,7 +25,7 @@ func clusterPoolWarning(c *Config) string {
 	}
 	pool := c.Storage.PgMaxOpenConns
 	if pool <= 0 {
-		pool = store.DefaultPgMaxOpenConns // what store/postgres opens the pool with
+		pool = DefaultPgMaxOpenConns
 	}
 	runs := c.Concurrency.MaxConcurrentRuns
 	need := runs + (runs+1)/2
