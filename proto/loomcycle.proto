@@ -298,6 +298,16 @@ service Loomcycle {
   // Mirrors GET /v1/walks.
   rpc ListWalks(ListWalksRequest) returns (ListWalksResponse);
 
+  // ListWalkSteps reads what happened at each step of one team walk, in the
+  // order the steps ended, while the walk runs and after: the transition
+  // taken, and the runs the step started with their answers and the verdicts
+  // on them. A walk the caller cannot read is the NotFound an unknown walk
+  // gets. A page of a colleague's walk that a rule with the verb `open` shows
+  // is recorded in the audit log first, and is Unavailable when it cannot be.
+  //
+  // Mirrors GET /v1/walks/{walk_id}/steps.
+  rpc ListWalkSteps(ListWalkStepsRequest) returns (ListWalkStepsResponse);
+
   // UsageReport aggregates the token-usage + cost ledger (RFC AV): summed
   // tokens + cost grouped by the requested dimensions over an optional tenant +
   // time window. Tenant-scoped like the HTTP twin (a substrate:tenant caller is
@@ -3204,6 +3214,62 @@ message ListWalksRequest {
 message ListWalksResponse {
   repeated Agent walks = 1;
   string next_cursor = 2;
+}
+
+// ListWalkStepsRequest names a walk by its own run id. limit 0 = 50, at most
+// 200; cursor is "" for the first page, else the previous page's next_cursor.
+message ListWalkStepsRequest {
+  string walk_id = 1;
+  int32 limit = 2;
+  string cursor = 3;
+}
+
+// ListWalkStepsResponse is one page. It ends early when its texts reach 1 MiB,
+// so only next_cursor "" is the end. Mirrors connector.WalkSteps.
+message ListWalkStepsResponse {
+  string walk_id = 1;
+  string status = 2;       // the walk's run status
+  string terminal = 3;     // the end state the walk reached; empty until it did
+  string recorded = 4;     // full | partial (a step has no recorded end) | none (the server kept no steps)
+  repeated WalkStep steps = 5;
+  string next_cursor = 6;
+  string content = 7;      // "withheld" when answers, feedback and error texts were left out
+  bool by_withheld = 8;    // this reader is not told who gave the verdicts
+}
+
+// WalkStep is one step and the runs it started. Mirrors connector.WalkStep,
+// whose record is step here.
+message WalkStep {
+  // The step's record. Its outcome may also be running or unfinished (the
+  // server died, or could not write its end); ended_at is then empty.
+  TeamStep step = 1;
+  bytes decision = 2;  // a decision state's answer, JSON, as on TeamDecision
+  // The runs the walk started for this visit, oldest first, at most 100. Not
+  // the runs those started.
+  repeated WalkStepMember members = 3;
+  bool members_truncated = 4;
+}
+
+// WalkStepMember is one run a step started. Mirrors connector.WalkStepMember.
+message WalkStepMember {
+  string run_id = 1;
+  string agent = 2;
+  string status = 3;
+  string answer = 4;          // the run's final text, cut at 16 KiB
+  bool answer_truncated = 5;
+  repeated WalkStepVerdict verdicts = 6;  // the rulings on its answers, oldest first
+}
+
+// WalkStepVerdict is how one hold of a member for review ended. Mirrors
+// connector.WalkStepVerdict.
+message WalkStepVerdict {
+  string verdict = 1;    // as on ReviewVerdict
+  int32 round = 2;
+  string at = 3;         // RFC 3339 UTC
+  string by = 4;         // the subject who ruled; empty when not known, or by_withheld
+  string by_tenant = 5;  // their tenant, when it is not the walk's
+  string feedback = 6;   // what a sent_back verdict asked for, cut at 16 KiB
+  bool feedback_truncated = 7;
 }
 
 // ListChildRunsRequest names a run by its run id. limit 0 = 100, at most 1000;

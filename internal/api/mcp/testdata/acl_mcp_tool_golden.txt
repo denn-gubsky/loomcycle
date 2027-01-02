@@ -41,6 +41,7 @@ list_channels	-	false
 list_runs	runs:read	true
 list_snapshots	-	false
 list_team_channels	channel:read	false
+list_walk_steps	runs:read	true
 list_walks	runs:read	true
 mcpserverdef	-	false
 memory	-	false

@@ -165,6 +165,7 @@ import type {
   ListAgentsResponse,
   ListUserAgentsOptions,
   ListWalksOptions,
+  WalkStepsPage,
   StreamWalksOptions,
   WalkStreamItem,
   WalksPage,
@@ -2383,6 +2384,23 @@ export class LoomcycleClient {
     const qs = params.toString();
     const resp = await jsonFetch<WalksPage>(this.ctx, `/v1/walks${qs ? `?${qs}` : ""}`, opts);
     return { walks: resp.walks ?? [], next_cursor: resp.next_cursor ?? "" };
+  }
+
+  /** One page of what happened at each step of a team walk, in the order the
+   *  steps ended, while it runs and after: the transition each took, the runs
+   *  it started with their answers, and the verdicts on them. `limit` defaults
+   *  to 50, at most 200; a page also ends when its texts reach 1 MiB, so go on
+   *  until `next_cursor` is "". Throws `NotFoundError` for a walk you cannot
+   *  read. Mirrors `GET /v1/walks/{walk_id}/steps`. */
+  async listWalkSteps(
+    walkId: string,
+    opts?: { limit?: number; cursor?: string; signal?: AbortSignal },
+  ): Promise<WalkStepsPage> {
+    const params = new URLSearchParams();
+    if (opts?.limit !== undefined) params.set("limit", String(opts.limit));
+    if (opts?.cursor) params.set("cursor", opts.cursor);
+    const qs = params.toString();
+    return jsonFetch<WalkStepsPage>(this.ctx, `/v1/walks/${encodeURIComponent(walkId)}/steps${qs ? `?${qs}` : ""}`, opts);
   }
 
   /** Aggregated token-usage + cost report (RFC AV). Group by any of

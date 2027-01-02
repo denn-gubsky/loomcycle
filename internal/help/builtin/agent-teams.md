@@ -132,7 +132,8 @@ research, …).
   held answer, and no right to act on the run. `open` instead of `read` also
   shows what was said (input, answers, transcript, event stream, step answers), each read
   recorded in the audit log, and still gives no right to act.
-- **What happened at each step.** `GET /v1/walks/{walk_id}/steps` lists a walk's
+- **What happened at each step.** `GET /v1/walks/{walk_id}/steps` (MCP
+  `list_walk_steps`) lists a walk's
   steps in the order they ended, while it runs and after: the state, its
   `outcome` (`done`, `failed`, `cancelled`, `skipped`), the transition taken,
   where it led, and the runs it started with their answers and, for one held

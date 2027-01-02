@@ -570,6 +570,9 @@ the order they ended, while it runs and after it has ended:
   the texts and the feedback too, and each page is recorded in the audit log. Neither is told
   who ruled: the page says `by_withheld: true`.
 
+The same read is `list_walk_steps` over MCP and in Python, the `ListWalkSteps` RPC over
+gRPC and `listWalkSteps` in the TypeScript client.
+
 Each step is also a `team_step` event on the walk's run, for a client that follows its
 stream. The event has the same fields, without members and answers.
 
