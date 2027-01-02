@@ -477,68 +477,70 @@ func TestDocumentFeed_RefusesAgentScope(t *testing.T) {
 // unchanged apart from the additive document_id (and the new edges type on the
 // document family). Memory frames carry no document_id key at all.
 func TestDocumentFeed_OperatorFeedUnchanged(t *testing.T) {
-	if got := requiredScopeFor(http.MethodGet, "/v1/_document/feed"); got != auth.ScopeTenant {
-		t.Errorf("/v1/_document/feed scope = %q, want %s (as POST /v1/_document)", got, auth.ScopeTenant)
-	}
-	if !tenantMemberAccessible(http.MethodGet, "/v1/_document/feed") {
-		t.Error("/v1/_document/feed must be member-accessible")
-	}
-	for _, p := range []string{"/v1/_memory/changes", "/v1/_document/changes"} {
-		if requiredScopeFor(http.MethodGet, p) != auth.ScopeTenant || tenantMemberAccessible(http.MethodGet, p) {
-			t.Errorf("%s: the operator feed's gate moved", p)
+	onFakeClock(t, func(t *testing.T) {
+		if got := requiredScopeFor(http.MethodGet, "/v1/_document/feed"); got != auth.ScopeTenant {
+			t.Errorf("/v1/_document/feed scope = %q, want %s (as POST /v1/_document)", got, auth.ScopeTenant)
 		}
-	}
-
-	f := newFeedFixture(t)
-	a, aPart := f.newDoc(t, f.writer, "tenant", "/kb/a")
-	_, bPart := f.newDoc(t, f.writer, "tenant", "/kb/b")
-	f.op(t, f.writer, fmt.Sprintf(`{"op":"link_chunks","scope":"tenant","from_id":%q,"to_id":%q,"kind":"cites"}`, aPart, bPart))
-	if err := f.store.MemorySet(context.Background(), "tnt", store.MemoryScopeUser, "alice", "note", json.RawMessage(`"x"`), 0); err != nil {
-		t.Fatal(err)
-	}
-
-	op := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "tnt", Subject: "op", Scopes: []string{auth.ScopeTenant}})
-	frames := func(h http.HandlerFunc, path string) []map[string]any {
-		ctx, cancel := context.WithTimeout(op, 350*time.Millisecond)
-		defer cancel()
-		rec := httptest.NewRecorder()
-		h(rec, httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx))
-		var out []map[string]any
-		for _, line := range strings.Split(rec.Body.String(), "\n") {
-			if data, ok := strings.CutPrefix(line, "data: "); ok && strings.Contains(data, `"seq"`) {
-				var m map[string]any
-				_ = json.Unmarshal([]byte(data), &m)
-				out = append(out, m)
+		if !tenantMemberAccessible(http.MethodGet, "/v1/_document/feed") {
+			t.Error("/v1/_document/feed must be member-accessible")
+		}
+		for _, p := range []string{"/v1/_memory/changes", "/v1/_document/changes"} {
+			if requiredScopeFor(http.MethodGet, p) != auth.ScopeTenant || tenantMemberAccessible(http.MethodGet, p) {
+				t.Errorf("%s: the operator feed's gate moved", p)
 			}
 		}
-		return out
-	}
-	docFrames := frames(f.srv.handleDocumentChanges, "/v1/_document/changes")
-	edges := 0
-	for _, m := range docFrames {
-		var keys []string
-		for k := range m {
-			keys = append(keys, k)
+
+		f := newFeedFixture(t)
+		a, aPart := f.newDoc(t, f.writer, "tenant", "/kb/a")
+		_, bPart := f.newDoc(t, f.writer, "tenant", "/kb/b")
+		f.op(t, f.writer, fmt.Sprintf(`{"op":"link_chunks","scope":"tenant","from_id":%q,"to_id":%q,"kind":"cites"}`, aPart, bPart))
+		if err := f.store.MemorySet(context.Background(), "tnt", store.MemoryScopeUser, "alice", "note", json.RawMessage(`"x"`), 0); err != nil {
+			t.Fatal(err)
 		}
-		sort.Strings(keys)
-		if got := strings.Join(keys, ","); got != "at,chunk_id,document_id,scope,scope_id,seq,tenant,type" {
-			t.Errorf("operator document frame keys = %s, want the RFC CD shape plus document_id", got)
+
+		op := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "tnt", Subject: "op", Scopes: []string{auth.ScopeTenant}})
+		frames := func(h http.HandlerFunc, path string) []map[string]any {
+			ctx, cancel := context.WithTimeout(op, 350*time.Millisecond)
+			defer cancel()
+			rec := httptest.NewRecorder()
+			h(rec, httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx))
+			var out []map[string]any
+			for _, line := range strings.Split(rec.Body.String(), "\n") {
+				if data, ok := strings.CutPrefix(line, "data: "); ok && strings.Contains(data, `"seq"`) {
+					var m map[string]any
+					_ = json.Unmarshal([]byte(data), &m)
+					out = append(out, m)
+				}
+			}
+			return out
 		}
-		if m["type"] == string(store.DocumentEdgesChanged) {
-			edges++
+		docFrames := frames(f.srv.handleDocumentChanges, "/v1/_document/changes")
+		edges := 0
+		for _, m := range docFrames {
+			var keys []string
+			for k := range m {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			if got := strings.Join(keys, ","); got != "at,chunk_id,document_id,scope,scope_id,seq,tenant,type" {
+				t.Errorf("operator document frame keys = %s, want the RFC CD shape plus document_id", got)
+			}
+			if m["type"] == string(store.DocumentEdgesChanged) {
+				edges++
+			}
 		}
-	}
-	if len(docFrames) == 0 || edges != 2 {
-		t.Errorf("operator document feed: %d frames, %d edges rows, want the cross-document link's two", len(docFrames), edges)
-	}
-	if docFrames[0]["document_id"] != a {
-		t.Errorf("first operator frame document_id = %v, want %s", docFrames[0]["document_id"], a)
-	}
-	for _, m := range frames(f.srv.handleMemoryChanges, "/v1/_memory/changes") {
-		if _, has := m["document_id"]; has {
-			t.Errorf("a memory frame gained a document_id key: %v", m)
+		if len(docFrames) == 0 || edges != 2 {
+			t.Errorf("operator document feed: %d frames, %d edges rows, want the cross-document link's two", len(docFrames), edges)
 		}
-	}
+		if docFrames[0]["document_id"] != a {
+			t.Errorf("first operator frame document_id = %v, want %s", docFrames[0]["document_id"], a)
+		}
+		for _, m := range frames(f.srv.handleMemoryChanges, "/v1/_memory/changes") {
+			if _, has := m["document_id"]; has {
+				t.Errorf("a memory frame gained a document_id key: %v", m)
+			}
+		}
+	})
 }
 
 // tokenFeedFixture is newFeedFixture with bearer auth configured and a member

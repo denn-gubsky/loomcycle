@@ -41,7 +41,7 @@ func putAgentDef(t *testing.T, st store.Store, defID, name string, version int, 
 // postAgentRun starts one run of agent and returns its row once it is done.
 func postAgentRun(t *testing.T, st store.Store, ts *httptest.Server, agent string) store.Run {
 	t.Helper()
-	resp, err := http.Post(ts.URL+"/v1/runs", "application/json", strings.NewReader(
+	resp, err := ts.Client().Post(ts.URL+"/v1/runs", "application/json", strings.NewReader(
 		`{"agent":"`+agent+`","segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]}`,
 	))
 	if err != nil {
@@ -108,7 +108,7 @@ func TestRunStart_RecordsTheAgentVersionItResolvedTo(t *testing.T) {
 	}
 
 	// A continuation of the first chat is a run start too.
-	if code, body := do(t, "POST", ts.URL+"/v1/sessions/"+first.SessionID+"/messages", `{"prompt":"more","agent_id":"a_cont"}`); code != http.StatusOK {
+	if code, body := doWith(t, ts.Client(), "POST", ts.URL+"/v1/sessions/"+first.SessionID+"/messages", `{"prompt":"more","agent_id":"a_cont"}`); code != http.StatusOK {
 		t.Fatalf("continuation: %d %s", code, body)
 	}
 	cont, err := st.GetRunByAgentID(context.Background(), "a_cont")

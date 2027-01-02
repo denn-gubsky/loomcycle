@@ -97,7 +97,11 @@ func bearerCall(t *testing.T, ts *httptest.Server, bearer, method, path, body st
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	hc := ts.Client()
+	if hc == nil { // httptestServerAt knows its server by URL alone
+		hc = http.DefaultClient
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}

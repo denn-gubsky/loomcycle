@@ -113,69 +113,71 @@ func parkFor(t *testing.T, srv *Server, mgr *pause.Manager, run store.Run) {
 // back, not while it is parked, and not never. Its run is cancelled as timed
 // out, wherever it runs, and the parent wakes to it.
 func TestResumePausedRuns_ARestoredChildLeavesOutItsHoldAndItsPause(t *testing.T) {
-	const bound, hold, downtime = 1200 * time.Millisecond, 400 * time.Millisecond, 800 * time.Millisecond
-	ctx := context.Background()
-	prov := newBGFamily(answer("done"))
-	srv, _ := makeServer(t, prov, bgResumeConfig(""))
-	cluster := &clusterCancels{sent: map[string]string{}}
-	srv.cancelReg.SetClusterCanceller(cluster)
-	settle(t, srv, prov)
-	lead := pausedLead(t, srv)
-	child := workerRun(t, srv, lead, "a_remote", "elsewhere", false)
-	boundedInPoll(t, srv, lead, child.ID, int(bound/time.Millisecond))
-	// The child was held for review for a while before its parent paused.
-	appendResumeEvent(t, srv, child.ID, string(providers.EventAwaitingReview), providers.Event{Type: providers.EventAwaitingReview,
-		AwaitingReview: &providers.AwaitingReviewEventInfo{Round: 1}})
-	time.Sleep(hold)
-	appendResumeEvent(t, srv, child.ID, "user_input", []loop.PromptSegment{
-		{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "revise"}}},
+	onFakeClock(t, func(t *testing.T) {
+		const bound, hold, downtime = 1200 * time.Millisecond, 400 * time.Millisecond, 800 * time.Millisecond
+		ctx := context.Background()
+		prov := newBGFamily(answer("done"))
+		srv, _ := makeServer(t, prov, bgResumeConfig(""))
+		cluster := &clusterCancels{sent: map[string]string{}}
+		srv.cancelReg.SetClusterCanceller(cluster)
+		settle(t, srv, prov)
+		lead := pausedLead(t, srv)
+		child := workerRun(t, srv, lead, "a_remote", "elsewhere", false)
+		boundedInPoll(t, srv, lead, child.ID, int(bound/time.Millisecond))
+		// The child was held for review for a while before its parent paused.
+		appendResumeEvent(t, srv, child.ID, string(providers.EventAwaitingReview), providers.Event{Type: providers.EventAwaitingReview,
+			AwaitingReview: &providers.AwaitingReviewEventInfo{Round: 1}})
+		time.Sleep(hold)
+		appendResumeEvent(t, srv, child.ID, "user_input", []loop.PromptSegment{
+			{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "revise"}}},
+		})
+		waitedFor(t, srv, lead, child.ID)
+		markPaused(t, srv, lead)
+		started, err := srv.store.GetRun(ctx, child.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The parent's own downtime counts: the child went on running elsewhere.
+		time.Sleep(time.Until(started.StartedAt.Add(downtime)))
+		if n, warns := srv.ResumePausedRuns(ctx); n != 1 {
+			t.Fatalf("resumed %d, want the lead (warnings: %v)", n, warns)
+		}
+
+		// Then the instance the child runs on pauses, past the deadline the hold
+		// alone would have moved it to.
+		elsewhere := pause.NewManager(srv.store, time.Second)
+		pausedAt := time.Now()
+		if _, err := elsewhere.Pause(ctx, 10*time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+		parkFor(t, srv, elsewhere, child)
+		time.Sleep(time.Until(started.StartedAt.Add(bound + hold + 300*time.Millisecond)))
+		if row, _, ok := childResultRow(t, srv, lead, child.ID); ok {
+			t.Fatalf("the child was ended %+v while it was parked for the pause", row)
+		}
+		resumedAt := time.Now()
+		if _, err := elsewhere.Resume(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		waitWalkRunStatus(t, srv.store, lead.ID, store.RunCompleted)
+		row, at, ok := childResultRow(t, srv, lead, child.ID)
+		if !ok || row.Ended != "timeout" || row.Status != "timeout" || !strings.Contains(row.Error, "timed out: timeout_ms=1200") {
+			t.Fatalf("the child's recorded ending = %+v (found %v), want a timeout", row, ok)
+		}
+		// The live clock would have run out at start + bound + hold + the pause.
+		want := started.StartedAt.Add(bound + hold + resumedAt.Sub(pausedAt))
+		if early, late := at.Sub(want), at.Sub(want.Add(700*time.Millisecond)); early < -150*time.Millisecond || late > 0 {
+			t.Errorf("the child timed out %v after its run started, want about %v (bound + its review hold + its pause)",
+				at.Sub(started.StartedAt), want.Sub(started.StartedAt))
+		}
+		if reason, ok := cluster.reason("a_remote"); !ok || !strings.Contains(reason, "timed out: timeout_ms=1200") {
+			t.Errorf("the child's run was cancelled with %q (sent %v), want the timeout", reason, ok)
+		}
+		if calls := prov.leadCalls(); len(calls) != 1 || !strings.Contains(lastText(calls[0]), child.ID+" (worker): timeout") {
+			t.Errorf("the lead was woken by %d calls, want one naming the timeout", len(calls))
+		}
 	})
-	waitedFor(t, srv, lead, child.ID)
-	markPaused(t, srv, lead)
-	started, err := srv.store.GetRun(ctx, child.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The parent's own downtime counts: the child went on running elsewhere.
-	time.Sleep(time.Until(started.StartedAt.Add(downtime)))
-	if n, warns := srv.ResumePausedRuns(ctx); n != 1 {
-		t.Fatalf("resumed %d, want the lead (warnings: %v)", n, warns)
-	}
-
-	// Then the instance the child runs on pauses, past the deadline the hold
-	// alone would have moved it to.
-	elsewhere := pause.NewManager(srv.store, time.Second)
-	pausedAt := time.Now()
-	if _, err := elsewhere.Pause(ctx, 10*time.Millisecond); err != nil {
-		t.Fatal(err)
-	}
-	parkFor(t, srv, elsewhere, child)
-	time.Sleep(time.Until(started.StartedAt.Add(bound + hold + 300*time.Millisecond)))
-	if row, _, ok := childResultRow(t, srv, lead, child.ID); ok {
-		t.Fatalf("the child was ended %+v while it was parked for the pause", row)
-	}
-	resumedAt := time.Now()
-	if _, err := elsewhere.Resume(ctx); err != nil {
-		t.Fatal(err)
-	}
-
-	waitWalkRunStatus(t, srv.store, lead.ID, store.RunCompleted)
-	row, at, ok := childResultRow(t, srv, lead, child.ID)
-	if !ok || row.Ended != "timeout" || row.Status != "timeout" || !strings.Contains(row.Error, "timed out: timeout_ms=1200") {
-		t.Fatalf("the child's recorded ending = %+v (found %v), want a timeout", row, ok)
-	}
-	// The live clock would have run out at start + bound + hold + the pause.
-	want := started.StartedAt.Add(bound + hold + resumedAt.Sub(pausedAt))
-	if early, late := at.Sub(want), at.Sub(want.Add(700*time.Millisecond)); early < -150*time.Millisecond || late > 0 {
-		t.Errorf("the child timed out %v after its run started, want about %v (bound + its review hold + its pause)",
-			at.Sub(started.StartedAt), want.Sub(started.StartedAt))
-	}
-	if reason, ok := cluster.reason("a_remote"); !ok || !strings.Contains(reason, "timed out: timeout_ms=1200") {
-		t.Errorf("the child's run was cancelled with %q (sent %v), want the timeout", reason, ok)
-	}
-	if calls := prov.leadCalls(); len(calls) != 1 || !strings.Contains(lastText(calls[0]), child.ID+" (worker): timeout") {
-		t.Errorf("the lead was woken by %d calls, want one naming the timeout", len(calls))
-	}
 }
 
 // A bounded child restored with its paused parent — snapshot and restore, or
@@ -184,45 +186,47 @@ func TestResumePausedRuns_ARestoredChildLeavesOutItsHoldAndItsPause(t *testing.T
 // re-dispatch here. The bound from its start passed in the downtime; it is
 // still given the time it had left when the runtime paused.
 func TestResumePausedRuns_ARestoredChildDoesNotCountTheDowntimeItWasPausedFor(t *testing.T) {
-	const bound = 800 * time.Millisecond
-	ctx := context.Background()
-	prov := newBGFamily(answer("done"))
-	srv, _ := makeServer(t, prov, bgResumeConfig(""))
-	settle(t, srv, prov)
-	lead := pausedLead(t, srv)
-	child := workerRun(t, srv, lead, "a_child", "hold", false)
-	boundedInPoll(t, srv, lead, child.ID, int(bound/time.Millisecond))
-	waitedFor(t, srv, lead, child.ID)
-	markPaused(t, srv, lead)
-	started, err := srv.store.GetRun(ctx, child.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	onFakeClock(t, func(t *testing.T) {
+		const bound = 800 * time.Millisecond
+		ctx := context.Background()
+		prov := newBGFamily(answer("done"))
+		srv, _ := makeServer(t, prov, bgResumeConfig(""))
+		settle(t, srv, prov)
+		lead := pausedLead(t, srv)
+		child := workerRun(t, srv, lead, "a_child", "hold", false)
+		boundedInPoll(t, srv, lead, child.ID, int(bound/time.Millisecond))
+		waitedFor(t, srv, lead, child.ID)
+		markPaused(t, srv, lead)
+		started, err := srv.store.GetRun(ctx, child.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
 
-	// The instance both ran on pauses, the child parks for it, and the
-	// instance is gone before it resumes.
-	before := pause.NewManager(srv.store, time.Second)
-	pausedAt := time.Now()
-	if _, err := before.Pause(ctx, 10*time.Millisecond); err != nil {
-		t.Fatal(err)
-	}
-	parkFor(t, srv, before, child)
-	time.Sleep(time.Until(started.StartedAt.Add(bound + 400*time.Millisecond)))
+		// The instance both ran on pauses, the child parks for it, and the
+		// instance is gone before it resumes.
+		before := pause.NewManager(srv.store, time.Second)
+		pausedAt := time.Now()
+		if _, err := before.Pause(ctx, 10*time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+		parkFor(t, srv, before, child)
+		time.Sleep(time.Until(started.StartedAt.Add(bound + 400*time.Millisecond)))
 
-	redispatched := time.Now()
-	if n, warns := srv.ResumePausedRuns(ctx); n != 2 {
-		t.Fatalf("resumed %d, want the child and the lead (warnings: %v)", n, warns)
-	}
-	waitWalkRunStatus(t, srv.store, lead.ID, store.RunCompleted)
-	row, at, ok := childResultRow(t, srv, lead, child.ID)
-	if !ok || row.Ended != "timeout" || !strings.Contains(row.Error, "timed out: timeout_ms=800") {
-		t.Fatalf("the child's recorded ending = %+v (found %v), want a timeout", row, ok)
-	}
-	want := started.StartedAt.Add(bound + redispatched.Sub(pausedAt))
-	if early, late := at.Sub(want), at.Sub(want.Add(time.Second)); early < -150*time.Millisecond || late > 0 {
-		t.Errorf("the child timed out %v after it was re-dispatched, want about %v (what it had left when the runtime paused)",
-			at.Sub(redispatched), want.Sub(redispatched))
-	}
+		redispatched := time.Now()
+		if n, warns := srv.ResumePausedRuns(ctx); n != 2 {
+			t.Fatalf("resumed %d, want the child and the lead (warnings: %v)", n, warns)
+		}
+		waitWalkRunStatus(t, srv.store, lead.ID, store.RunCompleted)
+		row, at, ok := childResultRow(t, srv, lead, child.ID)
+		if !ok || row.Ended != "timeout" || !strings.Contains(row.Error, "timed out: timeout_ms=800") {
+			t.Fatalf("the child's recorded ending = %+v (found %v), want a timeout", row, ok)
+		}
+		want := started.StartedAt.Add(bound + redispatched.Sub(pausedAt))
+		if early, late := at.Sub(want), at.Sub(want.Add(time.Second)); early < -150*time.Millisecond || late > 0 {
+			t.Errorf("the child timed out %v after it was re-dispatched, want about %v (what it had left when the runtime paused)",
+				at.Sub(redispatched), want.Sub(redispatched))
+		}
+	})
 }
 
 // A bounded child whose deadline passed while its parent was paused reads
@@ -268,7 +272,9 @@ func (s *failingEventsStore) GetRun(_ context.Context, id string) (store.Run, er
 }
 
 func (s *failingEventsStore) GetRunEventsSince(context.Context, string, int64, int) ([]store.Event, error) {
-	s.events.Add(1)
+	if s.events.Add(1) > 100 {
+		time.Sleep(time.Millisecond) // a read again at once would hold the fake clock for good
+	}
 	return nil, errors.New("db down")
 }
 
@@ -276,15 +282,17 @@ func (s *failingEventsStore) GetRunEventsSince(context.Context, string, int64, i
 // read again after a backoff, not at once and again without end for as long
 // as the store fails.
 func TestWatchRestoredChildren_AnUnreadableChildPastItsDeadlineIsRetriedWithBackoff(t *testing.T) {
-	st := &failingEventsStore{}
-	srv := &Server{store: st, childRecheckFirst: time.Hour}
-	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-	defer cancel()
-	srv.watchRestoredChildren(ctx, nil, "alice", []tools.ChildSpec{{RunID: "c1", Agent: "worker", Index: -1}},
-		map[string]int{"c1": 50}, []func(){func() {}})
-	// One read at once, one after the first backoff (a second) — not the tens
-	// of thousands a re-arm at zero makes.
-	if n := st.events.Load(); n < 2 || n > 3 {
-		t.Errorf("the child's events were read %d times in 1.5s, want 2 or 3", n)
-	}
+	onFakeClock(t, func(t *testing.T) {
+		st := &failingEventsStore{}
+		srv := &Server{store: st, childRecheckFirst: time.Hour}
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		defer cancel()
+		srv.watchRestoredChildren(ctx, nil, "alice", []tools.ChildSpec{{RunID: "c1", Agent: "worker", Index: -1}},
+			map[string]int{"c1": 50}, []func(){func() {}})
+		// One read at once, one after the first backoff (a second) — not the tens
+		// of thousands a re-arm at zero makes.
+		if n := st.events.Load(); n < 2 || n > 3 {
+			t.Errorf("the child's events were read %d times in 1.5s, want 2 or 3", n)
+		}
+	})
 }

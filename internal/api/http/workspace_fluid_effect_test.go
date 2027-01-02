@@ -92,26 +92,28 @@ func TestFluidEffect_ComesAfterTheTreeItNames(t *testing.T) {
 // A person's shared effects play on the others' pages, once the event is
 // accepted and never when it is refused.
 func TestFluidEffect_AGestureIsSharedWithTheOthers(t *testing.T) {
-	f := newEffectFixture(t)
-	press := func(body string, want int) {
-		t.Helper()
-		if w := f.postAs(bob, sharedBase+fluidEventPath, "application/json", body); w.Code != want {
-			t.Fatalf("%s: %d %s", body, w.Code, w.Body.String())
+	onFakeClock(t, func(t *testing.T) {
+		f := newEffectFixture(t)
+		press := func(body string, want int) {
+			t.Helper()
+			if w := f.postAs(bob, sharedBase+fluidEventPath, "application/json", body); w.Code != want {
+				t.Fatalf("%s: %d %s", body, w.Code, w.Body.String())
+			}
 		}
-	}
-	press(`{"node":"q","name":"quiet"}`, http.StatusAccepted)
-	press(`{"node":"x","name":"once","seen_rev":1}`, http.StatusConflict)
-	press(`{"node":"b","name":"go"}`, http.StatusAccepted)
-	const shared = `{"effects":[{"motion":"all","attention":"shake"}]}`
-	f.alice.waitFor(t, shared)
-	f.erin.waitFor(t, shared)
-	f.send(t, "all", "participants")
-	time.Sleep(2 * fluidStreamPoll)
-	if n := strings.Count(f.alice.body(), shared); n != 1 {
-		t.Errorf("the owner's page got %d, want only the shared one", n)
-	}
-	mustNotContain(t, "bob", f.bob.body(), []string{"event: effect\ndata: " + shared})
-	mustNotContain(t, "alice", f.alice.body(), []string{`"attention":"glow"}]}` + "\n\n"})
+		press(`{"node":"q","name":"quiet"}`, http.StatusAccepted)
+		press(`{"node":"x","name":"once","seen_rev":1}`, http.StatusConflict)
+		press(`{"node":"b","name":"go"}`, http.StatusAccepted)
+		const shared = `{"effects":[{"motion":"all","attention":"shake"}]}`
+		f.alice.waitFor(t, shared)
+		f.erin.waitFor(t, shared)
+		f.send(t, "all", "participants")
+		time.Sleep(2 * fluidStreamPoll)
+		if n := strings.Count(f.alice.body(), shared); n != 1 {
+			t.Errorf("the owner's page got %d, want only the shared one", n)
+		}
+		mustNotContain(t, "bob", f.bob.body(), []string{"event: effect\ndata: " + shared})
+		mustNotContain(t, "alice", f.alice.body(), []string{`"attention":"glow"}]}` + "\n\n"})
+	})
 }
 
 // What a lottie's complete shares says so: the animations it plays there send

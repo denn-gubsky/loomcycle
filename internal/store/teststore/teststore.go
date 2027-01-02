@@ -12,9 +12,11 @@ package teststore
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io/fs"
 	"os"
+	"reflect"
 	"sync"
 	"testing"
 
@@ -50,8 +52,30 @@ func SQLite(t testing.TB, path string) (*sqlite.Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, one := oneConnection.Load(t); one {
+		limitToOneConnection(s)
+	}
 	t.Cleanup(func() { _ = s.Close() })
 	return s, nil
+}
+
+var oneConnection sync.Map // testing.TB -> struct{}
+
+// OneConnection makes every store t opens from here on use one connection, so
+// its callers queue in database/sql for it. A test in a testing/synctest bubble
+// needs that: with more, a writer that finds the database busy sleeps inside
+// SQLite, on the fake clock, and a goroutine waiting for a mutex that writer
+// holds stops the clock for good.
+func OneConnection(t testing.TB) {
+	oneConnection.Store(t, struct{}{})
+	t.Cleanup(func() { oneConnection.Delete(t) })
+}
+
+// limitToOneConnection reaches into s for its pool, which has no setting: a
+// real deployment has no use for one.
+func limitToOneConnection(s *sqlite.Store) {
+	db := reflect.ValueOf(s).Elem().FieldByName("db")
+	(*(**sql.DB)(db.Addr().UnsafePointer())).SetMaxOpenConns(1)
 }
 
 // sqliteTemplate stays open for the life of the process: the in-memory database
