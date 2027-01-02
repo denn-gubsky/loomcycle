@@ -698,7 +698,9 @@ func (s *Server) singleRunToConnector(ctx context.Context, r store.Run) connecto
 		out.HeldReview = s.HeldReview(ctx, r)
 	}
 	if r.Status == store.RunQueued {
-		if q, ok := s.queuePositionOf(r.AgentID); ok {
+		if pos, ok := s.walkQueuePosition(ctx, r); ok {
+			out.QueuePosition, out.QueueReason = pos, walkQueueReason
+		} else if q, ok := s.queuePositionOf(r.AgentID); ok {
 			out.QueuePosition, out.QueueReason = q.Position, q.Reason
 		}
 	}

@@ -107,6 +107,7 @@ func subjectTraceClears() []subjectTrace {
 		authorOfOthers("user_group_members", "added_by", "member_kind = 'user' AND member_id = {s}"),
 		author("user_groups", "created_by"),
 		author("users", "created_by"),
+		author("walk_groups", "updated_by"),
 		{family: store.SubjectTraceConfigAuthors, table: "workspace_exposure_members",
 			where: "tenant_id = {t} AND granted_by_kind <> 'run' AND granted_by = {s} AND NOT (kind = 'user' AND member_id = {s})", set: "granted_by = ''"},
 	}

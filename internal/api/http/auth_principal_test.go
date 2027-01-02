@@ -519,7 +519,7 @@ func TestTenantMemberAccessible(t *testing.T) {
 		{"GET", "/v1/_memory/scopes"}, {"POST", "/v1/_memory/search"}, {"GET", "/v1/_schedules/list-all"},
 		{"GET", "/v1/_channels"}, {"POST", "/v1/_channels"}, {"GET", "/v1/_ontology"},
 		{"GET", "/v1/_usage"}, {"GET", "/v1/_routing"}, {"GET", "/v1/_models"}, {"GET", "/v1/_retention"},
-		{"GET", "/v1/_volumes"}, {"POST", "/v1/_mcp"}, {"GET", "/v1/_resident"}, {"GET", "/v1/_limits"},
+		{"GET", "/v1/_volumes"}, {"POST", "/v1/_mcp"}, {"GET", "/v1/_resident"}, {"GET", "/v1/_limits"}, {"GET", "/v1/_walk_groups"},
 	}
 	for _, c := range open {
 		if !tenantMemberAccessible(c.method, c.path) {
@@ -529,7 +529,7 @@ func TestTenantMemberAccessible(t *testing.T) {
 	closed := []struct{ method, path string }{
 		{"POST", "/v1/_users"}, {"PATCH", "/v1/_users/alice"}, {"DELETE", "/v1/_users/alice"},
 		{"POST", "/v1/_users/alice/tokens"}, {"POST", "/v1/_erasure"}, {"GET", "/v1/_erasure"},
-		{"PUT", "/v1/_limits"}, {"DELETE", "/v1/_limits"}, {"POST", "/v1/_crypto"},
+		{"PUT", "/v1/_limits"}, {"DELETE", "/v1/_limits"}, {"PUT", "/v1/_walk_groups"}, {"DELETE", "/v1/_walk_groups"}, {"POST", "/v1/_crypto"},
 		{"POST", "/v1/_operatortokendef"}, {"GET", "/v1/_tenants"}, {"POST", "/v1/_pause"},
 		{"POST", "/v1/_memory/repair-tenant"}, {"POST", "/v1/runs"}, {"GET", "/v1/_me"},
 		{"GET", "/v1/_audit"},
@@ -557,7 +557,7 @@ func TestAuthMiddleware_RFCCBMember(t *testing.T) {
 		{"POST", "/v1/_path"}, {"GET", "/v1/_memory/scopes"}, {"POST", "/v1/_memory/search"},
 		{"GET", "/v1/_schedules/list-all"}, {"POST", "/v1/_channels"}, {"GET", "/v1/_ontology"},
 		{"POST", "/v1/_credentialdef"}, {"GET", "/v1/_usage"}, {"GET", "/v1/_routing"},
-		{"GET", "/v1/_limits"}, {"GET", "/v1/_volumes"}, {"POST", "/v1/_mcp"}, {"GET", "/v1/_resident"},
+		{"GET", "/v1/_limits"}, {"GET", "/v1/_walk_groups"}, {"GET", "/v1/_volumes"}, {"POST", "/v1/_mcp"}, {"GET", "/v1/_resident"},
 	}
 	for _, c := range admitted {
 		reached, code := runMW(t, s, c.method, c.path, "lct_member")
@@ -568,7 +568,7 @@ func TestAuthMiddleware_RFCCBMember(t *testing.T) {
 
 	refused := []struct{ method, path string }{
 		{"POST", "/v1/_users"}, {"PATCH", "/v1/_users/alice"}, {"POST", "/v1/_users/alice/tokens"},
-		{"POST", "/v1/_erasure"}, {"PUT", "/v1/_limits"}, {"DELETE", "/v1/_limits"},
+		{"POST", "/v1/_erasure"}, {"PUT", "/v1/_limits"}, {"DELETE", "/v1/_limits"}, {"PUT", "/v1/_walk_groups"}, {"DELETE", "/v1/_walk_groups"},
 		{"POST", "/v1/_operatortokendef"}, {"POST", "/v1/_pause"},
 		{"GET", "/v1/_tenants"}, {"POST", "/v1/_crypto"}, {"GET", "/v1/_audit"},
 	}

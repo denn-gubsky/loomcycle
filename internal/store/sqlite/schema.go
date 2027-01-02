@@ -39,6 +39,7 @@ func schemaSections() []schemaPlan {
 		columnsSection2(),        // schema_upgrade.go
 		columnsSection3(),        // schema_upgrade.go
 		indexesSection(),         // schema_upgrade.go
+		sessionActivitySection(), // schema_session_activity.go
 	}
 }
 

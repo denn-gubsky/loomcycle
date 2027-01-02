@@ -17,6 +17,7 @@ const largeTablesCheckedAfter = 200
 
 var (
 	sqlComment = regexp.MustCompile(`(?s)--[^\n]*|/\*.*?\*/`)
+	sqlFunc    = regexp.MustCompile(`(?is)\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\b[^;]*?\$\w*\$.*?\$\w*\$`)
 	sqlSpace   = regexp.MustCompile(`\s+`)
 	onLarge    = `(?:ONLY )?(?:"?PUBLIC"?\.)?"?(?:` + strings.ToUpper(strings.Join(largeTables, "|")) + `)"?(?:[ (;]|$)`
 
@@ -41,6 +42,7 @@ var (
 func largeTableWork(text string) []string {
 	var out []string
 	text = sqlComment.ReplaceAllString(text, " ")
+	text = sqlFunc.ReplaceAllString(text, " ") // its statements run later, for the rows a trigger names
 	for _, stmt := range strings.Split(text, ";") {
 		stmt = strings.ToUpper(strings.TrimSpace(sqlSpace.ReplaceAllString(stmt, " ")))
 		why := ""
@@ -136,6 +138,7 @@ func TestLargeTableWork(t *testing.T) {
 		"UPDATE channel_cursors SET a = (SELECT max(id) FROM events)",
 		"-- CREATE INDEX a ON runs (id);\n/* UPDATE runs SET a = 1; */ SELECT 1",
 		"DROP INDEX IF EXISTS runs_old",
+		"CREATE OR REPLACE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE sessions SET a = 1; END $$",
 	}
 	for _, sql := range allowed {
 		if got := largeTableWork(sql + ";"); len(got) != 0 {

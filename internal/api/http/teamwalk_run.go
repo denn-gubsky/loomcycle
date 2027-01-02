@@ -74,13 +74,9 @@ func (s *Server) openTeamWalkRun(ctx context.Context, spec builtin.WalkRunSpec) 
 	// The walk is a run and carries the definition's own hooks. Resolved before
 	// the run exists, so a walk whose hooks cannot be resolved never starts: a
 	// gate its definition names must not quietly be missing.
-	var walkSet *hooks.Set
-	if wh := teamrun.WalkHooksFrom(ctx); len(wh.Hooks) > 0 {
-		walkSet = hooks.NewSet()
-		src := hooks.Source{Owner: agent, Tenant: wh.Tenant, OperatorAuthored: wh.OperatorAuthored}
-		if err := hooks.Resolve(ctx, src, wh.Hooks, nil, builtin.HookDefLookup(s.store), s.hookPermits, walkSet); err != nil {
-			return ctx, "", func(builtin.WalkEnd) {}, fmt.Errorf("the team's hooks: %w", err)
-		}
+	walkSet, err := s.walkHookSet(ctx, agent, teamrun.WalkHooksFrom(ctx))
+	if err != nil {
+		return ctx, "", func(builtin.WalkEnd) {}, err
 	}
 	// The walk's parent is the run whose TeamDef call started it — none when
 	// it arrives on the substrate plane, which carries no run id. Its members
@@ -149,7 +145,20 @@ func (s *Server) openTeamWalkRun(ctx context.Context, spec builtin.WalkRunSpec) 
 	if clientKey {
 		identity.IdempotencyKey = clientWalkKey(ident.TenantID, ident.UserID, spec.IdempotencyKey)
 	}
-	sessionID, runID, err := s.openOrCreateSessionAndRun(ctx, "", agent, ident.TenantID, ident.UserID, identity)
+	var sessionID, runID string
+	switch {
+	case spec.Turn:
+		// Its row exists, with its keys; it waited for this.
+		var run store.Run
+		run, err = s.startPlacedWalk(ctx, spec.RunID, identity)
+		sessionID, runID = run.SessionID, run.ID
+	case spec.Place != nil:
+		var run store.Run
+		run, err = s.placeTeamWalk(ctx, spec, identity)
+		sessionID, runID = run.SessionID, run.ID
+	default:
+		sessionID, runID, err = s.openOrCreateSessionAndRun(ctx, "", agent, ident.TenantID, ident.UserID, identity)
+	}
 	if clientKey && errors.Is(err, store.ErrDuplicateIdempotencyKey) {
 		// Another start with this key created its run first. (CreateSession
 		// ran before the refused CreateRun and leaves a session with no run,
@@ -244,6 +253,7 @@ func (s *Server) openTeamWalkRun(ctx context.Context, spec builtin.WalkRunSpec) 
 		p.NoStarter = parentRunID == "" && ownsTree && !isUngrantedWalk(ctx)
 	})
 
+	inGroup := spec.Turn || spec.Place != nil
 	finish := func(end builtin.WalkEnd) {
 		s.walks.remove(runID)
 		stopHeartbeat()
@@ -273,6 +283,9 @@ func (s *Server) openTeamWalkRun(ctx context.Context, spec builtin.WalkRunSpec) 
 		}
 		usage := store.Usage{Result: walkResultJSON(s.redactor, end.FinalText, terminal)}
 		s.writeRunEnd(runEnd{runID: runID, status: status, stopReason: stopReason, usage: usage, errMsg: msg})
+		if inGroup {
+			s.walkQueue.kick() // its place is free
+		}
 		// A walk is a run, and ends like one.
 		s.publishRunState(meta, string(status), stopReason, msg)
 		s.observeRunEnd(meta, status, stopReason, msg, end.FinalText)
@@ -423,7 +436,7 @@ func (w *walkCancels) get(runID string) (walkCancel, bool) {
 func (s *Server) cancelTeamWalk(ctx context.Context, runID, reason string) (stopped, isWalk bool, err error) {
 	e, ok := s.walks.get(runID)
 	if !ok {
-		return false, false, nil
+		return s.cancelWaitingWalk(ctx, runID, reason)
 	}
 	if e.sessionID != "" && s.store != nil {
 		sess, gerr := s.store.GetSession(ctx, e.sessionID)
@@ -439,6 +452,42 @@ func (s *Server) cancelTeamWalk(ctx context.Context, runID, reason string) (stop
 	}
 	e.cancel(cancel.CauseWithReason(strings.TrimSpace(reason)))
 	return true, true, nil
+}
+
+// cancelWaitingWalk is cancelTeamWalk for a walk still waiting in its group,
+// which no server holds: isWalk is false for anything else.
+func (s *Server) cancelWaitingWalk(ctx context.Context, runID, reason string) (stopped, isWalk bool, err error) {
+	if s.store == nil {
+		return false, false, nil
+	}
+	run, err := s.tenantStore(ctx).GetRun(ctx, runID)
+	if err != nil || run.Status != store.RunQueued || store.WalkTeam(run.AgentID) == "" {
+		return false, false, nil // not one this caller can see waiting
+	}
+	if !runOwnershipOK(ctx, run) || !s.allowlistReachesRun(ctx, runID) {
+		return false, true, connector.ErrRunNotInFlight
+	}
+	if err := s.authorizeWalkCancel(ctx, run.AgentID); err != nil {
+		return false, true, err
+	}
+	if s.cancelQueuedWalk(ctx, run, reason) {
+		return true, true, nil
+	}
+	// Its turn came meanwhile: here, or on another replica, which the caller's
+	// own route reaches.
+	if _, live := s.walks.get(runID); live {
+		return s.cancelTeamWalk(ctx, runID, reason)
+	}
+	return false, false, nil
+}
+
+// cancelQueuedWalk ends a waiting walk as cancelled. Its caller has been
+// allowed to.
+func (s *Server) cancelQueuedWalk(ctx context.Context, run store.Run, reason string) bool {
+	if reason = strings.TrimSpace(reason); reason == "" {
+		reason = "cancelled by api"
+	}
+	return s.endQueuedWalk(ctx, run, store.RunCancelled, reason, "")
 }
 
 // authorizeWalkCancel asks `cancel team:<name>` of the walk agentID files
@@ -507,7 +556,13 @@ func (s *Server) existingTeamWalk(ctx context.Context, key string, lostRace bool
 	if err != nil {
 		return nil, fmt.Errorf("the walk holding this idempotency_key could not be read: %w", err)
 	}
-	w := &builtin.ExistingWalk{
+	w := s.existingWalkOf(ctx, run)
+	return &w, nil
+}
+
+// existingWalkOf is run, a walk, as op=run reports one it did not start.
+func (s *Server) existingWalkOf(ctx context.Context, run store.Run) builtin.ExistingWalk {
+	w := builtin.ExistingWalk{
 		RunID:  run.ID,
 		Name:   strings.TrimPrefix(run.AgentID, teamWalkAgentPrefix),
 		Status: string(run.Status),
@@ -522,5 +577,6 @@ func (s *Server) existingTeamWalk(ctx context.Context, key string, lostRace bool
 			w.FinalText, w.Terminal = rec.FinalText, rec.Terminal
 		}
 	}
-	return w, nil
+	w.QueuePosition, _ = s.walkQueuePosition(ctx, run)
+	return w
 }

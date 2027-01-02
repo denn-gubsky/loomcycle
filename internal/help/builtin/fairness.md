@@ -23,6 +23,10 @@ Three limits decide whether a run waits:
   all replicas. The run waits with reason `tenant_cap`: see "The
   per-tenant cap" below.
 
+A team walk can wait for one thing more, a place in its team's walk group,
+with reason `walk_limit`: see "Limiting how many walks run at once" in
+`help(topic="agent-teams")`.
+
 ## The queue is fair across tenants and users
 
 Waiting runs are served **round-robin across tenants, then across the
