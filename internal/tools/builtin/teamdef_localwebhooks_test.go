@@ -169,3 +169,33 @@ func TestTeamDefCreate_ALocalWebhooksStoredSecretIsTheAuthorsTenants(t *testing.
 		wantRefused(t, teamOp(t, tool, ctx, "create", "other-team", withHook(body)), body, `local.webhooks["github"]`, want)
 	}
 }
+
+// A team's own webhook verifies with a LOOMCYCLE_* variable or a stored
+// credential: create and fork refuse another name, and a fork that would carry
+// one over replaces it. A restored body is not refused for it.
+func TestTeamDefCreate_ALocalWebhooksEnvSecretIsALoomcycleVariable(t *testing.T) {
+	tool, base, done := teamDefFixture(t)
+	defer done()
+	ctx := webhookAuthor(base)
+	old := withHook(`{"channel":"./events","auth":{"signing_secret_env":"TEAM_HOOK_SECRET"}}`)
+	wantRefused(t, teamOp(t, tool, ctx, "create", "hooked", old), "create",
+		`local.webhooks["github"]`, `"TEAM_HOOK_SECRET" cannot verify this webhook`, "LOOMCYCLE_* variable", "auth.secret")
+	if err := ValidateTeamDefBody(json.RawMessage(old)); err != nil {
+		t.Errorf("restoring a stored team that names it: %v, want it accepted", err)
+	}
+
+	// The yaml's own team is written all the same: only its webhook is dead,
+	// and the boot log names it.
+	rep, err := tool.ReconcileConfigTeams(webhookAuthor(operatorGrants()), configTeams("hooked", old))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Written) != 1 || len(rep.Refused) != 0 {
+		t.Fatalf("report = %+v, want the team written", rep)
+	}
+	tenant := tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test", TenantID: "acme"})
+	wantRefused(t, teamOp(t, tool, tenant, "fork", "hooked", `{"max_iterations":3}`), "a fork carrying the name over", `"TEAM_HOOK_SECRET" cannot verify this webhook`)
+	if res := teamOp(t, tool, tenant, "fork", "hooked", `{"local":{"webhooks":{"github":`+hookedTeamWebhook+`}}}`); res.IsError {
+		t.Errorf("a fork that replaces the name: %s", res.Text)
+	}
+}

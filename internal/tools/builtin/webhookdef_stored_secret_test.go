@@ -186,3 +186,60 @@ func TestWebhookDefTool_AnEnvSecretCannotBeLoomcyclesOwn(t *testing.T) {
 		t.Errorf("restoring a stored definition that names it: %v, want it accepted", err)
 	}
 }
+
+// An env-form secret names a LOOMCYCLE_* variable, whoever writes it and
+// whatever the operator's lists hold. A name a fork would carry over from its
+// parent, a yaml webhook included, is refused like one it sets; the fork
+// replaces it with a LOOMCYCLE_* name or a stored credential. A refusal writes
+// nothing, and a stored definition is still restored.
+func TestWebhookDefTool_AnEnvSecretIsALoomcycleVariable(t *testing.T) {
+	tool, ctx, put := storedSecretFixture(t)
+	put("acme", "hook")
+	tool.Cfg.Env.WebhooksEnvAllowlist = []string{"LISTED_SECRET"}
+	tool.Cfg.Webhooks = map[string]config.Webhook{"from-yaml": {Enabled: true, Agent: "a", Auth: config.WebhookAuth{SigningSecretEnv: "LISTED_SECRET"}}}
+	const refusal = `"LISTED_SECRET" cannot verify this webhook`
+	admin := auth.WithPrincipal(ctx, auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeAdmin}})
+	for _, who := range []context.Context{ctx, admin} {
+		for _, overlay := range []string{
+			secretOverlay(`{"signing_secret_env":"LISTED_SECRET"}`),
+			secretOverlay(`{"kind":"bearer","bearer_token_env":"LISTED_SECRET"}`),
+			// The provider makes it a bearer webhook.
+			`{"enabled":true,"delivery":"spawn","agent":"a","provider":"gitlab","auth":{"bearer_token_env":"LISTED_SECRET"}}`,
+		} {
+			text, isErr := webhookCreate(t, tool, who, "w", overlay)
+			if !isErr || !strings.Contains(text, refusal) || !strings.Contains(text, "LOOMCYCLE_* variable") || !strings.Contains(text, "auth.secret") {
+				t.Errorf("%s: %s, want it refused with what to use instead", overlay, text)
+			}
+		}
+	}
+	if rows, err := tool.Store.WebhookDefListByName(context.Background(), "w"); err != nil || len(rows) != 0 {
+		t.Errorf("the refused creates left %d rows (err %v), want none", len(rows), err)
+	}
+
+	fork := func(overlay string) tools.Result {
+		t.Helper()
+		res, err := tool.Execute(ctx, json.RawMessage(`{"op":"fork","name":"from-yaml","overlay":`+overlay+`}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	if res := fork(`{"body_size_limit_bytes":4096}`); !res.IsError || !strings.Contains(res.Text, refusal) {
+		t.Errorf("a fork carrying the yaml's name over: %s, want it refused", res.Text)
+	}
+	for _, overlay := range []string{
+		// The name the parent's hmac form held is not read by a bearer webhook.
+		`{"auth":{"kind":"bearer","bearer_token_env":"LOOMCYCLE_B"}}`,
+		`{"auth":{"kind":"hmac","signing_secret_env":"LOOMCYCLE_S"}}`,
+		`{"auth":{"secret":"$cred:hook"}}`,
+	} {
+		if res := fork(overlay); res.IsError {
+			t.Errorf("fork %s: %s, want it accepted", overlay, res.Text)
+		}
+	}
+
+	stored := secretOverlay(`{"signing_secret_env":"LISTED_SECRET"}`)
+	if err := ValidateWebhookDefBody(json.RawMessage(stored)); err != nil {
+		t.Errorf("restoring a stored definition that names it: %v, want it accepted", err)
+	}
+}

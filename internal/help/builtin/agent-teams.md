@@ -135,7 +135,9 @@ research, …).
 - **What happened at each step.** `GET /v1/walks/{walk_id}/steps` lists a walk's
   steps in the order they ended, while it runs and after: the state, its
   `outcome` (`done`, `failed`, `cancelled`, `skipped`), the transition taken,
-  where it led, and the runs it started with their answers. Each step is also a
+  where it led, and the runs it started with their answers and, for one held
+  for review, each ruling (`verdicts`: `approved`, `sent_back` with its
+  feedback, `rejected`, `expired`, `released` when review was turned off). Each step is also a
   `team_step` event on the walk's run, without answers. `recorded: "none"` is a
   walk from a server that kept no steps.
 - **What a walk cost.** `"parent_context": {"function_key": "app:project:alpha"}`
@@ -580,9 +582,10 @@ the message — and so wakes whatever in the walk reads that channel:
   signatures), `bearer` (with `bearer_token_env`, optionally a raw `header`),
   or `none` only where the operator set
   `LOOMCYCLE_WEBHOOKS_ALLOW_UNAUTHENTICATED=1`. A secret is an env-var
-  **name**, resolved by the receiver under the same allowlist as a runtime
-  webhook definition's (a `LOOMCYCLE_*` name, or one listed in
-  `LOOMCYCLE_WEBHOOKS_ENV_ALLOWLIST`). The signature is checked before the
+  **name** that starts with `LOOMCYCLE_`, as a runtime webhook definition's
+  is, or a stored credential (`auth.secret`). No operator list admits another
+  name: create and fork refuse it, and a team already stored or in the yaml
+  with one gets `503` on every delivery. The signature is checked before the
   body is read as JSON; a bad one is the same `404` as an unknown webhook, a redelivery an idempotent
   `200`. A delivery accepted answers `202` with
   `{"webhook_name", "delivery_id", "channel"}`.

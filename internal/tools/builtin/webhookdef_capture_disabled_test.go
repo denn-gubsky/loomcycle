@@ -1,8 +1,10 @@
 package builtin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // A webhook restored from a snapshot without its literal credentials comes back
@@ -127,6 +130,37 @@ func TestWebhookDefTool_OnlySupplyingEveryStrippedKeyReEnables(t *testing.T) {
 				t.Errorf("the receiver sees enabled=%v missing=%v, want %v missing", w.Enabled, missing, tc.missing)
 			}
 		})
+	}
+}
+
+// The log says a version stays disabled only when one was saved: a create or
+// fork refused for something else writes no such line.
+func TestWebhookDefTool_ARefusedVersionIsNotLoggedAsStayingDisabled(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	tool, ctx, cleanup := webhookDefFixture(t)
+	defer cleanup()
+	plantCaptureDisabledWebhook(t, tool.Store, "restored", []string{"jobs"})
+	tool.MaxDescriptionBytes = 4
+	call := func(op, description string) tools.Result {
+		t.Helper()
+		logs.Reset()
+		res, err := tool.Execute(ctx, json.RawMessage(`{"op":"`+op+`","name":"restored","description":"`+description+`","overlay":{
+			"delivery":"spawn","agent":"intake","auth":{"signing_secret_env":"LOOMCYCLE_WH_SECRET"}}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	for _, op := range []string{"create", "fork"} {
+		if res := call(op, "too long"); !res.IsError || strings.Contains(logs.String(), "stays disabled") {
+			t.Errorf("%s refused=%v, logged:\n%s\nwant a refusal and no such line", op, res.IsError, logs.String())
+		}
+		if res := call(op, "ok"); res.IsError || !strings.Contains(logs.String(), op+" stays disabled") {
+			t.Errorf("%s: %s, logged:\n%s\nwant it saved and the line written", op, res.Text, logs.String())
+		}
 	}
 }
 

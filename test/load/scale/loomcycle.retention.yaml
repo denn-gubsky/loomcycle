@@ -1,0 +1,8 @@
+# test/load/scale: run.sh --retention-after layers this on. The first pass
+# starts one interval after the replica did.
+retention:
+  enabled: true
+  interval: ${LOOMCYCLE_SCALE_RETENTION}
+  chats:
+    mode: prune
+    max_age: 90d

@@ -166,7 +166,7 @@ func runsSection() schemaPlan {
 			PRIMARY KEY (tenant_id, scope, scope_id)
 		)`,
 		// RFC JR: walk groups and the places their walks hold. See postgres
-		// migration 0207, which these mirror.
+		// migration 0208, which these mirror.
 		`CREATE TABLE IF NOT EXISTS walk_groups (
 			tenant_id   TEXT NOT NULL DEFAULT '',
 			name        TEXT NOT NULL,
@@ -185,6 +185,17 @@ func runsSection() schemaPlan {
 			waited      INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE INDEX IF NOT EXISTS walk_places_group ON walk_places(tenant_id, group_name, seq)`,
+		// RFC JT: how each hold for review ended and who ended it. Mirrors
+		// postgres migration 0209.
+		`CREATE TABLE IF NOT EXISTS run_verdicts (
+			run_id          TEXT NOT NULL,
+			round           INTEGER NOT NULL,
+			at              INTEGER NOT NULL,
+			verdict         TEXT NOT NULL,
+			ruled_by        TEXT NOT NULL DEFAULT '',
+			ruled_by_tenant TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (run_id, round, at)
+		)`,
 		// Month-to-date usage a snapshot restore carried in, per (tenant, user,
 		// month). Budget state only: the tracker adds it to the ledger aggregate,
 		// and no usage report reads it. month is the unix-nano UTC month start.

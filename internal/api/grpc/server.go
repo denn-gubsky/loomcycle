@@ -2657,6 +2657,9 @@ func eventToProto(ev providers.Event) *loomcyclepb.Event {
 			StartedAt: ts.StartedAt.Format(time.RFC3339Nano), EndedAt: ts.EndedAt.Format(time.RFC3339Nano),
 		}
 	}
+	if v := ev.ReviewVerdict; v != nil {
+		out.ReviewVerdict = &loomcyclepb.ReviewVerdict{Verdict: v.Verdict, Round: int32(v.Round), At: v.At.Format(time.RFC3339Nano)}
+	}
 	if ev.ChildrenNote != nil {
 		out.ChildrenNote = &loomcyclepb.ChildrenNote{
 			Text:        ev.ChildrenNote.Text,

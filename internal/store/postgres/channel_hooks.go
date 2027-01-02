@@ -107,6 +107,12 @@ func (s *Store) ChannelDropHookHeld(ctx context.Context, key store.ChannelMessag
 // one inserts or updates the lease and the other's WHERE finds it live and
 // returns nothing. It writes the leases in id order, so two claimers never
 // wait for each other.
+//
+// The lease alone does not show that a message is done: release and drop end
+// the message and delete its lease, and the insert would then succeed for a
+// message this statement saw as held. So each message row is locked first,
+// which reads it again as committed, and one that another transaction is
+// ending is skipped.
 func (s *Store) ChannelHookClaim(ctx context.Context, owner string, now, leaseUntil time.Time, limit int, share store.ChannelHookShare) ([]store.ChannelHookWork, error) {
 	picks, err := sqlshared.PickChannelHookWork(max(limit, 1), share,
 		func(limit int, tenants []string, channels []store.ChannelHookChannel) ([]sqlshared.ChannelHookCandidate, error) {
@@ -133,6 +139,7 @@ func (s *Store) ChannelHookClaim(ctx context.Context, owner string, now, leaseUn
 		      AND m.scope_id = p.scope_id AND m.id = p.id
 		    WHERE m.visible_at = $1 AND (m.expires_at IS NULL OR m.expires_at > $2)
 		    ORDER BY m.id
+		      FOR UPDATE OF m SKIP LOCKED
 		   ON CONFLICT (tenant_id, channel, scope, scope_id, id) DO UPDATE
 		      SET lease_owner = EXCLUDED.lease_owner, lease_until = EXCLUDED.lease_until, updated_at = EXCLUDED.updated_at
 		    WHERE channel_hook_state.lease_until < $2 AND channel_hook_state.next_attempt_at <= $2

@@ -2,9 +2,11 @@ package snapshot
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot/migrations"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
@@ -177,6 +179,11 @@ func restorePausedRunsSection(ctx context.Context, rs *restoreRun) error {
 					result.Warnings = append(result.Warnings, fmt.Sprintf("paused_run %s: its %d captured transcript events were not written: the run already has a transcript on this target", e.RunID, len(evs)-written))
 				}
 				result.TranscriptEventsRestored += written
+				if written > 0 {
+					if err := restoreVerdicts(ctx, s, e.RunID, evs); err != nil {
+						result.Warnings = append(result.Warnings, fmt.Sprintf("paused_run %s: its review verdicts were not written: %v", e.RunID, err))
+					}
+				}
 			}
 		}
 	}
@@ -219,6 +226,22 @@ func restoreInteractionHistorySection(ctx context.Context, rs *restoreRun) error
 	} else if _, ok := sections[migrations.SectionInteractionHistory]; ok {
 		result.Warnings = append(result.Warnings,
 			"interaction_history section present in snapshot but RestoreOptions.IncludeHistory=false; skipped")
+	}
+	return nil
+}
+
+// restoreVerdicts stores the verdicts a restored transcript tells of. Who gave
+// them is not in a snapshot, so they come back without a person.
+func restoreVerdicts(ctx context.Context, s store.Store, runID string, evs []store.Event) error {
+	for _, e := range evs {
+		var ev providers.Event
+		if e.Type != string(providers.EventReviewVerdict) || json.Unmarshal(e.Payload, &ev) != nil || ev.ReviewVerdict == nil {
+			continue
+		}
+		v := ev.ReviewVerdict
+		if err := s.RunVerdictPut(ctx, store.RunVerdict{RunID: runID, Round: v.Round, Verdict: v.Verdict, At: v.At}); err != nil {
+			return err
+		}
 	}
 	return nil
 }

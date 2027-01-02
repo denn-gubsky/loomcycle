@@ -12,6 +12,8 @@ tiers:
 concurrency:
   max_concurrent_runs: ${LOOMCYCLE_SCALE_RUNS}
   max_queue_depth: 10000
+  # Past it an idle chat keeps its run slot; the RFC's load holds 3,000.
+  max_parked_runs: 4000
 
 storage:
   backend: postgres

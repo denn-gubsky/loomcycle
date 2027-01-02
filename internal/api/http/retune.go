@@ -751,7 +751,7 @@ func (s *Server) releaseParkedMember(ctx context.Context, runID string) {
 	if s.steerReg == nil {
 		return
 	}
-	_, err := s.steerReg.Push(ctx, runID, steer.Message{Kind: steer.KindRelease, Source: "retune", EnqueuedAt: time.Now()})
+	_, err := s.steerReg.Push(ctx, runID, steer.Message{Kind: steer.KindRelease, Source: steer.SourceRetune, EnqueuedAt: time.Now()})
 	if err != nil && !errors.Is(err, steer.ErrRunNotFound) {
 		slog.WarnContext(ctx, "could not release a parked member; it waits for a message", "run_id", runID, "err", err)
 	}

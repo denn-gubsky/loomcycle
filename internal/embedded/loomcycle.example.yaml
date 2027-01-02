@@ -1329,7 +1329,8 @@ concurrency:
 # AND a valid delivery target (delivery=spawn → `agent`; delivery=channel →
 # `channel`) or loomcycle refuses to boot. The HMAC signing secret resolves
 # from the env-var named here — a LOOMCYCLE_*-prefixed name auto-resolves with
-# no allowlist config; otherwise add it to LOOMCYCLE_WEBHOOKS_ENV_ALLOWLIST.
+# no allowlist config; any other name an entry here declares resolves for that
+# entry too, but not for a fork of it or a team's own webhook.
 # `goal: "$"` hands the agent the entire signed body. See
 # `help(topic="input-webhooks")` for the full operator walkthrough.
 #

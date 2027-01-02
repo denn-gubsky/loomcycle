@@ -108,6 +108,11 @@ func subjectTraceClears() []subjectTrace {
 		author("user_groups", "created_by"),
 		author("users", "created_by"),
 		author("walk_groups", "updated_by"),
+		// Matched by the person's own tenant too: an admin of another one with
+		// the same id is someone else. Those on the subject's own runs go with
+		// the runs.
+		{family: store.SubjectTraceReviewVerdicts, table: "run_verdicts",
+			where: "ruled_by_tenant = {t} AND ruled_by = {s} AND run_id IN (SELECT id FROM runs WHERE tenant_id = {t} AND COALESCE(user_id, '') <> {s})", set: "ruled_by = ''"},
 		{family: store.SubjectTraceConfigAuthors, table: "workspace_exposure_members",
 			where: "tenant_id = {t} AND granted_by_kind <> 'run' AND granted_by = {s} AND NOT (kind = 'user' AND member_id = {s})", set: "granted_by = ''"},
 	}

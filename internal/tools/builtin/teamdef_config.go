@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -77,7 +78,8 @@ func configTeamCtx(ctx context.Context) context.Context {
 //
 // A team is held to every gate a create applies — through the create path's
 // own buildDefinition and authoringIssues — so the yaml cannot write a team
-// the API would refuse. ctx must carry the operator plane's grants and no
+// the API would refuse, but for one that is written with a webhook that answers
+// nothing (teamIssue.configMayWrite). ctx must carry the operator plane's grants and no
 // principal; Server.ReconcileConfigTeams is the caller that stamps them. The
 // error is a store fault; what is refused or in conflict is in the report.
 func (t *TeamDef) ReconcileConfigTeams(ctx context.Context, teams map[string]config.Team) (ConfigTeamsReport, error) {
@@ -116,7 +118,12 @@ func (t *TeamDef) reconcileConfigTeam(ctx context.Context, name string, team con
 		refuse(err.Error())
 		return nil
 	}
-	if first := firstRefusal(t.authoringIssues(ctx, "create", name, defJSON, def, nil, team.Description)); first != nil {
+	// A webhook whose verification variable is not a LOOMCYCLE_* one never takes
+	// a delivery, and the boot log says so (webhook.UnresolvableStaticSecrets).
+	// It does not hold back the rest of a team the operator already runs.
+	issues := slices.DeleteFunc(t.authoringIssues(ctx, "create", name, defJSON, def, nil, team.Description),
+		func(i teamIssue) bool { return i.configMayWrite })
+	if first := firstRefusal(issues); first != nil {
 		refuse(first.Detail)
 		return nil
 	}

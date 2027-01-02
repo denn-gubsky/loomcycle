@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -231,6 +232,90 @@ func TestChannelReleaseHookHeld_CommittedLateIsNotSkippedByCursorReader(t *testi
 		func() { publishLC(t, s, ch, `"fast"`, time.Time{}, 0) },
 	)
 	assertDelivered(t, got, hooked)
+}
+
+// A message another worker is deciding while its lease is taken over is not
+// handed out again. The decision ends the message and then deletes its lease;
+// a claim that waited for that lease found none and took the message it had
+// seen as held, so its hooks ran a second time.
+func TestChannelHookClaim_LeavesAMessageBeingDecided(t *testing.T) {
+	for name, decide := range map[string]func(*Store, store.ChannelMessageKey, string) (bool, error){
+		"released": func(s *Store, key store.ChannelMessageKey, lease string) (bool, error) {
+			return s.ChannelReleaseHookHeld(context.Background(), key, lease, nil, time.Time{})
+		},
+		"dropped": func(s *Store, key store.ChannelMessageKey, lease string) (bool, error) {
+			return s.ChannelDropHookHeld(context.Background(), key, lease)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fix := freshSchema(t, pgDSNFromEnv(t))
+			defer fix.cleanup()
+			s := fix.store.(*Store)
+			ctx := context.Background()
+			key := store.ChannelMessageKey{Channel: "decided", Scope: store.MemoryScopeAgent, ScopeID: lateCommitChannelScopeID}
+			key.ID = publishLC(t, s, key.Channel, `"m"`, store.ChannelHookHeldVisibleAt(), 0)
+			now := time.Now()
+			work, err := s.ChannelHookClaim(ctx, "w1", now, now.Add(time.Minute), 10, store.ChannelHookShare{})
+			if err != nil || len(work) != 1 {
+				t.Fatalf("first claim: %v (%d claimed)", err, len(work))
+			}
+
+			// Holding the lease's row stops the decision between its two writes.
+			tx, err := s.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(ctx) }()
+			var pid int
+			if err := tx.QueryRow(ctx, `SELECT pg_backend_pid() FROM channel_hook_state WHERE id = $1 FOR UPDATE`, key.ID).Scan(&pid); err != nil {
+				t.Fatal(err)
+			}
+			decided := make(chan error, 1)
+			go func() {
+				ok, err := decide(s, key, work[0].Lease)
+				if err == nil && !ok {
+					err = errors.New("the decision did not take the message")
+				}
+				decided <- err
+			}()
+			decider := waitBlockedBy(t, s, pid)
+
+			type claimed struct {
+				work []store.ChannelHookWork
+				err  error
+			}
+			second := make(chan claimed, 1)
+			go func() {
+				later := now.Add(2 * time.Minute) // past the first lease
+				w, err := s.ChannelHookClaim(ctx, "w2", later, later.Add(time.Minute), 10, store.ChannelHookShare{})
+				second <- claimed{w, err}
+			}()
+			var got claimed
+			returned := false
+			for deadline := time.Now().Add(20 * time.Second); !returned && !blockedBy(t, s, decider); {
+				select {
+				case got = <-second:
+					returned = true
+				case <-time.After(5 * time.Millisecond):
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the second claim neither returned nor waited")
+				}
+			}
+			if err := tx.Rollback(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-decided; err != nil {
+				t.Fatalf("decide: %v", err)
+			}
+			if !returned {
+				got = <-second
+			}
+			if got.err != nil || len(got.work) != 0 {
+				t.Errorf("second claim took %d messages (%v), want none: it was being decided", len(got.work), got.err)
+			}
+		})
+	}
 }
 
 // A publish whose transaction is still open when a deferred message falls due
