@@ -18,7 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers/mock"
 	"github.com/denn-gubsky/loomcycle/internal/scheduler"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	loommcp "github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 	mcphttp "github.com/denn-gubsky/loomcycle/internal/tools/mcp/http"
@@ -152,7 +152,7 @@ func TestSchedulerBearerCompound(t *testing.T) {
 	mockProv := mock.New()
 
 	// In-memory store; cleanup via t.TempDir-equivalent.
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

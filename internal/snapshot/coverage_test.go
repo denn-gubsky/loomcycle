@@ -20,7 +20,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/limits"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/postgres"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // These tests guard what a snapshot may carry (RFC DP P0). The postgres half
@@ -45,7 +45,7 @@ type coverageBackend struct {
 func coverageBackends() []coverageBackend {
 	return []coverageBackend{
 		{name: "sqlite", bit: onSQLite, open: func(t *testing.T) store.Store {
-			s, err := sqlite.Open(filepath.Join(t.TempDir(), "coverage.db"))
+			s, err := teststore.Open(t, filepath.Join(t.TempDir(), "coverage.db"))
 			if err != nil {
 				t.Fatalf("sqlite.Open: %v", err)
 			}

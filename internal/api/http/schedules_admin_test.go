@@ -13,7 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -23,7 +23,7 @@ import (
 // injected principal so each case exercises a specific tenant scope (RFC AS).
 func schedulesTenantFixture(t *testing.T) (srv *Server, acmeDef, globexDef string) {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -128,7 +128,7 @@ func TestSchedulePause_TenantConfined(t *testing.T) {
 // state + run-now/pause/resume tests.
 func schedulesAdminFixture(t *testing.T) (*httptest.Server, store.Store, string) {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

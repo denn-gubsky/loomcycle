@@ -12,7 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -54,7 +54,7 @@ func newTwoCallServer(t *testing.T) *Server {
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
 	cfg.Env.AuthToken = "" // open mode
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "usage.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "usage.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

@@ -10,12 +10,12 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 type linkHarness struct {
-	st  *sqlite.Store
+	st  teststore.Store
 	bus *channels.Bus
 	pub *channels.StorePublisher
 	h   *Handler
@@ -24,7 +24,7 @@ type linkHarness struct {
 
 func newLinkHarness(t *testing.T) *linkHarness {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

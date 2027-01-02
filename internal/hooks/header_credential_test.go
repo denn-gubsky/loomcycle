@@ -19,7 +19,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/credential"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // A header credential with no allowed_urls is not sent, whoever wrote the
@@ -38,7 +38,7 @@ func TestWebhook_AnUnrestrictedHeaderCredentialIsNotSent(t *testing.T) {
 		_, _ = w.Write([]byte(`{}`))
 	}))
 	t.Cleanup(callback.Close)
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/cdc"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // TestMemoryChanges_AuthGate pins the locked decision: both change feeds are
@@ -34,7 +34,7 @@ func TestMemoryChanges_AuthGate(t *testing.T) {
 // TestMemoryChanges_SSEStreamsAndFilters seeds one memory + one document change
 // and asserts each feed streams only its own family (tenant-scoped).
 func TestMemoryChanges_SSEStreamsAndFilters(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func runSSEOnce(t *testing.T, h http.HandlerFunc, path string) string {
 // decorator is in the write path exactly when the feed is on, so its presence
 // cannot disagree with whether writes are actually captured.
 func TestMemoryChanges_OpeningFrameSaysWhetherTheFeedIsOn(t *testing.T) {
-	raw, err := sqlite.Open(":memory:")
+	raw, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestMemoryChanges_OpeningFrameSaysWhetherTheFeedIsOn(t *testing.T) {
 // like a feed with nothing new, and the reader re-reads from 0 or waits forever
 // depending on which way it guessed.
 func TestMemoryChanges_OpeningFrameEchoesTheCursor(t *testing.T) {
-	raw, err := sqlite.Open(":memory:")
+	raw, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestMemoryChanges_OpeningFrameEchoesTheCursor(t *testing.T) {
 // mistake: one means nothing will ever be embedded, the other means nothing has been
 // yet.
 func TestMemoryChanges_OpeningFrameReportsEmbedderHealth(t *testing.T) {
-	raw, err := sqlite.Open(":memory:")
+	raw, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

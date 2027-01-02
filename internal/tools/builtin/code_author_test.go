@@ -16,7 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/codeauthor/stored"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -44,7 +44,7 @@ const (
 
 // codeAuthorFix is the three tools that store code over one store, for one tenant.
 type codeAuthorFix struct {
-	st       *sqlite.Store
+	st       teststore.Store
 	agents   *AgentDef
 	teams    *TeamDef
 	hooks    *HookDef
@@ -53,7 +53,7 @@ type codeAuthorFix struct {
 
 func newCodeAuthorFix(t *testing.T, p CodeAuthorPolicy) *codeAuthorFix {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,7 +17,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // These boot the real binary (RFC ES #8): open mode — no legacy secret and no
@@ -112,7 +112,7 @@ func TestBoot_OpenModeOptInAllowsNonLoopback(t *testing.T) {
 // does not log that it is unauthenticated.
 func TestBoot_AdminTokenWithoutLegacySecretIsNotOpenMode(t *testing.T) {
 	b := newOpenModeBoot(t)
-	st, err := storesqlite.Open(filepath.Join(b.dataDir, "loomcycle.db"))
+	st, err := teststore.SQLite(t, filepath.Join(b.dataDir, "loomcycle.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -152,7 +152,7 @@ func TestBoot_AdminTokenWithoutLegacySecretIsNotOpenMode(t *testing.T) {
 func TestBoot_AfterTheLastAdminTokenEndedRefused(t *testing.T) {
 	b := newOpenModeBoot(t)
 	ctx := context.Background()
-	st, err := storesqlite.Open(filepath.Join(b.dataDir, "loomcycle.db"))
+	st, err := teststore.SQLite(t, filepath.Join(b.dataDir, "loomcycle.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

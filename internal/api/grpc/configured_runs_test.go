@@ -25,7 +25,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -90,7 +90,7 @@ func configuredGRPCWith(t *testing.T, edit func(*config.Config)) (loomcyclepb.Lo
 // in-process with a principal of its own on the context.
 func configuredServers(t *testing.T, edit func(*config.Config)) (*lchttp.Server, *Server, *answerProvider, store.Store) {
 	t.Helper()
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "grpc-configured.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "grpc-configured.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

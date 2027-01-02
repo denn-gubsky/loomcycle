@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -23,7 +23,7 @@ import (
 // (sees all tenants); the tenant-confinement path is the shared
 // principalTenantScope, covered by the events-audit tests.
 func TestUsageReport_Endpoint(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "usagerep.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "usagerep.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestUsageReport_Endpoint(t *testing.T) {
 // a blank overlay. Asserts the RAW body — decoding into the struct would coerce
 // null→nil and hide the regression (len(nil)==0 either way).
 func TestUsageReport_EmptyRowsIsArrayNotNull(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "usage_empty.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "usage_empty.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

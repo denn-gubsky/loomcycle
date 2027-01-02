@@ -17,7 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -144,7 +144,7 @@ func unwindServer(t *testing.T, prov providers.Provider, hang *hangTool) (*Serve
 		"worker": {Model: "stub-model", Tools: []string{"Hang"}, SystemPrompt: "you are a child"},
 	}
 	cfg.Volumes = map[string]config.Volume{"pool": {Path: volRoot, Mode: "rw", DynamicRoot: true}}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "unwind.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "unwind.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

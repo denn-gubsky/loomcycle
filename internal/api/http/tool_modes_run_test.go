@@ -19,7 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -43,12 +43,12 @@ type modesFixture struct {
 func newModesFixture(t *testing.T, cfg *config.Config, prov providers.Provider) modesFixture {
 	t.Helper()
 	cfg.Concurrency = config.Concurrency{MaxConcurrentRuns: 8, MaxQueueDepth: 8}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "modes.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "modes.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}

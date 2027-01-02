@@ -22,7 +22,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -33,7 +33,7 @@ import (
 
 func ownershipGRPC(t *testing.T) (*Server, *lchttp.Server, store.Store, *answerProvider) {
 	t.Helper()
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "grpc-ownership.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "grpc-ownership.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // memoryAdminFixture wires just enough of Server to exercise the
@@ -23,7 +23,7 @@ import (
 // with rows under both scopes.
 func memoryAdminFixture(t *testing.T) *Server {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -645,7 +645,7 @@ func TestHandleDeleteMemoryEntry_IdempotentMissingRow(t *testing.T) {
 // open mode — useless for verifying the auth middleware).
 func memoryAdminAuthedFixture(t *testing.T) *Server {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

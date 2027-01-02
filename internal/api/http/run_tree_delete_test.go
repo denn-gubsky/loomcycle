@@ -17,7 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -47,7 +47,7 @@ func treeDeleteServer(t *testing.T) (*Server, http.Handler) {
 	}
 	cfg.Env.AuthToken = tokLegacy
 	cfg.Env.OperatorTokenPepper = testTokenPepper
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "treedelete.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "treedelete.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

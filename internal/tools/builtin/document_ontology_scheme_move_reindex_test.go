@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -23,13 +23,13 @@ import (
 // that keeps vectors, so a chunk's index text can be read back.
 func newIndexedSchemeDocEnv(t *testing.T) (schemeDocEnv, *vectorStore) {
 	t.Helper()
-	base, err := sqlite.Open(":memory:")
+	base, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = base.Close() })
 	vs := newVectorStore(base)
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}

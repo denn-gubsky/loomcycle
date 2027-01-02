@@ -11,7 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
@@ -38,7 +38,7 @@ func execRaw(t *testing.T, tool *OperatorTokenDef, ctx context.Context, in strin
 	return res
 }
 
-func storedRow(t *testing.T, st *sqlite.Store, out map[string]any) store.OperatorTokenDefRow {
+func storedRow(t *testing.T, st teststore.Store, out map[string]any) store.OperatorTokenDefRow {
 	t.Helper()
 	row, err := st.OperatorTokenDefGet(context.Background(), out["def_id"].(string))
 	if err != nil {
@@ -47,7 +47,7 @@ func storedRow(t *testing.T, st *sqlite.Store, out map[string]any) store.Operato
 	return row
 }
 
-func countTokenRows(t *testing.T, st *sqlite.Store) int {
+func countTokenRows(t *testing.T, st teststore.Store) int {
 	t.Helper()
 	names, err := st.OperatorTokenDefListNames(context.Background())
 	if err != nil {

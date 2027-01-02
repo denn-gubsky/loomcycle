@@ -11,7 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/authguard"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // fixture is a Detector over a real store with a clock the test moves.
@@ -25,7 +25,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	st, err := sqlite.Open(t.TempDir() + "/watch.db")
+	st, err := teststore.Open(t, t.TempDir()+"/watch.db")
 	if err != nil {
 		t.Fatal(err)
 	}

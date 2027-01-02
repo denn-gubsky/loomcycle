@@ -13,7 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auditchain"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // auditCmdEnv isolates the command from the host as tokensTestEnv does, and
@@ -41,7 +41,7 @@ func auditCmdEnv(t *testing.T) (string, string) {
 		t.Fatal(err)
 	}
 	dbPath := filepath.Join(dir, "data", "loomcycle.db")
-	st, err := storesqlite.Open(dbPath)
+	st, err := teststore.SQLite(t, dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestAuditVerifyCmd_ReportsTheFirstBreak(t *testing.T) {
 // writeExport writes acme's chain as GET /v1/_audit streams it.
 func writeExport(t *testing.T, dbPath string, edit func(lines []map[string]any)) string {
 	t.Helper()
-	st, err := storesqlite.Open(dbPath)
+	st, err := teststore.SQLite(t, dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}

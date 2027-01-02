@@ -18,7 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -88,7 +88,7 @@ func toolCallTurn(id, name, input string) []providers.Event {
 // spawnCeilingServer serves cfg with the given tools over a real store.
 func spawnCeilingServer(t *testing.T, cfg *config.Config, prov providers.Provider, toolset []tools.Tool) (*Server, store.Store, *httptest.Server) {
 	t.Helper()
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "spawn_ceiling.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "spawn_ceiling.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

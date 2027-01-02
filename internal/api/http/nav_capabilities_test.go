@@ -17,7 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
 
@@ -237,7 +237,7 @@ func addRootToken(t *testing.T, st store.Store) {
 func TestWhoamiEffective_OpenModeReachesEverything(t *testing.T) {
 	srv := New(makeBaseConfig(), &stubResolver{}, nil, concurrency.New(8, 8, 5*time.Second), nil)
 	withAudioEngines(srv)
-	telemetryStore, err := storesqlite.Open(filepath.Join(t.TempDir(), "telemetry.db"))
+	telemetryStore, err := teststore.Open(t, filepath.Join(t.TempDir(), "telemetry.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

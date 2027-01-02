@@ -20,7 +20,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/workerlink"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
@@ -40,7 +40,7 @@ const linkWorkerToken = "tok-link-worker"
 type linkRig struct {
 	d    *dispatch.Dispatcher
 	w    *worker
-	st   *sqlite.Store
+	st   teststore.Store
 	pub  *channels.StorePublisher
 	rows *rowStore
 }
@@ -68,7 +68,7 @@ func newLinkRig(t *testing.T) *linkRig {
 // root is made and before it attaches: what a worker's start does there.
 func newLinkRigBefore(t *testing.T, before func(w *worker)) *linkRig {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

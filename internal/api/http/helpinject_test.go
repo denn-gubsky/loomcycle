@@ -9,7 +9,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/help/builtin"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // fullTextCountingStore counts MemoryFullTextSearch calls over a real store.
@@ -28,7 +28,7 @@ func (s fullTextCountingStore) MemoryFullTextSearch(ctx context.Context, tenantI
 // search_request retrieval it never asked for. With the placeholder present,
 // the search still runs.
 func TestHelpInject_HelpOnlyPromptRunsNoMemorySearch(t *testing.T) {
-	real, err := sqlite.Open(":memory:")
+	real, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

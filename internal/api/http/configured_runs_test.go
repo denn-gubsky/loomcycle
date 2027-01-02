@@ -23,13 +23,13 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/runstate"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // RFC DI D5 — configured runs over HTTP.
 
-func configuredServer(t *testing.T, slots int) (*Server, *httptest.Server, *recordingProvider, *storesqlite.Store) {
+func configuredServer(t *testing.T, slots int) (*Server, *httptest.Server, *recordingProvider, teststore.Store) {
 	t.Helper()
 	cfg := &config.Config{
 		Defaults:    config.Defaults{Provider: "stub", Model: "stub-model"},
@@ -39,7 +39,7 @@ func configuredServer(t *testing.T, slots int) (*Server, *httptest.Server, *reco
 	cfg.Env.AuthToken = ""
 	cfg.Env.MaxConfiguredRunsPerUser = 2
 	prov := &recordingProvider{}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "configured.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "configured.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

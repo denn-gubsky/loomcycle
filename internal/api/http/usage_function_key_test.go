@@ -19,7 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/providers/mock"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -55,7 +55,7 @@ func TestUsageLedger_RecordsFunctionKeyOfRun(t *testing.T) {
 		{Type: providers.EventText, Text: "hi"},
 		{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{InputTokens: 10, OutputTokens: 5, Model: "stub-model"}},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "usage.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "usage.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestUsageLedger_SubAgentInheritsFunctionKey(t *testing.T) {
 			{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{InputTokens: 12, OutputTokens: 3}},
 		},
 	}}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "subagent_fk.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "subagent_fk.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

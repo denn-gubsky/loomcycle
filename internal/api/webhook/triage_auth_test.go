@@ -14,7 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // The triage routes are gated by the HTTP server, not by this package, so the
@@ -46,7 +46,7 @@ const (
 // triageServer returns the real server mux with rec mounted on it.
 func triageServer(t *testing.T, rec *Receiver, mode triageAuthMode) http.Handler {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

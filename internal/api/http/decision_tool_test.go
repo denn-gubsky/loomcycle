@@ -22,7 +22,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -125,7 +125,7 @@ func newDecisionRunEnv(t *testing.T, configured bool, agents map[string]config.A
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
 	cfg.Env.AuthToken = ""
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "decision.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "decision.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

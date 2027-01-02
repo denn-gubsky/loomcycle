@@ -18,7 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -62,7 +62,7 @@ func runSpawnListParent(t *testing.T, list *config.SpawnList, agentInput string,
 		"chat/local":      {Model: "stub-model", Tools: []string{}, SystemPrompt: "local"},
 		"agent/assistant": {Model: "stub-model", Tools: []string{}, SystemPrompt: "assistant"},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "spawn_list.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "spawn_list.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ function run(input) {
 			"agent/assistant": {Provider: "code-js", Model: "code-js"},
 		},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "spawn_codejs.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "spawn_codejs.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

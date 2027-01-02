@@ -18,8 +18,8 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -125,7 +125,7 @@ func TestSubAgentRoundTrip_ParentSeesChildOutput(t *testing.T) {
 		},
 	}
 
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "subagent.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "subagent.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestSubAgent_SpawnsDynamicallyRegisteredChild(t *testing.T) {
 		},
 	}
 
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "subagent_dynamic.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "subagent_dynamic.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -507,7 +507,7 @@ func TestSubAgent_InheritsParentCallerHostAllowlist(t *testing.T) {
 		PrivateHostAllowlist: cfg.Env.HTTPPrivateHostAllowlist,
 	}
 
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "subagent_hosts.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "subagent_hosts.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -650,7 +650,7 @@ func TestSubAgent_InheritsParentUserBearer(t *testing.T) {
 		},
 	}
 
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "subagent_bearer.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "subagent_bearer.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -722,7 +722,7 @@ func TestSubAgent_InheritsParentContext(t *testing.T) {
 		},
 	}
 
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "subagent_pc.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "subagent_pc.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -812,7 +812,7 @@ func TestSubAgent_SessionInheritsParentTenant(t *testing.T) {
 		},
 	}
 
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "subagent_tenant.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "subagent_tenant.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

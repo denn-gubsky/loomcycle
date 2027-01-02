@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // delayingHeartbeatStore wraps a real store.Store but injects a
@@ -41,7 +41,7 @@ func (s *delayingHeartbeatStore) UpdateHeartbeat(ctx context.Context, runID stri
 // with a valid runID; we create one off a session for them.
 func makeHeartbeatTestServer(t *testing.T) (*Server, *delayingHeartbeatStore, string, func()) {
 	t.Helper()
-	inner, err := sqlite.Open(":memory:")
+	inner, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

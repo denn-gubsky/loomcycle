@@ -24,7 +24,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -125,7 +125,7 @@ func interruptionServer(t *testing.T) (*Server, *httptest.Server, *askingProvide
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
 	cfg.Env.AuthToken = ""
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "interruption.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "interruption.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

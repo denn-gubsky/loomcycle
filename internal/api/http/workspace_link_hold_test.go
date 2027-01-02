@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
@@ -37,7 +37,7 @@ func (f *fakeLinkApps) RunLinkedAppRunning(context.Context, string) (bool, error
 
 func holdServer(t *testing.T, link config.WorkspaceLinkConfig, apps workspaceLinkApps) *Server {
 	t.Helper()
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "hold.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "hold.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

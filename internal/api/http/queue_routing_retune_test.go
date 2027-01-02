@@ -12,7 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/throughput"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -32,7 +32,7 @@ func queueRetuneServer(t *testing.T, agents map[string]config.AgentDef) (*Server
 		"low":  {{Provider: "busy", Model: "m1"}, {Provider: "free", Model: "m2"}},
 		"high": {{Provider: "busy", Model: "h1"}, {Provider: "free", Model: "h2"}},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "queue-retune.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "queue-retune.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

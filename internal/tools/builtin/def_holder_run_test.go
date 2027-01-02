@@ -9,7 +9,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -54,7 +54,7 @@ func TestRunPromoteGuard_ARunDoesNotPromoteOverWhatNoRunPromoted(t *testing.T) {
 	for _, tenant := range []string{"acme", ""} {
 		for _, f := range holderFixtureFamilies() {
 			t.Run(string(f.fam)+"/tenant="+tenant, func(t *testing.T) {
-				st, err := sqlite.Open(":memory:")
+				st, err := teststore.Open(t, ":memory:")
 				must(t, err)
 				t.Cleanup(func() { _ = st.Close() })
 				type tcase struct {
@@ -104,7 +104,7 @@ func TestRunPromoteGuard_ARunDoesNotPromoteOverWhatNoRunPromoted(t *testing.T) {
 // version of a name the operator later ships statically does not keep the
 // name for runs; the static definition decides first.
 func TestRunPromoteGuard_AStaticNameStaysOperatorHeldOverARunPointer(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	must(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	f := holderFixtureFamilies()[1] // skill

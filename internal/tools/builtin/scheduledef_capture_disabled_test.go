@@ -11,7 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // A schedule restored from a snapshot without its literal credentials comes
@@ -215,7 +215,7 @@ func TestScheduleDefTool_HookEditOfCaptureDisabledDefKeepsCountAndMarker(t *test
 // onto another store, and re-enabled there by a fork that re-supplies the key.
 // The fork starts at the source's count, fires, and is disabled no more.
 func TestScheduleDefTool_SnapshotRestoredDefReEnabledByForkKeepsCount(t *testing.T) {
-	src, err := sqlite.Open(filepath.Join(t.TempDir(), "src.db"))
+	src, err := teststore.Open(t, filepath.Join(t.TempDir(), "src.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

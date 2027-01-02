@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/dynvol"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -25,7 +25,7 @@ import (
 // and cleanup. scopes lets a test override the volume_def_scopes grant.
 func volumeDefFixture(t *testing.T, scopes ...string) (*VolumeDef, context.Context, string, func()) {
 	t.Helper()
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestVolumeDefTool_CreateRefusesStaticCollision(t *testing.T) {
 
 // create refuses when no dynamic_root is configured.
 func TestVolumeDefTool_CreateRefusesNoDynamicRoot(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

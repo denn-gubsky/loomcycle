@@ -8,13 +8,13 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // deletesStore records the sessions a sweep asks to delete, in order, and fails
 // the ones named.
 type deletesStore struct {
-	*sqlite.Store
+	teststore.Store
 	asked []string
 	fail  map[string]bool
 }
@@ -29,7 +29,7 @@ func (d *deletesStore) DeleteAgedSession(ctx context.Context, id string, olderTh
 
 func newDeletesStore(t *testing.T) *deletesStore {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

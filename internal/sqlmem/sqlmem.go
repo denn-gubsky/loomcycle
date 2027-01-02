@@ -51,6 +51,10 @@ type Config struct {
 	// Root is the parent directory under which every per-scope .db file
 	// lives (<DataDir>/sqlmem by convention). Required for the sqlite tier.
 	Root string
+	// NoFlush leaves writing the sqlite files to disk to the operating system:
+	// a power cut can then lose or corrupt them. For tests only, whose files
+	// live as long as the test; no operator setting reaches it.
+	NoFlush bool
 	// PgDSN is the SEPARATE aux-database DSN for the postgres tier (distinct
 	// from the main store DSN). Required by NewPostgres; ignored by New.
 	PgDSN string

@@ -16,7 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -126,7 +126,7 @@ func hostLockFixture(t *testing.T, floor []string) *hostLockEnv {
 		"launch-fixed": {Model: "stub-model", Tools: []string{"Agent"}, SystemPrompt: "launcher:fixed-net"},
 		"launch-net":   {Model: "stub-model", Tools: []string{"Agent"}, SystemPrompt: "launcher:net"},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "hosts.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "hosts.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

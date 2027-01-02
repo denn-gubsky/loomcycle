@@ -14,7 +14,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	storepostgres "github.com/denn-gubsky/loomcycle/internal/store/postgres"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // pgDSNFromEnv returns the test-fixture DSN or skips. Mirrors the
@@ -110,7 +110,7 @@ func TestMigrateSqliteToPostgres_EndToEnd(t *testing.T) {
 	// runs (one per parent + 2 sub-agent rows), each run has
 	// several events of varying types.
 	srcPath := filepath.Join(t.TempDir(), "src.db")
-	src, err := storesqlite.Open(srcPath)
+	src, err := teststore.SQLite(t, srcPath)
 	if err != nil {
 		t.Fatalf("open sqlite src: %v", err)
 	}

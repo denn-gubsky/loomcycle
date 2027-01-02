@@ -21,7 +21,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/credential/credentialtest"
 	"github.com/denn-gubsky/loomcycle/internal/gitsource/gitsourcetest"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -38,7 +38,7 @@ type gitSourceFixture struct {
 	set        *tools.EphemeralVolumeSet
 	repo       *gitsourcetest.Repo
 	engine     *credential.Engine
-	credStore  *sqlite.Store // the engine's store, to put a row in a state create refuses
+	credStore  teststore.Store // the engine's store, to put a row in a state create refuses
 	root       string
 	registered []string // what the redactor was told to mask
 }
@@ -64,7 +64,7 @@ func newGitSourceFixtureFor(t *testing.T, user string) *gitSourceFixture {
 	t.Cleanup(done)
 	f.tool, f.root = tool, root
 
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
