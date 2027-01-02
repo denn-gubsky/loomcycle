@@ -791,6 +791,7 @@ func (s *Server) passkeyStepUpOK(w http.ResponseWriter, r *http.Request, sess *s
 			writeSecondFactorRequired(w, &secondFactorChallenge{offer: offer})
 			return false
 		case !ok:
+			logStepUpRefused(ctx, *sess, "the passkey was not accepted")
 			writeJSONError(w, http.StatusUnauthorized, "reauth_failed", "the passkey was not accepted")
 			return false
 		}
