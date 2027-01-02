@@ -65,7 +65,7 @@ func TestRunMetadata_TheSingleRunReadReturnsIt(t *testing.T) {
 			var got struct {
 				Metadata json.RawMessage `json:"metadata"`
 			}
-			if err := json.Unmarshal(spec, &got); err != nil || string(got.Metadata) != want {
+			if err := json.Unmarshal(spec, &got); err != nil || canonJSON(t, got.Metadata) != want {
 				t.Errorf("%s, %s: metadata = %s (err %v), want %s", agentID, surface, got.Metadata, err, want)
 			}
 			if strings.Contains(string(spec), "anyone's text") {

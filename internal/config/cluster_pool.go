@@ -3,8 +3,9 @@ package config
 import "fmt"
 
 // DefaultPgMaxOpenConns is the Postgres pool size when
-// storage.pg_max_open_conns is unset. It is here, and store/postgres reads it,
-// so that the check below uses the number the pool is opened with.
+// storage.pg_max_open_conns is unset. store/postgres opens the pool with its own
+// DefaultMaxOpenConns and a test there holds the two equal: it cannot import this
+// package, because tests of packages config imports open Postgres stores.
 const DefaultPgMaxOpenConns int32 = 32
 
 // clusterPoolWarning says when a cluster replica's Postgres pool cannot cover

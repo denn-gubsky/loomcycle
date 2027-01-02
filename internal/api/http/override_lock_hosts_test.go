@@ -193,7 +193,7 @@ func TestOverrideLock_CallerHostsCannotWidenTheOperatorList(t *testing.T) {
 	if err != nil || len(kids) != 1 {
 		t.Fatalf("children of the launcher = %+v (err %v), want one", kids, err)
 	}
-	if !strings.Contains(string(kids[0].RunConfig), `"narrow_only":true`) {
+	if !strings.Contains(canonJSON(t, kids[0].RunConfig), `"narrow_only":true`) {
 		t.Errorf("the locked child's record does not say its list only narrows: %s", kids[0].RunConfig)
 	}
 	// The mode itself is unchanged for a caller nothing holds.
@@ -219,7 +219,7 @@ func TestOverrideLock_ALockedListThatKeepsNothingReachesNothing(t *testing.T) {
 		if !hostRefused(res) {
 			t.Errorf("%s: the locked run reached the operator's host: %q", name, res)
 		}
-		if !strings.Contains(string(run.RunConfig), `"narrow_only":true`) {
+		if !strings.Contains(canonJSON(t, run.RunConfig), `"narrow_only":true`) {
 			t.Errorf("%s: the record a resume reads does not say the list only narrows: %s", name, run.RunConfig)
 		}
 	}
