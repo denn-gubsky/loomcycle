@@ -237,6 +237,9 @@ func TestSweepTeamSubscriptions_AWalkOverItsTimeLimitGivesUpItsPlace(t *testing.
 	f := newSweepFixture(t)
 	timers := &walkTimers{}
 	f.srv.subDrives.after = timers.after
+	// The backoff's clock stands still, so a slow run does not outlast it.
+	now := time.Now()
+	f.srv.subBackoff.now = func() time.Time { return now }
 	ids := []string{f.arm("a", "hang-0"), f.arm("a", "hang-1"), f.arm("a", "hang-2")}
 	f.tick()
 	waitFor(t, "the tenant's two places to be taken", func() bool { return f.hanging() == 2 })
@@ -251,8 +254,8 @@ func TestSweepTeamSubscriptions_AWalkOverItsTimeLimitGivesUpItsPlace(t *testing.
 		if f.srv.subBackoff.ready(id) {
 			t.Errorf("%s may be walked again at once, want it paced like any failed walk", id)
 		}
-		f.srv.subBackoff.record(id, nil) // its backoff has passed
 	}
+	now = now.Add(maxSubscriptionBackoff)
 	f.tick()
 	waitFor(t, "two teams to be walked again", func() bool { return f.hanging() == 5 })
 }
@@ -304,8 +307,14 @@ func TestSweepTeamSubscriptions_TheTimeLimitEndsTheMembersRuns(t *testing.T) {
 	if !ok {
 		t.Fatal("the walk has no member run")
 	}
-	timers.expire()
-	<-swept // the sweep returns once the walk and its members have ended
+	if n, _ := timers.expire(); n != 1 {
+		t.Fatalf("%d walks had a time limit, want 1", n)
+	}
+	select {
+	case <-swept: // the sweep returns once the walk and its members have ended
+	case <-time.After(30 * time.Second): // a safety net, not a measurement
+		t.Fatal("the walk did not end at its time limit")
+	}
 	if sweepErr != nil {
 		t.Fatal(sweepErr)
 	}

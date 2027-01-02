@@ -436,6 +436,16 @@ type subscriptionBackoff struct {
 	mu    sync.Mutex
 	until map[string]time.Time
 	fails map[string]int
+
+	// now is time.Now when nil; a test sets it while no sweep runs.
+	now func() time.Time
+}
+
+func (b *subscriptionBackoff) clock() time.Time {
+	if b.now == nil {
+		return time.Now()
+	}
+	return b.now()
 }
 
 // maxSubscriptionBackoff caps the delay. Long enough that a broken workflow is
@@ -445,7 +455,7 @@ const maxSubscriptionBackoff = 10 * time.Minute
 func (b *subscriptionBackoff) ready(defID string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return !time.Now().Before(b.until[defID]) // a nil map reads as the zero Time
+	return !b.clock().Before(b.until[defID]) // a nil map reads as the zero Time
 }
 
 func (b *subscriptionBackoff) record(defID string, walkErr error) {
@@ -464,7 +474,7 @@ func (b *subscriptionBackoff) record(defID string, walkErr error) {
 	if d > maxSubscriptionBackoff {
 		d = maxSubscriptionBackoff
 	}
-	b.until[defID] = time.Now().Add(d)
+	b.until[defID] = b.clock().Add(d)
 }
 
 func min(a, b int) int {
@@ -531,8 +541,10 @@ func (s *Server) runSubscribedTeam(ctx context.Context, sub teamSubscription) er
 		s.subBackoff.record(sub.DefID, err)
 		return err
 	}
-	// The walk returns only once every run below it has ended, so its place, its
-	// team and the lock are still held while a cancelled one winds down.
+	// The walk returns once the member runs it waits for have ended, so its
+	// place, its team and the lock are still held while those wind down. Others
+	// may outlive it: a member's resident and background children are cancelled
+	// but not waited for, and a walk a member started detached runs on.
 	walkCtx, stopLimit := s.subDrives.limitWalk(walkCtx, sub)
 	defer stopLimit()
 	res, err := s.TeamDef(walkCtx, input)
