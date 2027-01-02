@@ -571,9 +571,9 @@ func substrateAdminCtx(ctx context.Context) context.Context {
 	// principal the auth middleware stamped on ctx, NEVER the wire. The
 	// def-tools read tools.RunIdentity(ctx).TenantID to stamp the row's
 	// tenant_id; without carrying it here every admin-registered def
-	// lands in the shared "" tenant regardless of the caller. Zero value
-	// "" when no principal (legacy LOOMCYCLE_AUTH_TOKEN / open mode) →
-	// shared tenant, which is the correct single-tenant behavior.
+	// lands in the shared "" tenant regardless of the caller. "" with no
+	// principal (open mode) or for a declared admin principal without a tenant;
+	// the legacy LOOMCYCLE_AUTH_TOKEN is tenant config.LegacyTenant.
 	principal, hasPrincipal := auth.PrincipalFromContext(ctx)
 	if !hasPrincipal {
 		// Open mode: the auth middleware stamps no principal only when no
