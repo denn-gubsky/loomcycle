@@ -9,8 +9,8 @@ import (
 )
 
 // BuildEnvAllowlist computes the env-var-NAME allowlist the receiver resolves
-// verification secrets through: the operator knobs plus every name a STATIC
-// webhook declares. See config.(*Config).WebhookEnvAllowlist for the rationale.
+// a STATIC webhook's verification secret through: the operator knobs plus every
+// name a STATIC webhook declares. See config.(*Config).WebhookEnvAllowlist for the rationale.
 // What a run is handed is narrower: see credentialEnv.
 func BuildEnvAllowlist(cfg *config.Config) map[string]bool {
 	return cfg.WebhookEnvAllowlist()
@@ -54,6 +54,9 @@ func credentialEnv(w config.Webhook, static bool, operatorList, verifies map[str
 //     secrets, or verifies a yaml webhook (deliveries work; their runs start
 //     without it).
 //
+// A yaml team's own webhook whose secret env is not a LOOMCYCLE_* name is
+// reported too: the team is written and runs, and that webhook answers 503.
+//
 // Logged once at boot so an operator seeing "env_allowlist=N names" also sees
 // exactly which webhook will 503 and why — the discoverability gap that made
 // F23 a multi-hour dead end. Pure + getenv-injected for unit-testing; the
@@ -80,7 +83,7 @@ func UnresolvableStaticSecrets(cfg *config.Config, allow map[string]bool, getenv
 			if config.IsInfraSecretEnv(envName) {
 				warns = append(warns, fmt.Sprintf("webhook %q: user_credentials_from_env %q names %s, one of loomcycle's own secrets — its runs start without that credential", name, k, envName))
 			} else if verifies[envName] {
-				warns = append(warns, fmt.Sprintf("webhook %q: user_credentials_from_env %q names %s, which verifies a yaml webhook's deliveries — its runs start without that credential (store the value as a credential and use $cred: in user_credentials)", name, k, envName))
+				warns = append(warns, fmt.Sprintf("webhook %q: user_credentials_from_env %q names %s, which verifies a yaml webhook's (or a yaml team webhook's) deliveries — its runs start without that credential (store the value as a credential and use $cred: in user_credentials)", name, k, envName))
 			}
 		}
 		kind := strings.ToLower(strings.TrimSpace(w.Auth.Kind))
@@ -115,6 +118,11 @@ func UnresolvableStaticSecrets(cfg *config.Config, allow map[string]bool, getenv
 		}
 		if getenv(envName) == "" {
 			warns = append(warns, fmt.Sprintf("webhook %q: secret env %q is allowlisted but unset/empty — every delivery 503s", name, envName))
+		}
+	}
+	for name, a := range cfg.TeamWebhookAuths() {
+		if err := config.CheckRuntimeWebhookSecretEnv(a); err != nil {
+			warns = append(warns, fmt.Sprintf("team webhook %q: %v — every delivery 503s", name, err))
 		}
 	}
 	return warns

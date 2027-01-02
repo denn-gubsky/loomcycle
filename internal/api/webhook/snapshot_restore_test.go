@@ -35,7 +35,7 @@ func TestReceiver_RestoredCredentialStrippedWebhook404sUntilAForkReSuppliesEvery
 	src, dst := open("src.db"), open("dst.db")
 
 	body := json.RawMessage(`{"delivery":"spawn","agent":"researcher","enabled":true,
-		"auth":{"kind":"hmac","header":"X-Hub-Signature-256","signing_secret_env":"WH_SECRET"},
+		"auth":{"kind":"hmac","header":"X-Hub-Signature-256","signing_secret_env":"LOOMCYCLE_WH_SECRET"},
 		"user_credentials":{"jobs":"literal-jobs","slack":"literal-slack"}}`)
 	if _, err := src.SnapshotRestoreWebhookDef(ctx, store.WebhookDefRow{DefID: "wh_src", Name: "gh", Version: 1, CreatedAt: time.Now(), Definition: body}); err != nil {
 		t.Fatal(err)
@@ -65,9 +65,9 @@ func TestReceiver_RestoredCredentialStrippedWebhook404sUntilAForkReSuppliesEvery
 		fr := &fakeRunner{runID: "r", agentID: "a"}
 		rec := New(Deps{
 			Cfg: &config.Config{}, Store: dst, Runner: fr,
-			EnvAllowlist: map[string]bool{"WH_SECRET": true},
+			EnvAllowlist: map[string]bool{"LOOMCYCLE_WH_SECRET": true},
 			Now:          fixedClock(time.Unix(1_700_000_000, 0)),
-			Getenv:       mapGetenv(map[string]string{"WH_SECRET": secret}),
+			Getenv:       mapGetenv(map[string]string{"LOOMCYCLE_WH_SECRET": secret}),
 		})
 		return doPost(rec, "gh", payload, h).Code
 	}

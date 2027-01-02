@@ -1989,6 +1989,7 @@ type Store interface {
 	TokenLimitStore
 	WalkGroupStore
 	TeamWalkLimitStore
+	RunVerdictStore
 	RetentionStore
 	UserStore
 	SubjectTraceStore
@@ -8633,6 +8634,7 @@ type RunSetDeletion struct {
 	Interrupts        int
 	Evaluations       int
 	MemoryPending     int
+	ReviewVerdicts    int
 	// RemovedSessionIDs are the sessions that went, sorted. The caller needs
 	// them to clean up what is keyed by session outside these tables.
 	RemovedSessionIDs []string

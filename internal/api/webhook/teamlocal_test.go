@@ -61,7 +61,7 @@ func (f *fakeTeamHooks) publishes() []teamPublish {
 var teamNow = time.Unix(1_700_000_000, 0)
 
 // newLocalHookReceiver serves the team webhooks given plus the global webhooks
-// given, with WH_SECRET="shhh" set and allowlisted.
+// given, with LOOMCYCLE_WH_SECRET and WH_SECRET both "shhh" and allowlisted.
 func newLocalHookReceiver(t *testing.T, hooks map[string]runner.TeamWebhook, global map[string]config.Webhook) (*Receiver, *fakeTeamHooks, *fakePublisher) {
 	t.Helper()
 	th := &fakeTeamHooks{hooks: hooks}
@@ -70,16 +70,16 @@ func newLocalHookReceiver(t *testing.T, hooks map[string]runner.TeamWebhook, glo
 		Cfg:          &config.Config{Webhooks: global},
 		Publisher:    fp,
 		TeamWebhooks: th,
-		EnvAllowlist: map[string]bool{"WH_SECRET": true},
+		EnvAllowlist: map[string]bool{"LOOMCYCLE_WH_SECRET": true, "WH_SECRET": true},
 		Now:          fixedClock(teamNow),
-		Getenv:       mapGetenv(map[string]string{"WH_SECRET": "shhh"}),
+		Getenv:       mapGetenv(map[string]string{"LOOMCYCLE_WH_SECRET": "shhh", "WH_SECRET": "shhh"}),
 	})
 	return rec, th, fp
 }
 
 func ghHook() runner.TeamWebhook {
 	return runner.TeamWebhook{
-		Auth:    config.WebhookAuth{Kind: "hmac", Header: "X-Hub-Signature-256", SigningSecretEnv: "WH_SECRET", DeliveryIDHeader: "X-Delivery"},
+		Auth:    config.WebhookAuth{Kind: "hmac", Header: "X-Hub-Signature-256", SigningSecretEnv: "LOOMCYCLE_WH_SECRET", DeliveryIDHeader: "X-Delivery"},
 		Channel: "./events",
 	}
 }
@@ -125,6 +125,31 @@ func TestTeamWebhook_SignedDeliveryPublishesTheRawBodyOnce(t *testing.T) {
 	}
 	if fp.called {
 		t.Error("a team's webhook published through the global channel publisher")
+	}
+}
+
+// A team's own webhook verifies only with a LOOMCYCLE_* variable (or a stored
+// credential), whatever the operator's lists hold; a webhook of the yaml's own
+// webhooks: block verifies with the same listed name.
+func TestTeamWebhook_VerifiesOnlyWithALoomcycleVariable(t *testing.T) {
+	hmac, bearer := ghHook(), ghHook()
+	hmac.Auth.SigningSecretEnv = "WH_SECRET"
+	bearer.Auth = config.WebhookAuth{Kind: "bearer", BearerTokenEnv: "WH_SECRET"}
+	rec, th, fp := newLocalHookReceiver(t, map[string]runner.TeamWebhook{"acme/triage/hmac": hmac, "acme/triage/bearer": bearer},
+		map[string]config.Webhook{"plain": {Enabled: true, Delivery: "channel", Channel: "events", Auth: hmac.Auth}})
+	body := []byte(`{}`)
+	hdr := signed(body, "d-1")
+	hdr.Set("Authorization", "Bearer shhh")
+	for _, name := range []string{"hmac", "bearer"} {
+		if w := post(rec, "/v1/_teams/acme/triage/webhooks/"+name, body, hdr); w.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s with a variable outside LOOMCYCLE_*: %d %s, want 503", name, w.Code, w.Body.String())
+		}
+	}
+	if got := th.publishes(); len(got) != 0 {
+		t.Errorf("publishes = %+v, want none", got)
+	}
+	if w := post(rec, "/v1/_webhooks/plain", body, hdr); w.Code != http.StatusAccepted || !fp.called {
+		t.Errorf("the yaml webhook: %d %s, want 202 and published", w.Code, w.Body.String())
 	}
 }
 
@@ -175,7 +200,7 @@ func TestTeamWebhook_UnresolvedIsByteIdenticalToAnUnknownWebhookDef(t *testing.T
 // Unsigned and badly signed deliveries get exactly what a WebhookDef's do.
 func TestTeamWebhook_BadSignatureIsAnsweredAsAWebhookDefs(t *testing.T) {
 	global := map[string]config.Webhook{"gh": {Enabled: true, Delivery: "channel", Channel: "c",
-		Auth: config.WebhookAuth{Kind: "hmac", Header: "X-Hub-Signature-256", SigningSecretEnv: "WH_SECRET"}}}
+		Auth: config.WebhookAuth{Kind: "hmac", Header: "X-Hub-Signature-256", SigningSecretEnv: "LOOMCYCLE_WH_SECRET"}}}
 	rec, th, _ := newLocalHookReceiver(t, map[string]runner.TeamWebhook{"/triage/github": ghHook()}, global)
 	body := []byte(`{"pr": 7}`)
 	badSig := http.Header{}
@@ -223,7 +248,7 @@ func TestTeamWebhook_SecretAndNoneFollowTheReceiversRules(t *testing.T) {
 // is its own.
 func TestTeamWebhook_DedupsWithinTheTeamOnly(t *testing.T) {
 	global := map[string]config.Webhook{"github": {Enabled: true, Delivery: "channel", Channel: "c",
-		Auth: config.WebhookAuth{Kind: "hmac", Header: "X-Hub-Signature-256", SigningSecretEnv: "WH_SECRET", DeliveryIDHeader: "X-Delivery"}}}
+		Auth: config.WebhookAuth{Kind: "hmac", Header: "X-Hub-Signature-256", SigningSecretEnv: "LOOMCYCLE_WH_SECRET", DeliveryIDHeader: "X-Delivery"}}}
 	rec, th, fp := newLocalHookReceiver(t, map[string]runner.TeamWebhook{"/triage/github": ghHook(), "/deploy/github": ghHook()}, global)
 	body := []byte(`{"pr": 7}`)
 	hdr := signed(body, "d-1")
@@ -348,7 +373,7 @@ func TestTeamWebhook_DurableKeysAreTheSignedIdentities(t *testing.T) {
 			}
 		}
 	}
-	bearer := config.WebhookAuth{Kind: "bearer", BearerTokenEnv: "WH_SECRET", DeliveryIDHeader: "X-Delivery"}
+	bearer := config.WebhookAuth{Kind: "bearer", BearerTokenEnv: "LOOMCYCLE_WH_SECRET", DeliveryIDHeader: "X-Delivery"}
 	get := hdr("")
 	env := signedEnvelope(bearer, get)
 	if got := durableDeliveryKeys(newDeliveryKeys(key, deliveryID(bearer, body, get), body, env), env); len(got) != 1 || got[0] != dedupKey(key, "d-1") {

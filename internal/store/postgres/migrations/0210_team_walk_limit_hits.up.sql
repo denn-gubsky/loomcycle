@@ -1,4 +1,4 @@
--- 0209_team_walk_limit_hits.up.sql — how often a subscribed team's walk over
+-- 0210_team_walk_limit_hits.up.sql — how often a subscribed team's walk over
 -- one message was ended by its 24-hour limit.
 --
 -- Such a walk has not acknowledged the message, so the message is run again,

@@ -19,7 +19,15 @@ name: Publish Web UI bundle
 # and uploads it as a workflow artifact. It creates no tag and no release.
 #
 # The build runs third-party npm code, so it runs with a read-only token; only
-# the release job, which runs no repository code, can write.
+# the release job, which runs no repository code, can write. That job runs in
+# the `release` environment (release.yml's header): the owner approves each
+# release, and the environment's deployment-tag rules must list `webui-v*`, or
+# GitHub refuses the job. A tag whose commit is not on main builds and releases
+# nothing (scripts/ci/tag-on-main.sh).
+#
+# The release job takes nothing from the build but the archive. It computes the
+# digest and writes the .sha256 itself, and checks the manifest's version and
+# API levels before they reach the release notes.
 #
 # Inputs reaching `run` steps are the tag name and the dispatch input, both
 # routed through `env:` and checked against a fixed character set before use.
@@ -68,6 +76,14 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # A tag on a commit that is not on main releases nothing. A dry run
+      # releases nothing either, so it may build a branch.
+      - name: The tagged commit is on main
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/tag-on-main.sh
+
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "20"
@@ -114,6 +130,8 @@ jobs:
     needs: build
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/webui-v')
     runs-on: ubuntu-latest
+    # Protected: the owner approves each release (release.yml header).
+    environment: release
     permissions:
       contents: write # create the release and upload its assets
     steps:
@@ -137,17 +155,60 @@ jobs:
           name: webui-bundle
           path: out
 
+      # The build job ran the dependencies' code, so check what it made: one
+      # regular archive whose manifest names this tag's version and a plain
+      # API level range. The digest operators pin is computed here; the build's
+      # own .sha256 is not read.
+      - name: Check the archive and write its digest
+        id: bundle
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          ARCHIVE="loomcycle-webui-$VERSION.tar.gz"
+          if [ ! -f "out/$ARCHIVE" ] || [ -L "out/$ARCHIVE" ]; then
+            echo "::error::the build made no regular file $ARCHIVE"
+            exit 1
+          fi
+          mkdir release
+          cp -- "out/$ARCHIVE" "release/$ARCHIVE"
+
+          DIGEST="$(sha256sum < "release/$ARCHIVE" | cut -d' ' -f1)"
+          if [[ ! "$DIGEST" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::could not compute the archive's SHA-256"
+            exit 1
+          fi
+          printf '%s  %s\n' "$DIGEST" "$ARCHIVE" > "release/$ARCHIVE.sha256"
+
+          # tar writes every entry of that name, so read them all and want one.
+          tar -xzOf "release/$ARCHIVE" manifest.json > manifest.json
+          if ! jq -es --arg want "$VERSION" 'length == 1 and .[0].ui_version == $want' manifest.json > /dev/null; then
+            echo "::error::manifest.json does not name ui_version $VERSION once; it names $(jq -cs 'map(.ui_version?)' manifest.json || echo nothing readable)"
+            exit 1
+          fi
+          MIN="$(jq -r '.api_level_min | numbers' manifest.json)"
+          MAX="$(jq -r '.api_level_max | numbers' manifest.json)"
+          LEVEL='^(0|[1-9][0-9]{0,5})$'
+          if [[ ! "$MIN" =~ $LEVEL ]] || [[ ! "$MAX" =~ $LEVEL ]] || [ "$MIN" -gt "$MAX" ]; then
+            echo "::error::manifest.json's api_level_min and api_level_max are not a range of whole numbers"
+            exit 1
+          fi
+          {
+            echo "digest=$DIGEST"
+            echo "min=$MIN"
+            echo "max=$MAX"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Write the release notes
         env:
           VERSION: ${{ steps.version.outputs.version }}
           TAG: ${{ github.ref_name }}
+          DIGEST: ${{ steps.bundle.outputs.digest }}
+          MIN: ${{ steps.bundle.outputs.min }}
+          MAX: ${{ steps.bundle.outputs.max }}
         run: |
           set -euo pipefail
           ARCHIVE="loomcycle-webui-$VERSION.tar.gz"
-          (cd out && sha256sum -c "$ARCHIVE.sha256")
-          DIGEST="$(cut -d' ' -f1 "out/$ARCHIVE.sha256")"
-          MIN="$(tar -xzOf "out/$ARCHIVE" manifest.json | jq -r .api_level_min)"
-          MAX="$(tar -xzOf "out/$ARCHIVE" manifest.json | jq -r .api_level_max)"
           URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$ARCHIVE"
           cat > notes.md <<EOF
           Web UI bundle **$VERSION** (\`ui_version\`) for servers whose UI API level is in **[$MIN, $MAX]**.
@@ -181,7 +242,7 @@ jobs:
             exit 1
           fi
           # --latest=false: the repository's "latest release" stays the binary's.
-          gh release create "$TAG" "out/$ARCHIVE" "out/$ARCHIVE.sha256" \
+          gh release create "$TAG" "release/$ARCHIVE" "release/$ARCHIVE.sha256" \
             --repo "$GITHUB_REPOSITORY" \
             --title "Web UI $VERSION" \
             --notes-file notes.md \

@@ -161,6 +161,7 @@ func deleteRunRows(ctx context.Context, tx pgx.Tx, aged bool, runIDs []string, o
 		{dst: &out.Interrupts, what: "interrupts", query: `DELETE FROM interrupts WHERE run_id = ANY($1)`},
 		{dst: &out.Evaluations, what: "evaluations", query: `DELETE FROM evaluations WHERE run_id = ANY($1)`},
 		{dst: &out.MemoryPending, what: "memory_pending", query: `DELETE FROM memory_pending WHERE source_run_id = ANY($1)`, agedOnly: sqlshared.AgedPendingOfRun},
+		{dst: &out.ReviewVerdicts, what: "run_verdicts", query: `DELETE FROM run_verdicts WHERE run_id = ANY($1)`},
 		{dst: &out.Runs, what: "runs", query: `DELETE FROM runs WHERE id = ANY($1)`},
 	})
 }

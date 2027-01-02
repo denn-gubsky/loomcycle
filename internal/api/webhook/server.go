@@ -399,7 +399,7 @@ func (rec *Receiver) handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 3. AUTHENTICATE (VERIFY BEFORE PARSE — over the raw bytes).
-	if !rec.authenticate(w, r, span, whKey, name, wd.Auth, owner.TenantID, body) {
+	if !rec.authenticate(w, r, span, whKey, name, wd.Auth, owner.Static, owner.TenantID, body) {
 		return
 	}
 	// The sender's trace context, read only once its signature verified: it
@@ -615,15 +615,16 @@ func (rec *Receiver) checkKnownUser(ctx context.Context, w http.ResponseWriter, 
 // parses it, and answers the request itself when it does not pass: false
 // means the response is written. whKey names the per-webhook state the
 // verdict is recorded against ("" records nothing); name is for the log.
-// tenant is the tenant a secret stored as a credential is read from: that of
-// whoever wrote the definition.
+// static says the webhook is the yaml's own `webhooks:` entry. tenant is the
+// tenant a secret stored as a credential is read from: that of whoever wrote
+// the definition.
 //
 // auth.kind="none" is the trusted-network escape hatch: skip verification
 // entirely, but ONLY when the operator has explicitly opted in
 // (LOOMCYCLE_WEBHOOKS_ALLOW_UNAUTHENTICATED=1). Otherwise it 503s loudly —
 // silently accepting unsigned external POSTs would be a footgun, so the
 // default refuses even though the Def asked for no auth.
-func (rec *Receiver) authenticate(w http.ResponseWriter, r *http.Request, span trace.Span, whKey, name string, a config.WebhookAuth, tenant string, body []byte) bool {
+func (rec *Receiver) authenticate(w http.ResponseWriter, r *http.Request, span trace.Span, whKey, name string, a config.WebhookAuth, static bool, tenant string, body []byte) bool {
 	if strings.EqualFold(strings.TrimSpace(a.Kind), "none") {
 		if !rec.allowUnauthenticated {
 			rec.finish(span, whKey, "", verdictUnresolved, "")
@@ -632,7 +633,7 @@ func (rec *Receiver) authenticate(w http.ResponseWriter, r *http.Request, span t
 			return false
 		}
 		rec.logger.Warn("webhook: accepted UNAUTHENTICATED delivery (auth.kind=none)", "webhook", name)
-	} else if passes, verr := rec.verify(r.Context(), a, tenant, body, r.Header.Get); verr != nil {
+	} else if passes, verr := rec.verify(r.Context(), a, static, tenant, body, r.Header.Get); verr != nil {
 		var ae *authError
 		if errors.As(verr, &ae) && ae.verdict == verdictUnresolved {
 			// Config-side failure (secret not allowlisted / unset / no such
@@ -640,7 +641,7 @@ func (rec *Receiver) authenticate(w http.ResponseWriter, r *http.Request, span t
 			// it; the env var or reference goes to the log and the ring
 			// only, never to the unauthenticated caller (RFC ES #4).
 			rec.finish(span, whKey, "", verdictUnresolved, "")
-			rec.logger.Warn("webhook: secret unresolvable", "webhook", name, "reason", ae.msg)
+			rec.logger.Warn("webhook: secret unresolvable", "webhook", name, "tenant", tenant, "reason", ae.msg)
 			writeUnavailable(w)
 			return false
 		}
@@ -664,8 +665,8 @@ func (rec *Receiver) authenticate(w http.ResponseWriter, r *http.Request, span t
 
 // verify resolves auth's secrets and checks the request against them. It
 // returns how many MAC passes over the body the check made.
-func (rec *Receiver) verify(ctx context.Context, a config.WebhookAuth, tenant string, body []byte, headerGet func(string) string) (int, error) {
-	secrets, err := verificationSecrets(ctx, a, tenant, rec.creds, rec.envAllowlist, rec.getenv, rec.logger)
+func (rec *Receiver) verify(ctx context.Context, a config.WebhookAuth, static bool, tenant string, body []byte, headerGet func(string) string) (int, error) {
+	secrets, err := verificationSecrets(ctx, a, static, tenant, rec.creds, rec.envAllowlist, rec.getenv, rec.logger)
 	if err != nil {
 		return 0, err
 	}

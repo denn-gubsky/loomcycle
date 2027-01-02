@@ -3,9 +3,11 @@ package http
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/channelhooks"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
@@ -80,14 +82,14 @@ func TestSteer_ARunOnAnotherReplicaIsReachable(t *testing.T) {
 	srv.SetSteerRegistry(reg)
 	runID := clusterRun(t, srv, "", "r2")
 
-	if rec := doJSON(t, srv, "POST", "/v1/runs/"+runID+"/input", `{"text":"focus on auth"}`); rec.Code != 200 {
-		t.Fatalf("steer: status %d: %s", rec.Code, rec.Body.String())
+	if _, err := srv.SteerRun(principalCtx("", "reviewer", auth.ScopeAdmin), runID, "focus on auth", "api", connector.SteerSuggestion{}); err != nil {
+		t.Fatalf("steer: %v", err)
 	}
 	cluster.mu.Lock()
-	sent := len(cluster.sent)
+	sent := slices.Clone(cluster.sent)
 	cluster.mu.Unlock()
-	if sent != 1 {
-		t.Fatalf("pushed to the owning replica %d time(s), want 1", sent)
+	if len(sent) != 1 || sent[0].SentBy != "reviewer" {
+		t.Fatalf("pushed %+v to the owning replica, want the one message with who sent it", sent)
 	}
 	if rec := doJSON(t, srv, "POST", "/v1/runs/"+runID+"/retune", `{"max_tokens":512}`); rec.Code != 200 {
 		t.Fatalf("retune: status %d: %s", rec.Code, rec.Body.String())

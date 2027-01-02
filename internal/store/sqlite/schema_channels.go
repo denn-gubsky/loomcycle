@@ -104,7 +104,7 @@ func channelsSection() schemaPlan {
 			PRIMARY KEY (tenant_id, name)
 		)`,
 		// How often a subscribed team's walk over one message was ended by its
-		// time limit. Mirrors postgres migration 0209.
+		// time limit. Mirrors postgres migration 0210.
 		`CREATE TABLE IF NOT EXISTS team_walk_limit_hits (
 			tenant_id  TEXT    NOT NULL DEFAULT '',
 			channel    TEXT    NOT NULL,

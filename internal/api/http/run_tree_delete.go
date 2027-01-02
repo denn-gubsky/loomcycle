@@ -38,7 +38,7 @@ const runTreeDerivedFactsBound = 5000
 // runTreeTables are the row counts every answer carries, zero included.
 var runTreeTables = []string{
 	"runs", "events", "sessions", "session_embeddings",
-	"interrupts", "evaluations", "memory_pending", "trace_index",
+	"interrupts", "evaluations", "memory_pending", "review_verdicts", "trace_index",
 }
 
 const runTreeKeptUsageLedger = "kept by design: token_usage and usage_archive are " +
@@ -162,6 +162,7 @@ func (s *Server) deleteRunTree(ctx context.Context, req connector.DeleteRunTreeR
 	res.Counts["interrupts"] = del.Interrupts
 	res.Counts["evaluations"] = del.Evaluations
 	res.Counts["memory_pending"] = del.MemoryPending
+	res.Counts["review_verdicts"] = del.ReviewVerdicts
 	// A deleted chat's inbox goes with it (RFC HE F2): here at once, on any
 	// other replica's disk at its sweeper's next tick (it finds the session
 	// gone).

@@ -136,7 +136,7 @@ func (s *Server) steerRun(ctx context.Context, runID string, m steer.Message) (b
 		return false, err
 	}
 	m.EnqueuedAt = time.Now()
-	delivered, err := s.steerReg.Push(ctx, runID, m)
+	delivered, err := s.steerReg.Push(ctx, runID, sentBy(ctx, m))
 	switch {
 	case errors.Is(err, steer.ErrQueueFull):
 		return false, connector.ErrSteerQueueFull

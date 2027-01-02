@@ -116,6 +116,9 @@ type steerEventPayload struct {
 	KeepN     int    `json:"keep_n,omitempty"`
 	KeepFirst bool   `json:"keep_first,omitempty"`
 	Round     int    `json:"round,omitempty"`
+	// Who sent it. An owner that predates the fields records no author.
+	SentBy       string `json:"sent_by,omitempty"`
+	SentByTenant string `json:"sent_by_tenant,omitempty"`
 	// Content is a turn given as content blocks; without it an untrusted
 	// block steered into a run owned elsewhere would arrive as trusted text.
 	Content []steer.Block `json:"content,omitempty"`
@@ -202,6 +205,8 @@ func (c *SteerCoordinator) PushRemote(ctx context.Context, runID string, m steer
 		KeepN:          m.KeepN,
 		KeepFirst:      m.KeepFirst,
 		Round:          m.Round,
+		SentBy:         m.SentBy,
+		SentByTenant:   m.SentByTenant,
 		Content:        m.Content,
 		SuggestionUsed: m.SuggestionUsed,
 		SkipSuggestion: m.SkipSuggestion,
@@ -257,7 +262,7 @@ func (c *SteerCoordinator) RunSteerSubscriber(ctx context.Context, reg *steer.Re
 		}
 		delivered, found, closed := reg.PushLocal(p.RunID, steer.Message{
 			Text: p.Text, Source: p.Source, Kind: p.Kind, KeepN: p.KeepN, KeepFirst: p.KeepFirst, Round: p.Round, Content: p.Content,
-			SuggestionUsed: p.SuggestionUsed, SkipSuggestion: p.SkipSuggestion,
+			SuggestionUsed: p.SuggestionUsed, SkipSuggestion: p.SkipSuggestion, SentBy: p.SentBy, SentByTenant: p.SentByTenant,
 			// The owner's clock: the loop compares it with when its park began.
 			EnqueuedAt: time.Now(),
 		})

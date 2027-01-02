@@ -188,3 +188,12 @@ def test_team_step_is_decoded():
     assert (got.edge, got.next, got.limit, got.cancelled_run) == ("pushback:rework", "develop", "transition", "r_1")
     assert (got.error, got.started_at, got.ended_at) == ("e", "a", "b")
     assert AgentEvent._from_proto(pb.Event(type="text", text="x")).team_step is None
+
+
+def test_review_verdict_is_decoded():
+    got = AgentEvent._from_proto(
+        pb.Event(type="review_verdict", review_verdict=pb.ReviewVerdict(verdict="sent_back", round=2, at="a"))
+    ).review_verdict
+    assert got is not None
+    assert (got.verdict, got.round, got.at) == ("sent_back", 2, "a")
+    assert AgentEvent._from_proto(pb.Event(type="text", text="x")).review_verdict is None

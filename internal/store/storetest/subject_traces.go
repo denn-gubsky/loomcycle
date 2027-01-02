@@ -156,7 +156,37 @@ func testSubjectTracesClear(t *testing.T, s store.Store) {
 			t.Fatal(err)
 		}
 	}
+	// A verdict on someone else's run keeps what was ruled, without who.
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	_, bobs := traceRun(t, s, "acme", "bob")
+	for i, who := range [][2]string{{"acme", "alice"}, {"acme", "bob"}, {"globex", "alice"}} {
+		if err := s.RunVerdictPut(ctx, store.RunVerdict{RunID: bobs.ID, Round: i + 1, Verdict: "approved", At: now, RuledByTenant: who[0], RuledBy: who[1]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A run nobody is the user of, and one of another tenant: an erasure in one
+	// tenant writes no row of another.
+	_, nobodys := traceRun(t, s, "acme", "")
+	_, abroad := traceRun(t, s, "globex", "bob")
+	for _, r := range []store.Run{nobodys, abroad} {
+		if err := s.RunVerdictPut(ctx, store.RunVerdict{RunID: r.ID, Round: 1, Verdict: "approved", At: now, RuledByTenant: "acme", RuledBy: "alice"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// One on alice's own run is deleted with that run, so it is not counted.
+	_, own := traceRun(t, s, "acme", "alice")
+	if err := s.RunVerdictPut(ctx, store.RunVerdict{RunID: own.ID, Round: 1, Verdict: "approved", At: now, RuledByTenant: "acme", RuledBy: "alice"}); err != nil {
+		t.Fatal(err)
+	}
 	done := traceErase(t, s, "acme", "alice")
+	verdicts, err := s.RunVerdictsOf(ctx, []string{bobs.ID, nobodys.ID, abroad.ID})
+	if n, a := verdicts[nobodys.ID], verdicts[abroad.ID]; len(n) != 1 || n[0].RuledBy != "" || len(a) != 1 || a[0].RuledBy != "alice" {
+		t.Errorf("verdicts on nobody's run and on another tenant's = %+v, %+v, want the first cleared and the second kept", n, a)
+	}
+	if v := verdicts[bobs.ID]; err != nil || done[store.SubjectTraceReviewVerdicts] != 2 || len(v) != 3 ||
+		v[0].RuledBy != "" || v[0].Verdict != "approved" || v[1].RuledBy != "bob" || v[2].RuledBy != "alice" {
+		t.Errorf("verdicts after the erasure = %+v, %v (cleared %d), want only acme's alice gone", v, err, done[store.SubjectTraceReviewVerdicts])
+	}
 	if done[store.SubjectTraceDefinitionHolders] != 4 || done[store.SubjectTraceChannelPublisher] != 3 {
 		t.Errorf("cleared %v, want 4 holders and 3 publishers", done)
 	}

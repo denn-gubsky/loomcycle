@@ -7,6 +7,7 @@ event: started {"type":"started"}
 event: text {"text":"hello","type":"text"}
 event: usage {"type":"usage","usage":{"input_tokens":3,"output_tokens":2,"provider":"stub","timing":{}}}
 event: awaiting_review {"awaiting_review":{"round":1,"since_turn":0},"type":"awaiting_review"}
+event: review_verdict {"review_verdict":{"at":"<time>","round":1,"verdict":"approved"},"type":"review_verdict"}
 event: done {"stop_reason":"end_turn","type":"done","usage":{"input_tokens":3,"output_tokens":2,"provider":"stub"}}
 stored row: {"agent":"plain","agent_id":"<id:2>","credential_source":"operator","id":"<id:3>","input_tokens":3,"output_tokens":2,"pause_state":"running","provider":"stub","result":{"final_text":"hello"},"run_config":{"agent_version":{"static":true},"iteration_limit":16,"review":true},"session_id":"<id:1>","status":"completed","stop_reason":"end_turn"}
 stored event: user_input [{"content":[{"text":"revise it","type":"trusted-text"}],"role":"user"}]
@@ -16,6 +17,7 @@ stored event: prompt_snapshot {"prompt_snapshot":{"input":[{"text":"revise it","
 stored event: text {"text":"hello","type":"text"}
 stored event: usage {"type":"usage","usage":{"input_tokens":3,"output_tokens":2,"provider":"stub","timing":{}}}
 stored event: awaiting_review {"awaiting_review":{"round":1,"since_turn":0},"type":"awaiting_review"}
+stored event: review_verdict {"review_verdict":{"at":"<time>","round":1,"verdict":"approved"},"type":"review_verdict"}
 stored event: done {"stop_reason":"end_turn","type":"done","usage":{"input_tokens":3,"output_tokens":2,"provider":"stub"}}
 == verdict: POST /v1/runs/<id:3>/review
 status: 200
