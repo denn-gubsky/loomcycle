@@ -54,7 +54,7 @@ const (
 func newSQLRouteFixture(t *testing.T) *sqlRouteFixture {
 	t.Helper()
 	s, st := tokenAuthServer(t, "legacy-secret")
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), StatementTimeoutMS: 5000, MaxRows: 1000})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true, StatementTimeoutMS: 5000, MaxRows: 1000})
 	if err != nil {
 		t.Fatal(err)
 	}

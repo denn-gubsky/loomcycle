@@ -10,7 +10,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	meminject "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -20,12 +20,12 @@ import (
 // with vectors false and a note, nothing is written, and the transport passes
 // the tool's answer through byte for byte.
 func TestGrpcDocument_ClusterWithoutVectorsAnswersVectorsFalseAndWritesNothing(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,12 +90,12 @@ func TestGrpcDocument_ClusterWithoutVectorsAnswersVectorsFalseAndWritesNothing(t
 // RFC HU P6: op=cluster_edit reaches gRPC through the Document RPC, its refusal
 // passed through as the tool's own: a draft that does not exist is named so.
 func TestGrpcDocument_ClusterEditOfAMissingDraftIsRefusedAsTheToolRefusesIt(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}

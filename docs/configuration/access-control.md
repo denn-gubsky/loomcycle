@@ -58,6 +58,19 @@ Every other definition family asks the same of the definition an op names, on ev
 
 A team walk's ops ask the team: TeamDef `run` needs `run team:<name>` (of its `def_id`'s team too, and, with `read`, of the team whose walk a reused `idempotency_key` answers with), `poll` needs `read` and `cancel` needs `cancel` of each walk's team, as do Agent `poll` and `cancel` of a walk and every cancel of a walk from outside a run (`POST /v1/runs/{run_id}/cancel`, the `CancelTurn` RPC, MCP `cancel_run` of `team:<name>`). A token limited to certain agents (`builtin:run-plane`) is denied `run team:*`, so its runs cannot start team walks.
 
+## Showing a colleague's walks
+
+A person reads only the runs they started. `read walk:<label>/<value>` is the one exception: it shows the team walks that carry the label, and the runs in them, as rows without their content (`"content": "withheld"`; no result, spec, draft, error text or held answer). `walk:project/*` covers every value and `walk:*` every labelled walk.
+
+- It holds only by an explicit allow, in every rollout mode (`compat`, `shadow` and `enforce`), and no member baseline has it. The tenant operator already reads its tenant's walks.
+- Each label of a walk is one question. One allow is enough, and a deny on any label refuses.
+- A walk without labels, an ordinary run, another tenant's walk and every action on a run stay closed. An isolated member is never shown a colleague's walk, and a token's agent allowlist still applies.
+- In the selector, `/`, `*`, `?`, `%`, a space and every byte outside printable ASCII in a label value are written `%XX` with upper-case digits (`walk:area/legal%2Feu`). A selector written otherwise would match nothing, so it is refused.
+- It applies to `GET /v1/walks`, `GET /v1/runs?walk_id=`, `GET /v1/runs/{run_id}` and `GET /v1/agents/{agent_id}`, to `GET /v1/walks/stream`, and to their gRPC and MCP twins. A run's own event stream, transcripts and prompts are not opened.
+- An open stream of walks reads the rules again every 30 seconds, so a rule or a group membership taken away ends the view within a minute. If the rules cannot be read, only the caller's own walks are sent until they can be.
+
+An example is in [the teams guide](teams.md#finding-a-projects-walks).
+
 ## Asking what the rules decide
 
 The AuthZEN-shaped questions are open to any principal for ITSELF, and to a tenant operator for any subject of its tenant: `POST /v1/_authz/evaluation` `{subject?:{id}, action:{name}, resource:{type,id?,owner?}, context?:{transport,interactive,agent,depth,source_ip}}` → `{decision, outcome: allow|deny|no_match, reasons, mode}` (`decision` is true only when a rule allowed; a `no_match` in compat or shadow means the scope gate decides), `POST /v1/_authz/evaluations` (a batch with `options.evaluations_semantic` ∈ `execute_all`/`deny_on_first_deny`/`permit_on_first_permit`), `POST /v1/_authz/explain` (every rule of the type and why it did or did not match, the applied bindings, the groups), and `POST /v1/_authz/simulate` (`acls` and `bindings` as a DRAFT merged over the stored state, `requests` evaluated `now` and `with_draft`; nothing is written). A question that names a subject the tenant has no user for is still answered, as for any member, and the decision carries `subject_known: false`.

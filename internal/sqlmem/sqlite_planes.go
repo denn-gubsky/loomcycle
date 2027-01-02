@@ -174,7 +174,7 @@ func (b *sqliteBackend) adoptTables(ctx context.Context, key ScopeKey, tables []
 	// attached to it, and an ATTACH left on a pooled connection would outlive the
 	// move. The agent's pool keeps its own connection to the agent file; WAL lets
 	// both read it, and the drop below waits out (busy_timeout) an agent write.
-	db, err := openScopeDB(docPath)
+	db, err := openScopeDB(docPath, b.cfg.NoFlush)
 	if err != nil {
 		return err
 	}

@@ -19,7 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/skills"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -29,7 +29,7 @@ import (
 // SQLite store, and bearer auth. Returns the test httptest.Server.
 func substrateAdminFixture(t *testing.T) *httptest.Server {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -467,7 +467,7 @@ func TestSubstrateAdmin_ScheduleDef_ListNames(t *testing.T) {
 // which dispatchSubstrate maps to 500 with code=internal.
 func TestSubstrateAdmin_ScheduleDef_NotConfigured(t *testing.T) {
 	// Bare server WITHOUT the SetScheduleDefTool wiring.
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -501,7 +501,7 @@ func TestSubstrateAdmin_ScheduleDef_NotConfigured(t *testing.T) {
 func TestSubstrateAdmin_AgentDef_StampsPrincipalTenant(t *testing.T) {
 	// rowTenant reads the agent_defs row's tenant_id straight from the DB.
 	// AgentDefListByName returns the AgentDefRow (which carries TenantID).
-	rowTenant := func(t *testing.T, st *sqlite.Store, name string) string {
+	rowTenant := func(t *testing.T, st teststore.Store, name string) string {
 		t.Helper()
 		rows, err := st.AgentDefListByName(context.Background(), name)
 		if err != nil {
@@ -530,9 +530,9 @@ func TestSubstrateAdmin_AgentDef_StampsPrincipalTenant(t *testing.T) {
 			t.Fatalf("create %q status = %d, want 200; body=%s", name, resp.StatusCode, raw)
 		}
 	}
-	newSrv := func(t *testing.T, withAuth bool) (*httptest.Server, *sqlite.Store, *config.Config) {
+	newSrv := func(t *testing.T, withAuth bool) (*httptest.Server, teststore.Store, *config.Config) {
 		t.Helper()
-		st, err := sqlite.Open(":memory:")
+		st, err := teststore.Open(t, ":memory:")
 		if err != nil {
 			t.Fatalf("sqlite.Open: %v", err)
 		}
@@ -586,12 +586,12 @@ func TestSubstrateAdmin_AgentDef_StampsPrincipalTenant(t *testing.T) {
 // Connector → dispatchBuiltin → tool path. Document needs SQL Memory.
 func substratePathDocFixture(t *testing.T) *httptest.Server {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}

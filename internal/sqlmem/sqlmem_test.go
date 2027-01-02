@@ -326,7 +326,7 @@ func TestKeyPath_DistinctSanitizedIDsDoNotCollide(t *testing.T) {
 // the same engine as the main store (just a different file).
 func TestOpenScopeDB_UsesSqliteDriver(t *testing.T) {
 	dir := t.TempDir()
-	db, err := openScopeDB(filepath.Join(dir, "x.db"))
+	db, err := openScopeDB(filepath.Join(dir, "x.db"), true)
 	if err != nil {
 		t.Fatalf("openScopeDB: %v", err)
 	}

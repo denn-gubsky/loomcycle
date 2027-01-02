@@ -44,7 +44,7 @@ LB: round-robin or least-connections, any HTTP load balancer. **No sticky sessio
 | **Session-continuation lock** | `pg_try_advisory_lock(hash(session_id))` on a pinned conn, or a renewed row in `cluster_leases` with `cluster.session_lock: lease` ([Session locks](#session-locks)) | **v0.12.5**; leases after **v1.197.0** |
 | **Cross-replica steering + turn cancel** | `loomcycle.steer` / `loomcycle.turncancel` LISTEN/NOTIFY, routed to the replica that owns the run; same ack timeout as cancel | **v0.26.1**; every steering surface since **v1.100.0** |
 | **Token-limit ceilings** | each replica re-reads the `token_limits` rows every minute, so a budget written on one replica (`PUT /v1/_limits`, a gate's new-user budget) is enforced on all | **v1.142.0** |
-| **Token-limit usage** | each replica counts its own calls at once, and every minute raises its counters to the month's total in the shared usage ledger, for the tenants that have a budget; a budget can be passed by what the other replicas spent in about the last minute | **v1.196.0** |
+| **Token-limit usage** | each replica counts its own calls at once, and every minute raises its counters to the month's total of all replicas (the `usage_counters` rows that each ledger insert adds to; every 10 minutes one replica compares them with the ledger), for the tenants that have a budget; a budget can be passed by what the other replicas spent in about the last minute | **v1.196.0** |
 | **Audit trail** | `audit_events`: one hash chain per tenant, appended by every replica through the store under a lock on the chain's head, so replicas never fork a chain (`docs/CONFIGURATION.md`, Audit trail) | **v1.142.0** |
 
 ## What stays per-replica
@@ -157,6 +157,7 @@ Needs `LOOMCYCLE_PG_AUTOMIGRATE` off (the default) on every replica. With it on,
 2. Run `loomcycle migrate up` with the new binary. The replicas keep serving.
 3. Replace the replicas one by one: stop one, start it on the new binary, and wait until its `/readyz` answers 200. A stopped replica parks its runs and another one resumes them.
 4. Change the configuration for the new release's features only when every replica runs it. A replica of the older release does not know the new settings.
+5. Run `loomcycle migrate online` for the work on large tables, such as building an index, when it suits you. The cluster goes on serving; until it is done some listings use slower queries. `loomcycle migrate status` says what is left.
 
 Do not stay between two releases for longer than the replacement takes. CI runs the newest release beside each new build on one database (`TestBoot_MixedVersionsServeOneDatabase`). It checks that the new schema keeps every column and unique key of the older one, and that both can continue the same chats, add to the same memory counter, read one channel in turn, and pause, resume and cancel each other's runs. It does not cover every feature. If that matters to you, use the other way.
 
@@ -171,7 +172,8 @@ Do not stay between two releases for longer than the replacement takes. CI runs 
 2. Stop **every** replica.
 3. Back up the databases, roles and files, as in [BACKUP.md](BACKUP.md#upgrading-and-going-back). Restoring that backup is the only supported way back. A runtime snapshot is not a backup ([why](BACKUP.md#snapshots-are-not-the-backup)), and a paused runtime still accepts writes from people and API clients, so take the backup with the replicas stopped.
 4. With `LOOMCYCLE_PG_AUTOMIGRATE` off (the default), run `loomcycle migrate up` with the new binary.
-5. Start every replica on the new binary.
+   A migration that cannot lock a table within 5 seconds gives way and tries again, for up to 5 minutes, so it does not hold up other programs on the database.
+5. Start every replica on the new binary. Work on large tables, such as building an index, goes on after the start while the cluster serves: one replica does it and logs `postgres: online job started` and `online job done`. With automatic migration off, run `loomcycle migrate online` instead, when it suits you; until then some listings use slower queries. `loomcycle migrate status` says what is left.
 6. Resume. The pause is stored in the database, so the new replicas start paused.
 
    ```bash
@@ -186,7 +188,12 @@ For contributors. An upgrade replaces one replica at a time, so the last release
 2. **To change a key, add the new unique index beside the old one** and keep the old one for a release. The migrations in the table above replaced a key in one step, which is what broke the older binary.
 3. **No work that grows with a large table.** The large tables are `events`, `runs`, `sessions`, `token_usage`, `memory`, `memory_embeddings` and `channel_messages`. A migration may not build an index on one (also not `CONCURRENTLY`, which can wait forever for another replica that waits for the migration lock), rewrite it, scan it under a lock, or change its rows in bulk. Adding a column with a constant default is fine.
 
-`TestMigrations_LargeTablesTakeNoWorkInProportionToTheirSize` enforces rule 3 for every migration after `0200`. `TestBoot_MixedVersionsServeOneDatabase` fails when a migration takes a column or a unique key from the last release, or adds a column it would have to fill (rules 1 and 2). That the new binary also writes the old form is for review. A runner for index builds on a live database is planned (RFC JM, phase 5); until it exists, a change that needs an index on a large table has to wait for it.
+`TestMigrations_LargeTablesTakeNoWorkInProportionToTheirSize` enforces rule 3 for every migration after `0200`. `TestBoot_MixedVersionsServeOneDatabase` fails when a migration takes a column or a unique key from the last release, or adds a column it would have to fill (rules 1 and 2). That the new binary also writes the old form is for review.
+
+An index on a large table, or a change to its rows, is an **online job**: add it to `onlineJobs` in `internal/store/postgres/online_jobs.go`. One process at a time runs the jobs after the boot, outside the migration lock. A failed index build is dropped and built again. Two rules for a job:
+
+- The code must work without its result, with a slower query if need be, until the job is done.
+- A job that changes rows works in small batches, each its own transaction, and can start again from any point.
 
 ### Changing `LOOMCYCLE_SECRET_KEY`
 

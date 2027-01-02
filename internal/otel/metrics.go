@@ -68,6 +68,9 @@ const (
 	LabelBackend  = "backend"
 	LabelPeriod   = "period"
 	LabelPurpose  = "purpose"
+	LabelRoute    = "route"
+	LabelMethod   = "method"
+	LabelCode     = "code"
 )
 
 // Run triggers: the surface a run was started from.
@@ -134,6 +137,8 @@ type instruments struct {
 	modelTTFT               metric.Float64Histogram
 	toolCalls               metric.Int64Counter
 	toolCallDuration        metric.Float64Histogram
+	httpRequests            metric.Int64Counter
+	grpcRequests            metric.Int64Counter
 
 	genAITokenUsage        genaiconv.ClientTokenUsage
 	genAIOperationDuration genaiconv.ClientOperationDuration
@@ -271,6 +276,8 @@ func newInstruments(m, genAI metric.Meter, export bool) (instruments, error) {
 	in.modelTTFT = hist("loomcycle.model.ttft", "s", "Time from a model call's lane admission (else its start) to its first streamed event, by purpose.", ttftBuckets)
 	in.toolCalls = counter("loomcycle.tool.calls", "{call}", "Tool calls by tool (MCP tools by server, client tools as client) and outcome.")
 	in.toolCallDuration = hist("loomcycle.tool.call.duration", "s", "Time a tool call took.", toolCallBuckets)
+	in.httpRequests = counter("loomcycle.http.requests", "{request}", "HTTP requests answered, by route class and status (499: the caller left first).")
+	in.grpcRequests = counter("loomcycle.grpc.requests", "{request}", "gRPC calls answered, by method and status code.")
 	in.tenantExported = counter("loomcycle.tenant_telemetry.exported", "{span}", "Spans a tenant's own collector accepted, by tenant.")
 	in.tenantDropped = counter("loomcycle.tenant_telemetry.dropped", "{span}", "Spans meant for a tenant's own collector that will never reach it (queue full, failed export, rejected), by tenant.")
 	in.tenantExportFailures = counter("loomcycle.tenant_telemetry.export_failures", "{batch}", "Export calls to a tenant's own collector that failed, by tenant.")
@@ -676,6 +683,25 @@ func RecordToolCallMetric(ctx context.Context, tool, outcome string, took time.D
 	t := attribute.String(LabelTool, tool)
 	st.inst.toolCalls.Add(ctx, 1, metric.WithAttributes(t, attribute.String(LabelOutcome, outcome)))
 	st.inst.toolCallDuration.Record(ctx, took.Seconds(), metric.WithAttributes(t))
+}
+
+// --- API requests ---
+
+// RecordHTTPRequest counts one answered HTTP request. route is a class and
+// status one of a closed set (internal/api/reqmetrics), never a caller's own
+// string.
+func RecordHTTPRequest(ctx context.Context, route, status string) {
+	if st := meters.Load(); st != nil {
+		st.inst.httpRequests.Add(ctx, 1, metric.WithAttributes(attribute.String(LabelRoute, route), attribute.String(LabelStatus, status)))
+	}
+}
+
+// RecordGRPCRequest counts one answered gRPC call. method is a registered
+// method's full name: grpc-go refuses any other before an interceptor runs.
+func RecordGRPCRequest(ctx context.Context, method, code string) {
+	if st := meters.Load(); st != nil {
+		st.inst.grpcRequests.Add(ctx, 1, metric.WithAttributes(attribute.String(LabelMethod, method), attribute.String(LabelCode, code)))
+	}
 }
 
 // --- Tenant export ---

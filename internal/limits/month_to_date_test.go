@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // TestMonthToDate_TotalsEachPairsMonthFromARealStore runs MonthToDate over a
@@ -15,7 +15,7 @@ import (
 // start, grouped by tenant AND user. The store answering that query the same
 // way on SQLite and Postgres is the store contract's to pin (UsageRowsWithNoRun).
 func TestMonthToDate_TotalsEachPairsMonthFromARealStore(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

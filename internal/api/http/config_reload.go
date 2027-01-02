@@ -361,8 +361,9 @@ func issuingGateNames(cfg *config.Config) map[string]bool {
 // ReloadConcurrency applies a changed `concurrency` (or `providers.max_concurrent`)
 // section in place (RFC CK): the global semaphore's concurrency + queue-depth caps
 // (SetCaps), the per-user cap (WithPerUserCap), how many runs a user may have
-// waiting (WithQueuedPerUserCap), the per-tenant cap (WithTenantCap) and how many may be parked with their slot lent
-// (WithParkedCap), and the providers' call lanes
+// waiting (WithQueuedPerUserCap), the per-tenant cap (WithTenantCap) and how many may
+// be parked with their slot lent (WithParkedCap), the sub-run cap (SetSubRunCap; a
+// sub-agent that started while there was none goes on uncounted), and the providers' call lanes
 // (providers[*].max_concurrent / lanes / max_models_in_flight). The global queue
 // TIMEOUT stays boot-fixed (it is read unlocked on the wait path); a lane has
 // none. In-flight runs keep their global slot and calls in flight keep their
@@ -375,6 +376,9 @@ func (s *Server) ReloadConcurrency(newCfg *config.Config) {
 		s.sem.WithQueuedPerUserCap(newCfg.Concurrency.MaxQueuedRunsPerUser)
 		s.sem.WithTenantCap(newCfg.Concurrency.MaxConcurrentRunsPerTenant)
 		s.sem.WithParkedCap(newCfg.Concurrency.MaxParkedRuns)
+	}
+	if s.subRuns != nil {
+		s.subRuns.SetSubRunCap(newCfg.Concurrency.MaxConcurrentSubRuns)
 	}
 	s.callSched.Reload(lanegate.SchedulerConfig(newCfg.Providers, newCfg.Models))
 }

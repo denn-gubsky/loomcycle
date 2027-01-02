@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -97,7 +97,7 @@ func TestMemorySQL_ResultBytesAreCapped(t *testing.T) {
 	for _, tier := range []string{"sqlite", "postgres"} {
 		t.Run(tier, func(t *testing.T) {
 			mgr := sqlResultManager(t, tier)
-			s, err := sqlite.Open(":memory:")
+			s, err := teststore.Open(t, ":memory:")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -211,7 +211,7 @@ func TestDocument_ImageOverResultByteCapStillServes(t *testing.T) {
 func sqlResultDocument(t *testing.T, tier string) (*Document, context.Context) {
 	t.Helper()
 	mgr := sqlResultManager(t, tier)
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

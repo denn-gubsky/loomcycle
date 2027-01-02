@@ -12,7 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // endsOnStatusReadStore lets a run finish at the worst moment for a store tail:
@@ -35,7 +35,7 @@ func (s *endsOnStatusReadStore) GetRun(ctx context.Context, runID string) (store
 // tail drains once more before it stops. It used to stop at once, and the
 // run's done never reached the client.
 func TestStreamRunEvents_RelaysTheEventsWrittenJustBeforeTheTerminalStatus(t *testing.T) {
-	base, err := storesqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	base, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

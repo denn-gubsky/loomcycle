@@ -18,7 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -111,7 +111,7 @@ func TestResume_DoesNotRunAgentStartAgain(t *testing.T) {
 	cfg := makeBaseConfig()
 	cfg.Agents = map[string]config.AgentDef{"worker": {Model: "stub-model", Tools: []string{}, SystemPrompt: "work"}}
 	prov := &recordingScriptedProvider{defaultS: endTurn()}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "resume-start.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "resume-start.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

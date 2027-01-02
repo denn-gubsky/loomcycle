@@ -8,7 +8,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // The release rule's token check (RFC GW D35, P9 plan D-P9-1): a live token
@@ -16,7 +16,7 @@ import (
 // principal declared in config ("cfg:<name>", no token definition) is never
 // read as gone.
 func TestWorkspacePrincipalRule_TokenEndReleasesAndAConfigPrincipalDoesNot(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "rule.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "rule.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

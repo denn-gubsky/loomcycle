@@ -2,19 +2,23 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // minimalServerWithSnapshotStore wires a Server with just enough state
@@ -22,7 +26,7 @@ import (
 // resolver, no providers — handlers don't touch those.
 func minimalServerWithSnapshotStore(t *testing.T) (*Server, store.Store, func()) {
 	t.Helper()
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -495,5 +499,61 @@ func TestCreateSnapshot_ChannelConfigCarriedThrough(t *testing.T) {
 	entry := config[0].(map[string]any)
 	if entry["name"] != "_system/heartbeat" {
 		t.Errorf("config[0].name = %v, want _system/heartbeat", entry["name"])
+	}
+}
+
+// blockingSnapshotStore holds the first snapshot write until release closes.
+type blockingSnapshotStore struct {
+	store.Store
+	entered, release chan struct{}
+}
+
+func (b blockingSnapshotStore) SnapshotCreate(ctx context.Context, row store.SnapshotRow) error {
+	select {
+	case b.entered <- struct{}{}:
+		<-b.release
+	default:
+	}
+	return b.Store.SnapshotCreate(ctx, row)
+}
+
+// TestCreateSnapshot_OneAtATime: while one create is being stored, a second is
+// refused on both paths (HTTP and the connector), and accepted afterwards.
+func TestCreateSnapshot_OneAtATime(t *testing.T) {
+	srv, st, cleanup := minimalServerWithSnapshotStore(t)
+	defer cleanup()
+	blocking := blockingSnapshotStore{Store: st, entered: make(chan struct{}, 1), release: make(chan struct{})}
+	srv.store = blocking
+
+	post := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		srv.handleCreateSnapshot(rec, httptest.NewRequest("POST", "/v1/_snapshots", http.NoBody))
+		return rec
+	}
+	// The channel's one slot is filled by the first write; every later write
+	// finds it full and goes straight through.
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- post() }()
+	for len(blocking.entered) == 0 {
+		select {
+		case rec := <-first:
+			t.Fatalf("the first create ended before its write: %d %s", rec.Code, rec.Body.String())
+		case <-time.After(time.Millisecond):
+		}
+	}
+
+	if rec := post(); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "snapshot_in_progress") {
+		t.Errorf("second HTTP create = %d %s, want 409 snapshot_in_progress", rec.Code, rec.Body.String())
+	}
+	if _, err := srv.CreateSnapshot(context.Background(), connector.CreateSnapshotRequest{}); !errors.Is(err, connector.ErrSnapshotInProgress) {
+		t.Errorf("second connector create = %v, want ErrSnapshotInProgress", err)
+	}
+
+	close(blocking.release)
+	if rec := <-first; rec.Code != http.StatusCreated {
+		t.Fatalf("first create = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := post(); rec.Code != http.StatusCreated {
+		t.Errorf("a create after the first = %d %s, want 201", rec.Code, rec.Body.String())
 	}
 }

@@ -514,6 +514,12 @@ func (r *resumeAttempt) decideStart() error {
 	if !isFanout && idle {
 		held := heldReviewFrom(runEvents)
 		switch {
+		case len(runEvents) == 0:
+			// Every run records its input at its start, so its transcript was
+			// lost: a snapshot that could not read it, or a restore that could
+			// not write it. Parked, it would wait with an empty conversation.
+			flag("the run has no transcript in this store, so its conversation cannot be rebuilt; if it came from a snapshot, the restore's warnings say why")
+			return fmt.Errorf("not auto-resumable (no transcript)")
 		case held != nil && !stateful && s.steerReg != nil:
 			resumeHeld = held
 		case len(pollLedger) > 0 && !run.Interactive && parkedForChildren(runEvents):

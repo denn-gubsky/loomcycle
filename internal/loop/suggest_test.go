@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -343,39 +344,38 @@ func TestRun_Suggestion_NotMadeWhenOffOrSkipped(t *testing.T) {
 		{name: "skip_suggestion", skip: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			prov := newSuggestProvider("Run the tests now", false)
-			r := startSuggestRun(t, prov, tc.extra)
-			r.waitPark(t)
-			if tc.skip {
-				<-prov.suggestStarted // the first park's, before the operator asked to skip
-				r.q <- steer.Message{Text: "go on", SkipSuggestion: true}
-				r.waitPark(t)
-			}
-			// The turn after the park proves the park is over: a call it
-			// started has reached the provider by then (stop waits for it).
-			r.q <- steer.Message{Text: "and again"}
-			r.waitPark(t)
-			want := 0
-			if tc.skip {
-				// The first park's and the one after "and again"; never the
-				// skipped one in between.
-				want = 2
-				select {
-				case <-prov.suggestStarted:
-				case <-time.After(3 * time.Second):
-					t.Fatal("no suggestion call at the park after the skipped one")
+			synctest.Test(t, func(t *testing.T) {
+				prov := newSuggestProvider("Run the tests now", false)
+				r := startSuggestRun(t, prov, tc.extra)
+				// At each park, wait until a call it wrongly makes has reached
+				// the provider: the next turn would cancel it unseen.
+				park := func() {
+					r.waitPark(t)
+					synctest.Wait()
 				}
-			}
-			reqs, _ := prov.requests()
-			calls := 0
-			for _, rq := range reqs {
-				if isSuggestionRequest(rq) {
-					calls++
+				park()
+				want := 0
+				if tc.skip {
+					<-prov.suggestStarted // the first park's, before the operator asked to skip
+					r.q <- steer.Message{Text: "go on", SkipSuggestion: true}
+					park()
+					// The first park's and the one after "and again"; never the
+					// skipped one in between.
+					want = 2
 				}
-			}
-			if calls != want {
-				t.Errorf("suggestion calls = %d, want %d", calls, want)
-			}
+				r.q <- steer.Message{Text: "and again"}
+				park()
+				reqs, _ := prov.requests()
+				calls := 0
+				for _, rq := range reqs {
+					if isSuggestionRequest(rq) {
+						calls++
+					}
+				}
+				if calls != want {
+					t.Errorf("suggestion calls = %d, want %d", calls, want)
+				}
+			})
 		})
 	}
 }
@@ -428,21 +428,23 @@ func TestRun_Suggestion_InputMidCallCancelsItAndNothingFollows(t *testing.T) {
 // A compaction while the call is out stops it, and the park does not start
 // another: the conversation it predicted from is gone.
 func TestRun_Suggestion_CompactionStopsTheCallForGood(t *testing.T) {
-	prov := newSuggestProvider("", true)
-	r := startSuggestRun(t, prov, nil)
-	r.waitPark(t)
-	<-prov.suggestStarted
-	r.q <- steer.Message{Kind: steer.KindCompact, Text: "summary"}
-	select {
-	case <-prov.suggestCtxEnded:
-	case <-time.After(3 * time.Second):
-		t.Fatal("the compaction did not stop the suggestion call")
-	}
-	select {
-	case <-prov.suggestStarted:
-		t.Error("the park started another suggestion call after the compaction")
-	case <-time.After(200 * time.Millisecond):
-	}
+	synctest.Test(t, func(t *testing.T) {
+		prov := newSuggestProvider("", true)
+		r := startSuggestRun(t, prov, nil)
+		r.waitPark(t)
+		<-prov.suggestStarted
+		r.q <- steer.Message{Kind: steer.KindCompact, Text: "summary"}
+		select {
+		case <-prov.suggestCtxEnded:
+		case <-time.After(3 * time.Second):
+			t.Fatal("the compaction did not stop the suggestion call")
+		}
+		select {
+		case <-prov.suggestStarted:
+			t.Error("the park started another suggestion call after the compaction")
+		case <-time.After(200 * time.Millisecond):
+		}
+	})
 }
 
 // The call's timeout ends it: the park waits on with nothing shown.

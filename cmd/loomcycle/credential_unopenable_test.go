@@ -10,7 +10,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // sealedUnder stores names in tenant "t" sealed under key byte a, and
@@ -18,7 +18,7 @@ import (
 // key configured at all) — a KEK rotated without _PREVIOUS, or removed.
 func sealedUnder(t *testing.T, a, b byte, names ...string) credentialBinding {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

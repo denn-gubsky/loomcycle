@@ -11,37 +11,10 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
-	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 )
 
 // RFC HU P3 — the gRPC twin of POST /v1/_ontology/placements.
-
-// Who may call it: an admin or a tenant operator, as on HTTP. A member, an isolated user
-// and a token held to certain agents are refused at the scope gate; the connector checks
-// the operator again behind it.
-func TestOntologyPlacementsRPC_IsTheOperators(t *testing.T) {
-	method := grpcMethodPrefix + "OntologyPlacements"
-	if got := requiredScopeForRPC(method); got != auth.ScopeTenant {
-		t.Errorf("required scope = %q, want %q", got, auth.ScopeTenant)
-	}
-	restricted := operatorP
-	restricted.Restrictions = auth.Restrictions{Agents: []string{"judge"}}
-	for what, tc := range map[string]struct {
-		p    auth.Principal
-		want bool
-	}{
-		"an admin":           {adminP, true},
-		"a tenant operator":  {operatorP, true},
-		"a member":           {memberP, false},
-		"an isolated user":   {isolatedP, false},
-		"a restricted token": {restricted, false},
-	} {
-		if err := enforceScope(as(tc.p), method); (err == nil) != tc.want {
-			t.Errorf("%s: enforceScope = %v, want allowed=%v", what, err, tc.want)
-		}
-	}
-}
 
 // The RPC hands the request to the connector and renders every field of the answer; a
 // refusal carries HTTP's code as its ErrorInfo reason, and an internal failure hides

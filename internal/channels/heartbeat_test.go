@@ -8,13 +8,13 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // Heartbeat runner emits the expected count of messages with the
 // fixed-shape payload over a short observation window.
 func TestHeartbeatRunner_EmitsAtCadence(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestHeartbeatRunner_EmitsAtCadence(t *testing.T) {
 
 // Stop is idempotent + drains all goroutines.
 func TestHeartbeatRunner_StopIdempotent(t *testing.T) {
-	s, _ := sqlite.Open(":memory:")
+	s, _ := teststore.Open(t, ":memory:")
 	defer s.Close()
 	pub := &StorePublisher{Store: s}
 	runner := NewHeartbeatRunner(pub, "test", []HeartbeatSpec{
@@ -80,7 +80,7 @@ func TestHeartbeatRunner_StopIdempotent(t *testing.T) {
 // data race on h.cancel. The parent ctx is cancelled on cleanup so a goroutine
 // that outlives a Stop-before-Start still drains.
 func TestHeartbeatRunner_ConcurrentStartStopRaceFree(t *testing.T) {
-	s, _ := sqlite.Open(":memory:")
+	s, _ := teststore.Open(t, ":memory:")
 	defer s.Close()
 	pub := &StorePublisher{Store: s, Bus: NewBus()}
 	h := NewHeartbeatRunner(pub, "v", []HeartbeatSpec{
@@ -103,7 +103,7 @@ func TestHeartbeatRunner_ConcurrentStartStopRaceFree(t *testing.T) {
 // wg.Add raced Stop's wg.Wait — the data race the concurrent test above hit
 // on CI now and then.
 func TestHeartbeatRunner_StartAfterStopStartsNothing(t *testing.T) {
-	s, _ := sqlite.Open(":memory:")
+	s, _ := teststore.Open(t, ":memory:")
 	defer s.Close()
 	pub := &StorePublisher{Store: s, Bus: NewBus()}
 	h := NewHeartbeatRunner(pub, "v", []HeartbeatSpec{
@@ -134,7 +134,7 @@ func TestHeartbeatRunner_StartAfterStopStartsNothing(t *testing.T) {
 // Stop cancels only the second context and wg.Wait blocks on the first batch
 // forever. FAIL-BEFORE: Stop hangs and this times out.
 func TestHeartbeatRunner_DoubleStartNoOp(t *testing.T) {
-	s, _ := sqlite.Open(":memory:")
+	s, _ := teststore.Open(t, ":memory:")
 	defer s.Close()
 	pub := &StorePublisher{Store: s, Bus: NewBus()}
 	h := NewHeartbeatRunner(pub, "v", []HeartbeatSpec{

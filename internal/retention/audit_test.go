@@ -9,7 +9,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auditchain"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // The audit family prunes each chain's old rows behind a signed anchor, and
@@ -17,7 +17,7 @@ import (
 // age, or no key) it removes nothing.
 func TestSweeper_AuditPruneKeepsEveryChainVerifiable(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestSweeper_AuditPruneKeepsEveryChainVerifiable(t *testing.T) {
 func TestSweeper_AuditPruneRefusesATamperedChain(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "test.db")
-	st, err := sqlite.Open(path)
+	st, err := teststore.SQLite(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}

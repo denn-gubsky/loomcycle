@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -74,7 +74,7 @@ func TestRunOnce_AnAdminStartedRunsToolCallsCarryARunID(t *testing.T) {
 			call("tu_child_probe", "Probe", `{}`),
 		},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "inrun.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "inrun.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

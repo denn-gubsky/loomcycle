@@ -369,10 +369,10 @@ func TestEventMarker_KeepsWhatIsNotContent(t *testing.T) {
 }
 
 func TestNoTraceFilter_ReducesTheFinishAndFailsClosed(t *testing.T) {
-	if got := safeStopReason("its parent ended its turn (on_parent_end: cancel)"); got != "other" {
+	if got := store.SafeStopReason("its parent ended its turn (on_parent_end: cancel)"); got != "other" {
 		t.Errorf("a free-text stop reason was kept: %q", got)
 	}
-	if got := safeStopReason("max_iterations"); got != "max_iterations" {
+	if got := store.SafeStopReason("max_iterations"); got != "max_iterations" {
 		t.Errorf("a stop reason from the list was changed: %q", got)
 	}
 	if got := safeErrorText("anthropic 400: " + canary); got != "error class: unclassified" {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -321,115 +322,42 @@ func TestStreamUsage_PopulatesModel(t *testing.T) {
 	}
 }
 
-func TestStreamToolCallAccumulation(t *testing.T) {
-	// First delta carries id + function.name; subsequent deltas dribble out
-	// the JSON arguments piecewise. Verify we accumulate into one tool_call.
-	frames := []string{
-		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"Read","arguments":""}}]}}]}` + "\n\n",
-		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":"}}]}}]}` + "\n\n",
-		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"/tmp/x\"}"}}]}}]}` + "\n\n",
-		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}` + "\n\n",
-		`data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3}}` + "\n\n",
-		"data: [DONE]\n\n",
+func TestStream_ToolCalls(t *testing.T) {
+	delta := func(calls string) string {
+		return `data: {"choices":[{"index":0,"delta":{"tool_calls":[` + calls + `]}}]}` + "\n\n"
 	}
-	srv := fakeStream(t, frames)
-	defer srv.Close()
-
-	d := New("test-key", srv.URL, streamhttp.Options{}, nil)
-	ch, _ := d.Call(context.Background(), providers.Request{Model: "gpt-4o-mini"})
-
-	var toolCall *providers.ToolUse
-	var stop string
-	for ev := range ch {
-		if ev.Type == providers.EventToolCall {
-			toolCall = ev.ToolUse
-		}
-		if ev.Type == providers.EventDone {
-			stop = ev.StopReason
-		}
-	}
-	if toolCall == nil {
-		t.Fatal("no tool_call emitted")
-	}
-	if toolCall.ID != "call_1" || toolCall.Name != "Read" {
-		t.Errorf("tool: %+v", toolCall)
-	}
-	var input struct{ Path string }
-	if err := json.Unmarshal(toolCall.Input, &input); err != nil {
-		t.Fatalf("tool input json: %v (raw %s)", err, string(toolCall.Input))
-	}
-	if input.Path != "/tmp/x" {
-		t.Errorf("tool input path = %q", input.Path)
-	}
-	if stop != "tool_use" {
-		t.Errorf("stop_reason = %q, want tool_use (normalised from 'tool_calls')", stop)
-	}
-}
-
-func TestStreamMultipleToolCalls(t *testing.T) {
-	// Two tool_calls in parallel (index 0 and 1), interleaved deltas.
-	frames := []string{
-		`data: {"choices":[{"index":0,"delta":{"tool_calls":[` +
-			`{"index":0,"id":"call_a","type":"function","function":{"name":"Read","arguments":"{}"}},` +
-			`{"index":1,"id":"call_b","type":"function","function":{"name":"Write","arguments":"{\"x\":1}"}}` +
-			`]}}]}` + "\n\n",
-		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}` + "\n\n",
-		"data: [DONE]\n\n",
-	}
-	srv := fakeStream(t, frames)
-	defer srv.Close()
-	d := New("test-key", srv.URL, streamhttp.Options{}, nil)
-	ch, _ := d.Call(context.Background(), providers.Request{Model: "x"})
-
-	var got []providers.ToolUse
-	for ev := range ch {
-		if ev.Type == providers.EventToolCall {
-			got = append(got, *ev.ToolUse)
-		}
-	}
-	if len(got) != 2 {
-		t.Fatalf("got %d tool_calls, want 2", len(got))
-	}
-	if got[0].ID != "call_a" || got[0].Name != "Read" {
-		t.Errorf("tool 0: %+v", got[0])
-	}
-	if got[1].ID != "call_b" || got[1].Name != "Write" {
-		t.Errorf("tool 1: %+v", got[1])
-	}
-}
-
-// Regression: OpenAI may emit tool_calls at non-contiguous indices (e.g.
-// 0 and 2 with a gap at 1). The accumulator must surface every present
-// index in sorted order, not iterate 0..len(map) and drop anything past
-// len.
-func TestStreamToolCallNonContiguousIndices(t *testing.T) {
-	frames := []string{
-		`data: {"choices":[{"index":0,"delta":{"tool_calls":[` +
-			`{"index":0,"id":"call_a","type":"function","function":{"name":"Read","arguments":"{}"}},` +
-			`{"index":2,"id":"call_c","type":"function","function":{"name":"Write","arguments":"{\"k\":1}"}}` +
-			`]}}]}` + "\n\n",
-		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}` + "\n\n",
-		"data: [DONE]\n\n",
-	}
-	srv := fakeStream(t, frames)
-	defer srv.Close()
-	d := New("test-key", srv.URL, streamhttp.Options{}, nil)
-	ch, _ := d.Call(context.Background(), providers.Request{Model: "x"})
-
-	var got []providers.ToolUse
-	for ev := range ch {
-		if ev.Type == providers.EventToolCall {
-			got = append(got, *ev.ToolUse)
-		}
-	}
-	if len(got) != 2 {
-		t.Fatalf("got %d tool_calls, want 2 (indices 0 and 2 must both be emitted despite the gap)", len(got))
-	}
-	if got[0].ID != "call_a" || got[0].Name != "Read" {
-		t.Errorf("tool 0: %+v", got[0])
-	}
-	if got[1].ID != "call_c" || got[1].Name != "Write" {
-		t.Errorf("tool 1 (was at index 2): %+v", got[1])
+	type calls = []providers.ToolUse
+	for _, c := range []struct {
+		name   string
+		frames []string
+		want   calls
+	}{
+		{"the arguments of one call arrive in pieces", []string{
+			delta(`{"index":0,"id":"call_1","type":"function","function":{"name":"Read","arguments":""}}`),
+			delta(`{"index":0,"function":{"arguments":"{\"path\":"}}`),
+			delta(`{"index":0,"function":{"arguments":"\"/tmp/x\"}"}}`),
+		}, calls{{ID: "call_1", Name: "Read", Input: json.RawMessage(`{"path":"/tmp/x"}`)}}},
+		{"two calls at once", []string{
+			delta(`{"index":0,"id":"call_a","type":"function","function":{"name":"Read","arguments":"{}"}},` +
+				`{"index":1,"id":"call_b","type":"function","function":{"name":"Write","arguments":"{\"x\":1}"}}`),
+		}, calls{{ID: "call_a", Name: "Read", Input: json.RawMessage(`{}`)}, {ID: "call_b", Name: "Write", Input: json.RawMessage(`{"x":1}`)}}},
+		// Counting 0..len would drop the call past a gap.
+		{"the indices have a gap", []string{
+			delta(`{"index":0,"id":"call_a","type":"function","function":{"name":"Read","arguments":"{}"}},` +
+				`{"index":2,"id":"call_c","type":"function","function":{"name":"Write","arguments":"{\"k\":1}"}}`),
+		}, calls{{ID: "call_a", Name: "Read", Input: json.RawMessage(`{}`)}, {ID: "call_c", Name: "Write", Input: json.RawMessage(`{"k":1}`)}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var got calls
+			for _, ev := range eventsOf(t, strings.Join(c.frames, "")+"data: [DONE]\n\n") {
+				if ev.Type == providers.EventToolCall {
+					got = append(got, *ev.ToolUse)
+				}
+			}
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("calls = %+v\nwant    %+v", got, c.want)
+			}
+		})
 	}
 }
 
@@ -497,8 +425,9 @@ func TestCancellationDoesNotLeakGoroutine(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher := w.(http.Flusher)
+		// A newline flushes the text coalescer: each chunk is an event.
 		for i := 0; i < 30; i++ {
-			fmt.Fprint(w, `data: {"choices":[{"index":0,"delta":{"content":"x"}}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"choices":[{"index":0,"delta":{"content":"x\n"}}]}`+"\n\n")
 			flusher.Flush()
 		}
 		<-r.Context().Done()
@@ -507,17 +436,22 @@ func TestCancellationDoesNotLeakGoroutine(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	d := New("test-key", srv.URL, streamhttp.Options{}, nil)
-	_, err := d.Call(ctx, providers.Request{Model: "x"})
+	ch, err := d.Call(ctx, providers.Request{Model: "x"})
 	if err != nil {
 		t.Fatalf("Call: %v", err)
 	}
 
-	time.Sleep(100 * time.Millisecond)
+	// The producer fills the buffer, then stands in the next send.
+	for deadline := time.Now().Add(10 * time.Second); len(ch) < cap(ch); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the buffer holds %d of %d events", len(ch), cap(ch))
+		}
+	}
 	cancel()
-	time.Sleep(300 * time.Millisecond)
-
-	if isStreamEventsRunning(t) {
-		t.Fatal("streamEvents goroutine still alive 300ms after ctx cancel — leaked")
+	for deadline := time.Now().Add(10 * time.Second); isStreamEventsRunning(t); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the streamEvents goroutine outlives its cancelled call")
+		}
 	}
 }
 

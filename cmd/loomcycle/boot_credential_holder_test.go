@@ -12,7 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // WHY: a credential a member wrote as an agent's holder is used only while
@@ -21,7 +21,7 @@ import (
 // passing.
 func TestWireCredentials_TellsTheEngineWhoHoldsAnAgent(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "boot.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "boot.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

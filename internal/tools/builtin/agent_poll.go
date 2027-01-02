@@ -438,7 +438,7 @@ func awaitBackground(ctx context.Context, bg *tools.Background, views []tools.Ch
 	if waitMs > 0 && time.Duration(waitMs)*time.Millisecond < bound {
 		bound = time.Duration(waitMs) * time.Millisecond
 	}
-	defer providers.BeginWait(ctx)()
+	defer beginRunWait(ctx)()
 	timer := time.NewTimer(bound)
 	defer timer.Stop()
 	gate := tools.PauseGateFromContext(ctx)

@@ -3,10 +3,13 @@ package grpc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	googlegrpc "google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -15,316 +18,219 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
 
-// substrateMock is a programmable Connector stub purpose-built
-// for the substrate RPC tests. Embeds mockConnector so the
-// unrelated methods come for free; overrides AgentDef + SkillDef
-// to stage inputs/outputs.
+// substrateMock is a Connector that records the tool call an RPC made and
+// answers it with result and err. It overrides the method of every RPC that
+// takes a SubstrateRequest; the rest come from mockConnector.
 type substrateMock struct {
 	mockConnector
 
-	gotAgentDefInput       json.RawMessage
-	gotSkillDefInput       json.RawMessage
-	gotScheduleDefInput    json.RawMessage
-	gotVolumeDefInput      json.RawMessage
-	gotEgressRouteDefInput json.RawMessage
-	gotTeamDefInput        json.RawMessage
-	gotHookDefInput        json.RawMessage
-	gotPathInput           json.RawMessage
-	gotDocumentInput       json.RawMessage
-	gotHistoryInput        json.RawMessage
-	gotMemoryInput         json.RawMessage
-	gotCredentialDefInput  json.RawMessage
-	gotCredentialDefCtx    context.Context
-	gotCryptoInput         json.RawMessage
+	result connector.ToolResult
+	err    error
 
-	agentDefResult       connector.ToolResult
-	skillDefResult       connector.ToolResult
-	scheduleDefResult    connector.ToolResult
-	volumeDefResult      connector.ToolResult
-	egressRouteDefResult connector.ToolResult
-	teamDefResult        connector.ToolResult
-	hookDefResult        connector.ToolResult
-	pathResult           connector.ToolResult
-	documentResult       connector.ToolResult
-	historyResult        connector.ToolResult
-	memoryResult         connector.ToolResult
-	credentialDefResult  connector.ToolResult
-	cryptoResult         connector.ToolResult
+	tool  string // the connector method called last; "" when none was
+	input json.RawMessage
+	ctx   context.Context
+}
 
-	agentDefErr       error
-	skillDefErr       error
-	scheduleDefErr    error
-	volumeDefErr      error
-	egressRouteDefErr error
-	teamDefErr        error
-	pathErr           error
-	documentErr       error
-	historyErr        error
-	memoryErr         error
-	credentialDefErr  error
-	cryptoErr         error
+func (m *substrateMock) call(ctx context.Context, tool string, in json.RawMessage) (connector.ToolResult, error) {
+	m.tool, m.input, m.ctx = tool, in, ctx
+	return m.result, m.err
+}
+
+func (m *substrateMock) AgentDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "AgentDef", in)
+}
+
+func (m *substrateMock) SkillDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "SkillDef", in)
+}
+
+func (m *substrateMock) MCPServerDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "MCPServerDef", in)
+}
+
+func (m *substrateMock) ScheduleDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "ScheduleDef", in)
+}
+
+func (m *substrateMock) A2AServerCardDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "A2AServerCardDef", in)
+}
+
+func (m *substrateMock) A2AAgentDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "A2AAgentDef", in)
+}
+
+func (m *substrateMock) WebhookDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "WebhookDef", in)
+}
+
+func (m *substrateMock) MemoryBackendDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "MemoryBackendDef", in)
+}
+
+func (m *substrateMock) DocumentSourceDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "DocumentSourceDef", in)
+}
+
+func (m *substrateMock) ClientDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "ClientDef", in)
+}
+
+func (m *substrateMock) OperatorTokenDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "OperatorTokenDef", in)
+}
+
+func (m *substrateMock) GroupDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "GroupDef", in)
+}
+
+func (m *substrateMock) AclDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "AclDef", in)
+}
+
+func (m *substrateMock) AclBinding(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "AclBinding", in)
+}
+
+func (m *substrateMock) Authz(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "Authz", in)
+}
+
+func (m *substrateMock) VolumeDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "VolumeDef", in)
+}
+
+func (m *substrateMock) EgressRouteDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "EgressRouteDef", in)
+}
+
+func (m *substrateMock) DesignSystemDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "DesignSystemDef", in)
+}
+
+func (m *substrateMock) FontDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "FontDef", in)
+}
+
+func (m *substrateMock) OutboundWebhookDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "OutboundWebhookDef", in)
+}
+
+func (m *substrateMock) HookDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "HookDef", in)
+}
+
+func (m *substrateMock) TeamDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "TeamDef", in)
+}
+
+func (m *substrateMock) Path(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "Path", in)
+}
+
+func (m *substrateMock) Document(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "Document", in)
+}
+
+func (m *substrateMock) Evaluation(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "Evaluation", in)
 }
 
 func (m *substrateMock) CredentialDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
-	m.gotCredentialDefInput = in
-	m.gotCredentialDefCtx = ctx
-	return m.credentialDefResult, m.credentialDefErr
+	return m.call(ctx, "CredentialDef", in)
 }
 
-func (m *substrateMock) Crypto(_ context.Context, in json.RawMessage) (connector.ToolResult, error) {
-	m.gotCryptoInput = in
-	return m.cryptoResult, m.cryptoErr
+func (m *substrateMock) Crypto(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "Crypto", in)
 }
 
-func (m *substrateMock) Path(_ context.Context, in json.RawMessage) (connector.ToolResult, error) {
-	m.gotPathInput = in
-	return m.pathResult, m.pathErr
+func (m *substrateMock) History(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "History", in)
 }
 
-func (m *substrateMock) Document(_ context.Context, in json.RawMessage) (connector.ToolResult, error) {
-	m.gotDocumentInput = in
-	return m.documentResult, m.documentErr
+func (m *substrateMock) Memory(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	return m.call(ctx, "Memory", in)
 }
 
-func (m *substrateMock) History(_ context.Context, in json.RawMessage) (connector.ToolResult, error) {
-	m.gotHistoryInput = in
-	return m.historyResult, m.historyErr
-}
-
-func (m *substrateMock) Memory(_ context.Context, in json.RawMessage) (connector.ToolResult, error) {
-	m.gotMemoryInput = in
-	return m.memoryResult, m.memoryErr
-}
-
-func (m *substrateMock) AgentDef(_ context.Context, in json.RawMessage) (connector.ToolResult, error) {
-	m.gotAgentDefInput = in
-	return m.agentDefResult, m.agentDefErr
-}
-
-func (m *substrateMock) SkillDef(_ context.Context, in json.RawMessage) (connector.ToolResult, error) {
-	m.gotSkillDefInput = in
-	return m.skillDefResult, m.skillDefErr
-}
-
-func (m *substrateMock) ScheduleDef(_ context.Context, in json.RawMessage) (connector.ToolResult, error) {
-	m.gotScheduleDefInput = in
-	return m.scheduleDefResult, m.scheduleDefErr
-}
-
-func (m *substrateMock) VolumeDef(_ context.Context, in json.RawMessage) (connector.ToolResult, error) {
-	m.gotVolumeDefInput = in
-	return m.volumeDefResult, m.volumeDefErr
-}
-
-func (m *substrateMock) EgressRouteDef(_ context.Context, in json.RawMessage) (connector.ToolResult, error) {
-	m.gotEgressRouteDefInput = in
-	return m.egressRouteDefResult, m.egressRouteDefErr
-}
-
-func (m *substrateMock) OutboundWebhookDef(context.Context, json.RawMessage) (connector.ToolResult, error) {
-	return connector.ToolResult{}, nil
-}
-
-func (m *substrateMock) TeamDef(_ context.Context, in json.RawMessage) (connector.ToolResult, error) {
-	m.gotTeamDefInput = in
-	return m.teamDefResult, m.teamDefErr
-}
-
-func (m *substrateMock) HookDef(_ context.Context, in json.RawMessage) (connector.ToolResult, error) {
-	m.gotHookDefInput = in
-	return m.hookDefResult, nil
-}
-
-func TestGrpcAgentDef_HappyPath(t *testing.T) {
-	mc := &substrateMock{
-		agentDefResult: connector.ToolResult{
-			Text:    `{"def_id":"def_abc","name":"reviewer","version":1}`,
-			IsError: false,
-		},
+// substrateRPCs are the client's calls that take a SubstrateRequest, by name:
+// read from the client, so an RPC added later is tested without being listed.
+func substrateRPCs(client loomcyclepb.LoomcycleClient) map[string]func(string) (*loomcyclepb.SubstrateResponse, error) {
+	rpcs := map[string]func(string) (*loomcyclepb.SubstrateResponse, error){}
+	v := reflect.ValueOf(client)
+	for i := range v.NumMethod() {
+		call, ok := v.Method(i).Interface().(func(context.Context, *loomcyclepb.SubstrateRequest, ...googlegrpc.CallOption) (*loomcyclepb.SubstrateResponse, error))
+		if !ok {
+			continue
+		}
+		rpcs[v.Type().Method(i).Name] = func(in string) (*loomcyclepb.SubstrateResponse, error) {
+			return call(context.Background(), &loomcyclepb.SubstrateRequest{InputJson: []byte(in)})
+		}
 	}
+	return rpcs
+}
+
+// Every substrate RPC is a pass-through: its own tool gets the caller's bytes,
+// and the caller gets the tool's. The bytes, not an equal document: a field
+// this transport does not know (Memory's observed-time `when`, Crypto's
+// operator-only `tenant`) must reach the tool, which is what lets the
+// gRPC-only Python adapter use a new field with no code of its own.
+//
+// A tool's refusal is an answer with is_error and its error_info, not a status
+// error; a failed call is Internal; input that is missing or not JSON is
+// refused before the tool.
+func TestGrpcSubstrate_EveryRPCPassesItsToolThrough(t *testing.T) {
+	const in = `{"op":"list",  "scope":"user","tenant":"acme","when":{"from":"2023-10-01T00:00:00Z","slack":"3d","missing":"prefer"}}`
+	mc := &substrateMock{}
 	client, cleanup := startTestServerWithConnector(t, mc)
 	defer cleanup()
+	rpcs := substrateRPCs(client)
+	if len(rpcs) < 29 {
+		t.Fatalf("found %d substrate RPCs on the client, want at least 29", len(rpcs))
+	}
+	for name, call := range rpcs {
+		t.Run(name, func(t *testing.T) {
+			const answer = `{"rows":[],  "time_filter":{"mode":"prefer","untimed":3}}`
+			mc.result, mc.tool = connector.ToolResult{Text: answer}, ""
+			resp, err := call(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mc.tool != name || string(mc.input) != in {
+				t.Errorf("reached tool %q with %s; want %s with the caller's bytes", mc.tool, mc.input, name)
+			}
+			if resp.GetIsError() || string(resp.GetOutputJson()) != answer {
+				t.Errorf("answer = %s (is_error %v), want the tool's bytes", resp.GetOutputJson(), resp.GetIsError())
+			}
 
-	resp, err := client.AgentDef(context.Background(), &loomcyclepb.SubstrateRequest{
-		InputJson: []byte(`{"op":"create","name":"reviewer","overlay":{"system_prompt":"hi"}}`),
-	})
-	if err != nil {
-		t.Fatalf("AgentDef: %v", err)
-	}
-	if resp.GetIsError() {
-		t.Errorf("is_error = true, want false")
-	}
-	if string(mc.gotAgentDefInput) == "" {
-		t.Errorf("connector wasn't called with the input")
-	}
-	if string(resp.GetOutputJson()) != `{"def_id":"def_abc","name":"reviewer","version":1}` {
-		t.Errorf("output_json = %s", resp.GetOutputJson())
-	}
-}
+			mc.result = connector.ToolResult{Text: "refused: empty body", IsError: true,
+				ErrorInfo: &tools.ErrorInfo{Category: tools.CategoryValidation, Description: "check the body"}}
+			resp, err = call(in)
+			if err != nil {
+				t.Fatalf("a tool's refusal became a status error: %v", err)
+			}
+			if !resp.GetIsError() || !strings.Contains(string(resp.GetOutputJson()), "refused: empty body") || resp.GetErrorInfo().GetDescription() != "check the body" {
+				t.Errorf("refusal = %+v, want is_error, its text and its error_info", resp)
+			}
 
-func TestGrpcMemory_HappyPath(t *testing.T) {
-	mc := &substrateMock{
-		memoryResult: connector.ToolResult{
-			Text:    `{"scope":"user","key":"tone","value":"concise"}`,
-			IsError: false,
-		},
-	}
-	client, cleanup := startTestServerWithConnector(t, mc)
-	defer cleanup()
+			mc.err = errors.New("the store is down")
+			if _, err := call(in); status.Code(err) != codes.Internal {
+				t.Errorf("a failed call: %v, want Internal", err)
+			}
+			mc.err = nil
 
-	resp, err := client.Memory(context.Background(), &loomcyclepb.SubstrateRequest{
-		InputJson: []byte(`{"op":"get","scope":"user","key":"tone"}`),
-	})
-	if err != nil {
-		t.Fatalf("Memory: %v", err)
-	}
-	if resp.GetIsError() {
-		t.Errorf("is_error = true, want false")
-	}
-	if string(mc.gotMemoryInput) != `{"op":"get","scope":"user","key":"tone"}` {
-		t.Errorf("connector Memory input = %s", mc.gotMemoryInput)
-	}
-	if string(resp.GetOutputJson()) != `{"scope":"user","key":"tone","value":"concise"}` {
-		t.Errorf("output_json = %s", resp.GetOutputJson())
-	}
-}
-
-func TestGrpcSkillDef_HappyPath(t *testing.T) {
-	mc := &substrateMock{
-		skillDefResult: connector.ToolResult{
-			Text:    `{"def_id":"sdf_abc","name":"voice-applier","version":1}`,
-			IsError: false,
-		},
-	}
-	client, cleanup := startTestServerWithConnector(t, mc)
-	defer cleanup()
-
-	resp, err := client.SkillDef(context.Background(), &loomcyclepb.SubstrateRequest{
-		InputJson: []byte(`{"op":"create","name":"voice-applier","overlay":{"body":"VOICE"}}`),
-	})
-	if err != nil {
-		t.Fatalf("SkillDef: %v", err)
-	}
-	if resp.GetIsError() {
-		t.Errorf("is_error = true, want false")
-	}
-	if string(resp.GetOutputJson()) != `{"def_id":"sdf_abc","name":"voice-applier","version":1}` {
-		t.Errorf("output_json = %s", resp.GetOutputJson())
-	}
-}
-
-func TestGrpcScheduleDef_HappyPath(t *testing.T) {
-	mc := &substrateMock{
-		scheduleDefResult: connector.ToolResult{
-			Text:    `{"def_id":"sd_abc","name":"job-search-alice","version":1,"promoted":true}`,
-			IsError: false,
-		},
-	}
-	client, cleanup := startTestServerWithConnector(t, mc)
-	defer cleanup()
-
-	resp, err := client.ScheduleDef(context.Background(), &loomcyclepb.SubstrateRequest{
-		InputJson: []byte(`{"op":"create","name":"job-search-alice","overlay":{"agent":"researcher","schedule":"0 6 * * *","user_id":"alice"}}`),
-	})
-	if err != nil {
-		t.Fatalf("ScheduleDef: %v", err)
-	}
-	if resp.GetIsError() {
-		t.Errorf("is_error = true, want false")
-	}
-	if string(mc.gotScheduleDefInput) == "" {
-		t.Errorf("connector wasn't called with the input")
-	}
-	if string(resp.GetOutputJson()) != `{"def_id":"sd_abc","name":"job-search-alice","version":1,"promoted":true}` {
-		t.Errorf("output_json = %s", resp.GetOutputJson())
-	}
-}
-
-func TestGrpcVolumeDef_HappyPath(t *testing.T) {
-	mc := &substrateMock{
-		volumeDefResult: connector.ToolResult{
-			Text:    `{"name":"repo-a","path":"/pool/_shared/repo-a","mode":"rw"}`,
-			IsError: false,
-		},
-	}
-	client, cleanup := startTestServerWithConnector(t, mc)
-	defer cleanup()
-
-	resp, err := client.VolumeDef(context.Background(), &loomcyclepb.SubstrateRequest{
-		InputJson: []byte(`{"op":"create","name":"repo-a","mode":"rw"}`),
-	})
-	if err != nil {
-		t.Fatalf("VolumeDef: %v", err)
-	}
-	if resp.GetIsError() {
-		t.Errorf("is_error = true, want false")
-	}
-	if string(mc.gotVolumeDefInput) == "" {
-		t.Errorf("connector wasn't called with the input")
-	}
-	if string(resp.GetOutputJson()) != `{"name":"repo-a","path":"/pool/_shared/repo-a","mode":"rw"}` {
-		t.Errorf("output_json = %s", resp.GetOutputJson())
-	}
-}
-
-func TestGrpcTeamDef_HappyPath(t *testing.T) {
-	mc := &substrateMock{
-		teamDefResult: connector.ToolResult{
-			Text:    `{"def_id":"team_abc","name":"triage","version":1}`,
-			IsError: false,
-		},
-	}
-	client, cleanup := startTestServerWithConnector(t, mc)
-	defer cleanup()
-
-	resp, err := client.TeamDef(context.Background(), &loomcyclepb.SubstrateRequest{
-		InputJson: []byte(`{"op":"create","name":"triage","overlay":{"entry":"start","states":[],"transitions":[]}}`),
-	})
-	if err != nil {
-		t.Fatalf("TeamDef: %v", err)
-	}
-	if resp.GetIsError() {
-		t.Errorf("is_error = true, want false")
-	}
-	if string(mc.gotTeamDefInput) == "" {
-		t.Errorf("connector wasn't called with the input")
-	}
-	if string(resp.GetOutputJson()) != `{"def_id":"team_abc","name":"triage","version":1}` {
-		t.Errorf("output_json = %s", resp.GetOutputJson())
-	}
-}
-
-// A HookDef is authored like an AgentDef; an unmapped RPC would fall back to
-// substrate:admin and lock tenants out of the gRPC twin of POST /v1/_hookdef.
-func TestGrpcHookDef_IsGatedLikeAgentDef(t *testing.T) {
-	got, ok := grpcConsumerScopes["HookDef"]
-	if !ok || got != grpcConsumerScopes["AgentDef"] {
-		t.Fatalf("HookDef scope = %q (mapped %v), want AgentDef's %q", got, ok, grpcConsumerScopes["AgentDef"])
-	}
-}
-
-func TestGrpcHookDef_ReachesTheConnectorAndCarriesARefusal(t *testing.T) {
-	mc := &substrateMock{
-		hookDefResult: connector.ToolResult{Text: `create: event is required`, IsError: true},
-	}
-	client, cleanup := startTestServerWithConnector(t, mc)
-	defer cleanup()
-
-	in := `{"op":"create","name":"gate","overlay":{"body":{"kind":"http","url":"https://h.example"}}}`
-	resp, err := client.HookDef(context.Background(), &loomcyclepb.SubstrateRequest{InputJson: []byte(in)})
-	if err != nil {
-		t.Fatalf("HookDef: %v", err)
-	}
-	if string(mc.gotHookDefInput) != in {
-		t.Errorf("connector got %s; want the request's input", mc.gotHookDefInput)
-	}
-	if !resp.GetIsError() {
-		t.Errorf("is_error = false; a tool refusal must reach the caller as is_error")
+			for what, bad := range map[string]string{"no input": "", "not JSON": "not json"} {
+				mc.tool = ""
+				if _, err := call(bad); status.Code(err) != codes.InvalidArgument || mc.tool != "" {
+					t.Errorf("%s: %v, reached tool %q; want InvalidArgument before the tool", what, err, mc.tool)
+				}
+			}
+		})
 	}
 }
 
@@ -402,141 +308,6 @@ func TestSubstrateGRPCCtx_HistoryScopesAdminGatesGlobal(t *testing.T) {
 	}
 }
 
-func TestGrpcPath_HappyPath(t *testing.T) {
-	mc := &substrateMock{
-		pathResult: connector.ToolResult{
-			Text:    `{"kind":"document","resource_ref":{"document_id":"d1"}}`,
-			IsError: false,
-		},
-	}
-	client, cleanup := startTestServerWithConnector(t, mc)
-	defer cleanup()
-
-	resp, err := client.Path(context.Background(), &loomcyclepb.SubstrateRequest{
-		InputJson: []byte(`{"op":"resolve","path":"/docs/launch","scope":"user"}`),
-	})
-	if err != nil {
-		t.Fatalf("Path: %v", err)
-	}
-	if resp.GetIsError() {
-		t.Errorf("is_error = true, want false")
-	}
-	if string(mc.gotPathInput) == "" {
-		t.Errorf("connector wasn't called with the input")
-	}
-	if string(resp.GetOutputJson()) != `{"kind":"document","resource_ref":{"document_id":"d1"}}` {
-		t.Errorf("output_json = %s", resp.GetOutputJson())
-	}
-}
-
-func TestGrpcDocument_HappyPath(t *testing.T) {
-	mc := &substrateMock{
-		documentResult: connector.ToolResult{
-			Text:    `{"document_id":"d1","root_chunk_id":"c0"}`,
-			IsError: false,
-		},
-	}
-	client, cleanup := startTestServerWithConnector(t, mc)
-	defer cleanup()
-
-	resp, err := client.Document(context.Background(), &loomcyclepb.SubstrateRequest{
-		InputJson: []byte(`{"op":"create_document","scope":"user","title":"Launch"}`),
-	})
-	if err != nil {
-		t.Fatalf("Document: %v", err)
-	}
-	if resp.GetIsError() {
-		t.Errorf("is_error = true, want false")
-	}
-	if string(mc.gotDocumentInput) == "" {
-		t.Errorf("connector wasn't called with the input")
-	}
-	if string(resp.GetOutputJson()) != `{"document_id":"d1","root_chunk_id":"c0"}` {
-		t.Errorf("output_json = %s", resp.GetOutputJson())
-	}
-}
-
-func TestGrpcHistory_HappyPath(t *testing.T) {
-	mc := &substrateMock{
-		historyResult: connector.ToolResult{
-			Text:    `{"scope":"tenant","chats":[],"total":0}`,
-			IsError: false,
-		},
-	}
-	client, cleanup := startTestServerWithConnector(t, mc)
-	defer cleanup()
-
-	resp, err := client.History(context.Background(), &loomcyclepb.SubstrateRequest{
-		InputJson: []byte(`{"op":"list","scope":"tenant"}`),
-	})
-	if err != nil {
-		t.Fatalf("History: %v", err)
-	}
-	if resp.GetIsError() {
-		t.Errorf("is_error = true, want false")
-	}
-	if string(mc.gotHistoryInput) == "" {
-		t.Errorf("connector wasn't called with the input")
-	}
-	if string(resp.GetOutputJson()) != `{"scope":"tenant","chats":[],"total":0}` {
-		t.Errorf("output_json = %s", resp.GetOutputJson())
-	}
-}
-
-func TestGrpcSubstrate_PropagatesToolRefusal(t *testing.T) {
-	mc := &substrateMock{
-		skillDefResult: connector.ToolResult{
-			Text:    "skill 'foo' refused: empty body",
-			IsError: true,
-		},
-	}
-	client, cleanup := startTestServerWithConnector(t, mc)
-	defer cleanup()
-
-	resp, err := client.SkillDef(context.Background(), &loomcyclepb.SubstrateRequest{
-		InputJson: []byte(`{"op":"create","name":"foo","overlay":{"body":""}}`),
-	})
-	if err != nil {
-		t.Fatalf("SkillDef: %v", err)
-	}
-	if !resp.GetIsError() {
-		t.Errorf("is_error = false, want true for tool refusal")
-	}
-	if string(resp.GetOutputJson()) == "" {
-		t.Error("expected error text in output_json")
-	}
-}
-
-func TestGrpcSubstrate_RejectsEmptyInput(t *testing.T) {
-	client, cleanup := startTestServerWithConnector(t, &substrateMock{})
-	defer cleanup()
-
-	_, err := client.SkillDef(context.Background(), &loomcyclepb.SubstrateRequest{
-		InputJson: nil,
-	})
-	if err == nil {
-		t.Fatal("expected InvalidArgument; got nil")
-	}
-	if status.Code(err) != codes.InvalidArgument {
-		t.Errorf("status code = %v, want InvalidArgument", status.Code(err))
-	}
-}
-
-func TestGrpcSubstrate_RejectsMalformedJSON(t *testing.T) {
-	client, cleanup := startTestServerWithConnector(t, &substrateMock{})
-	defer cleanup()
-
-	_, err := client.AgentDef(context.Background(), &loomcyclepb.SubstrateRequest{
-		InputJson: []byte(`not json`),
-	})
-	if err == nil {
-		t.Fatal("expected InvalidArgument; got nil")
-	}
-	if status.Code(err) != codes.InvalidArgument {
-		t.Errorf("status code = %v, want InvalidArgument", status.Code(err))
-	}
-}
-
 // realToolConnector is a tiny Connector that dispatches SkillDef
 // to a real in-process *builtin.SkillDef tool. Used by the ctx-
 // synthesis regression test below — substrateMock bypasses the
@@ -587,7 +358,7 @@ func (c *realToolConnector) OutboundWebhookDef(ctx context.Context, in json.RawM
 // succeeds — proving the ctx synthesis actually delivers the
 // "any" scope.
 func TestGrpcSubstrate_OperatorCtxLetsRealToolThrough(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -619,7 +390,7 @@ func TestGrpcSubstrate_OperatorCtxLetsRealToolThrough(t *testing.T) {
 // in-process tool's default-deny scope gate refuses the call and
 // returns is_error=true.
 func TestGrpcSubstrate_ScheduleDefCtxSynthesis(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -652,7 +423,7 @@ func TestGrpcSubstrate_ScheduleDefCtxSynthesis(t *testing.T) {
 // is wired so the in-process scope gate fires if-and-only-if the gRPC handler
 // fails to stamp the "any" volume_def policy.
 func TestGrpcSubstrate_VolumeDefCtxSynthesis(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -688,7 +459,7 @@ func TestGrpcSubstrate_VolumeDefCtxSynthesis(t *testing.T) {
 // with a run on ctx (no agent may write a route), so a gRPC ctx that looked
 // like a run's would make the RPC useless. A route created over gRPC lists.
 func TestGrpcEgressRouteDef_CreatesAndListsOffRun(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -749,73 +520,6 @@ func TestSubstrateGRPCCtx_StampsIsolatedBit(t *testing.T) {
 	}
 }
 
-// The observed-time predicate reaches the Memory tool over gRPC UNCHANGED.
-//
-// There is no proto change for it and there should not be: the Memory RPC carries
-// an opaque input_json straight to the same builtin dispatch HTTP and MCP use, so a
-// typed `when` message would be a third hand-maintained copy of a predicate that
-// decides which rows get DROPPED — the exact shape this subsystem has already
-// shipped two drift bugs from.
-//
-// What that design DOES need is proof the bytes are not filtered, reshaped, or
-// re-encoded on the way through, because "it is a pass-through" is an assumption
-// until something asserts it. This is that assertion, and it is what lets the
-// Python adapter (gRPC-only) inherit the feature with no code of its own.
-func TestGrpcMemory_ObservedTimePredicatePassesThroughVerbatim(t *testing.T) {
-	mc := &substrateMock{
-		memoryResult: connector.ToolResult{
-			Text: `{"memories":[],"time_filter":{"mode":"prefer","slack_seconds":259200,` +
-				`"in_window":0,"out_of_window":0,"untimed":3}}`,
-		},
-	}
-	client, cleanup := startTestServerWithConnector(t, mc)
-	defer cleanup()
-
-	in := `{"op":"recall","scope":"user","query":"which city","when":` +
-		`{"from":"2023-10-01T00:00:00Z","to":"2023-10-04T00:00:00Z","slack":"3d","missing":"prefer"}}`
-	resp, err := client.Memory(context.Background(), &loomcyclepb.SubstrateRequest{
-		InputJson: []byte(in),
-	})
-	if err != nil {
-		t.Fatalf("Memory: %v", err)
-	}
-	if string(mc.gotMemoryInput) != in {
-		t.Errorf("the tool received\n  %s\nwant it byte-identical to what the caller sent:\n  %s",
-			mc.gotMemoryInput, in)
-	}
-	// And the report survives the return trip, which is the half a caller acts on:
-	// in_window 0 with untimed 3 means an UNDATED corpus, not an absent answer.
-	var out struct {
-		TimeFilter *struct {
-			Mode    string `json:"mode"`
-			Untimed int    `json:"untimed"`
-		} `json:"time_filter"`
-	}
-	if err := json.Unmarshal(resp.GetOutputJson(), &out); err != nil {
-		t.Fatalf("output_json is not JSON: %v", err)
-	}
-	if out.TimeFilter == nil || out.TimeFilter.Mode != "prefer" || out.TimeFilter.Untimed != 3 {
-		t.Errorf("time_filter did not survive the response: %s", resp.GetOutputJson())
-	}
-}
-
-// A write dating a row travels the same way.
-func TestGrpcMemory_ObservedAtOnSetPassesThroughVerbatim(t *testing.T) {
-	mc := &substrateMock{memoryResult: connector.ToolResult{Text: `{"ok":true}`}}
-	client, cleanup := startTestServerWithConnector(t, mc)
-	defer cleanup()
-
-	in := `{"op":"set","scope":"user","key":"turn-1","value":"we spoke","observed_at":"2023-10-04T14:00:00Z"}`
-	if _, err := client.Memory(context.Background(), &loomcyclepb.SubstrateRequest{
-		InputJson: []byte(in),
-	}); err != nil {
-		t.Fatalf("Memory: %v", err)
-	}
-	if string(mc.gotMemoryInput) != in {
-		t.Errorf("observed_at did not reach the tool intact:\n  got  %s\n  want %s", mc.gotMemoryInput, in)
-	}
-}
-
 // TestGrpcCredentialDef_ScopeGate: the RFC AR credential RPC is ScopeTenant, but
 // RFC CN admits an isolated substrate:user caller via the self-service carve-out
 // (and only for THIS RPC). A plain (non-isolated) member reaches it on the
@@ -859,7 +563,7 @@ func TestGrpcCredentialDef_IsolatedConfinedToUserScope(t *testing.T) {
 		auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeUser}})
 
 	// Isolated + omitted scope → tool receives scope=user.
-	mc := &substrateMock{credentialDefResult: connector.ToolResult{Text: `{"stored":true}`}}
+	mc := &substrateMock{result: connector.ToolResult{Text: `{"stored":true}`}}
 	srv := &Server{connector: mc}
 	resp, err := srv.CredentialDef(isolated, &loomcyclepb.SubstrateRequest{
 		InputJson: []byte(`{"op":"create","name":"tg","value":"x"}`),
@@ -870,12 +574,12 @@ func TestGrpcCredentialDef_IsolatedConfinedToUserScope(t *testing.T) {
 	if resp.GetIsError() {
 		t.Errorf("isolated omitted: is_error true, want false")
 	}
-	if !strings.Contains(string(mc.gotCredentialDefInput), `"scope":"user"`) {
-		t.Errorf("isolated omitted scope not pinned to user before the tool: %s", mc.gotCredentialDefInput)
+	if !strings.Contains(string(mc.input), `"scope":"user"`) {
+		t.Errorf("isolated omitted scope not pinned to user before the tool: %s", mc.input)
 	}
 
 	// Isolated + scope=tenant → refused (is_error), connector NOT called.
-	mc2 := &substrateMock{credentialDefResult: connector.ToolResult{Text: `{"stored":true}`}}
+	mc2 := &substrateMock{result: connector.ToolResult{Text: `{"stored":true}`}}
 	srv2 := &Server{connector: mc2}
 	resp2, err := srv2.CredentialDef(isolated, &loomcyclepb.SubstrateRequest{
 		InputJson: []byte(`{"op":"create","name":"t","scope":"tenant","value":"x"}`),
@@ -886,12 +590,12 @@ func TestGrpcCredentialDef_IsolatedConfinedToUserScope(t *testing.T) {
 	if !resp2.GetIsError() {
 		t.Errorf("isolated scope=tenant: want is_error=true")
 	}
-	if len(mc2.gotCredentialDefInput) != 0 {
-		t.Errorf("isolated scope=tenant reached the tool: %s", mc2.gotCredentialDefInput)
+	if len(mc2.input) != 0 {
+		t.Errorf("isolated scope=tenant reached the tool: %s", mc2.input)
 	}
 
 	// Tenant principal + scope=tenant → unconstrained (passthrough).
-	mc3 := &substrateMock{credentialDefResult: connector.ToolResult{Text: `{"stored":true}`}}
+	mc3 := &substrateMock{result: connector.ToolResult{Text: `{"stored":true}`}}
 	srv3 := &Server{connector: mc3}
 	tenant := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}})
@@ -900,8 +604,8 @@ func TestGrpcCredentialDef_IsolatedConfinedToUserScope(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("tenant CredentialDef: %v", err)
 	}
-	if !strings.Contains(string(mc3.gotCredentialDefInput), `"scope":"tenant"`) {
-		t.Errorf("tenant principal's scope=tenant was altered: %s", mc3.gotCredentialDefInput)
+	if !strings.Contains(string(mc3.input), `"scope":"tenant"`) {
+		t.Errorf("tenant principal's scope=tenant was altered: %s", mc3.input)
 	}
 }
 
@@ -909,7 +613,7 @@ func TestGrpcCredentialDef_IsolatedConfinedToUserScope(t *testing.T) {
 // does: the tool refuses any call with a run on ctx (RFC HX D3). A definition
 // created over gRPC is the version the tenant then lists.
 func TestGrpcOutboundWebhookDef_CreatesAndListsOffRun(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -945,7 +649,7 @@ func TestGrpcCredentialDef_OAuthStaticClientReachesTheToolWhole(t *testing.T) {
 	in := `{"op":"create","name":"gdocs","usage":"oauth","oauth":{"resource":"https://docsmcp.example/mcp","issuer":"https://accounts.example",` +
 		`"client":{"registration":"static","client_id":"cid.apps.example","client_secret":"csecret-xyz","flow":"code"},` +
 		`"authorize_params":{"access_type":"offline","prompt":"consent"}}}`
-	mc := &substrateMock{credentialDefResult: connector.ToolResult{Text: `{"stored":true}`}}
+	mc := &substrateMock{result: connector.ToolResult{Text: `{"stored":true}`}}
 	srv := &Server{connector: mc}
 	if _, err := srv.CredentialDef(isolated, &loomcyclepb.SubstrateRequest{InputJson: []byte(in)}); err != nil {
 		t.Fatalf("CredentialDef create: %v", err)
@@ -962,27 +666,27 @@ func TestGrpcCredentialDef_OAuthStaticClientReachesTheToolWhole(t *testing.T) {
 			AuthorizeParams map[string]string `json:"authorize_params"`
 		} `json:"oauth"`
 	}
-	if err := json.Unmarshal(mc.gotCredentialDefInput, &got); err != nil {
+	if err := json.Unmarshal(mc.input, &got); err != nil {
 		t.Fatal(err)
 	}
 	c := got.OAuth.Client
 	if got.Scope != "user" || c.Registration != "static" || c.ClientID != "cid.apps.example" || c.ClientSecret != "csecret-xyz" ||
 		c.Flow != "code" || got.OAuth.AuthorizeParams["access_type"] != "offline" || got.OAuth.AuthorizeParams["prompt"] != "consent" {
-		t.Errorf("the tool got %s", mc.gotCredentialDefInput)
+		t.Errorf("the tool got %s", mc.input)
 	}
 
-	mc2 := &substrateMock{credentialDefResult: connector.ToolResult{Text: `{"flow":"code"}`}}
+	mc2 := &substrateMock{result: connector.ToolResult{Text: `{"flow":"code"}`}}
 	srv2 := &Server{connector: mc2}
 	if _, err := srv2.CredentialDef(isolated, &loomcyclepb.SubstrateRequest{
 		InputJson: []byte(`{"op":"oauth_connect_start","name":"gdocs","flow":"code"}`),
 	}); err != nil {
 		t.Fatalf("CredentialDef connect start: %v", err)
 	}
-	p, ok := auth.PrincipalFromContext(mc2.gotCredentialDefCtx)
+	p, ok := auth.PrincipalFromContext(mc2.ctx)
 	if !ok || p.TenantID != "acme" || p.Subject != "alice" {
 		t.Errorf("connect start ctx principal = %+v (%t), want acme/alice", p, ok)
 	}
-	if !strings.Contains(string(mc2.gotCredentialDefInput), `"flow":"code"`) {
-		t.Errorf("flow dropped: %s", mc2.gotCredentialDefInput)
+	if !strings.Contains(string(mc2.input), `"flow":"code"`) {
+		t.Errorf("flow dropped: %s", mc2.input)
 	}
 }

@@ -10,7 +10,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
 
@@ -25,7 +25,7 @@ import (
 // acme session and globex's selection data.
 func globexScoredRun(t *testing.T) (store.Store, string) {
 	t.Helper()
-	s, err := sqlite.Open(filepath.Join(t.TempDir(), "eval.db"))
+	s, err := teststore.Open(t, filepath.Join(t.TempDir(), "eval.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

@@ -23,7 +23,7 @@ import (
 	memory "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/memory/backends/inprocess"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 const evalUser = "alice"
@@ -34,7 +34,7 @@ const evalUser = "alice"
 // supersession assertion downstream depends on it, and settle order comes from
 // FinishRun's wall clock — which the fixture cannot set.
 func TestConsolidationEval_FixtureSettlesInDeclaredOrder(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestConsolidationEval_FixtureSettlesInDeclaredOrder(t *testing.T) {
 // memory_pending or memory_cursors DELETE leaves the queue / watermark behind.
 // Both were verified by making those edits.
 func TestConsolidationEval_TotalUserErasureRemovesEverything(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

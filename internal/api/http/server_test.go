@@ -24,8 +24,8 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 	"github.com/denn-gubsky/loomcycle/internal/webui"
@@ -659,7 +659,7 @@ func TestRunsPersistsToStore(t *testing.T) {
 		{Type: providers.EventText, Text: "hello"},
 		{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{InputTokens: 5, OutputTokens: 1}},
 	}}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -725,7 +725,7 @@ func TestTranscriptEndpointReturnsEvents(t *testing.T) {
 		{Type: providers.EventText, Text: "hi"},
 		{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{InputTokens: 1, OutputTokens: 1}},
 	}}
-	st, _ := storesqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, _ := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	defer st.Close()
 
 	srv := New(cfg, &stubResolver{p: provider}, nil, concurrency.New(4, 4, time.Second), st)
@@ -784,7 +784,7 @@ func TestTranscriptEndpoint404OnUnknownSession(t *testing.T) {
 	cfg := &config.Config{
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 1, MaxQueueDepth: 1},
 	}
-	st, _ := storesqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, _ := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	defer st.Close()
 	srv := New(cfg, &stubResolver{}, nil, concurrency.New(1, 1, time.Second), st)
 	ts := httptest.NewServer(srv.Mux())
@@ -855,7 +855,7 @@ func TestMessagesEndpointReplaysAndContinues(t *testing.T) {
 		return ch, nil
 	}
 
-	st, _ := storesqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, _ := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	defer st.Close()
 
 	srv := New(cfg, &stubResolver{p: provider}, nil, concurrency.New(4, 4, time.Second), st)
@@ -948,7 +948,7 @@ func TestPerSessionLockRejectsConcurrentMessages(t *testing.T) {
 		return ch, nil
 	}
 
-	st, _ := storesqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, _ := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	defer st.Close()
 
 	srv := New(cfg, &stubResolver{p: provider}, nil, concurrency.New(4, 4, time.Second), st)
@@ -1079,7 +1079,7 @@ func TestPerSessionLockDoesNotAffectOtherSessions(t *testing.T) {
 		return ch, nil
 	}
 
-	st, _ := storesqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, _ := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	defer st.Close()
 
 	srv := New(cfg, &stubResolver{p: provider}, nil, concurrency.New(4, 4, time.Second), st)
@@ -1142,7 +1142,7 @@ func TestUnknownSessionIDDoesNotGrowLockTable(t *testing.T) {
 		},
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
-	st, _ := storesqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, _ := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	defer st.Close()
 
 	provider := &stubProvider{events: []providers.Event{
@@ -1222,7 +1222,7 @@ func TestPerSessionLockAppliesToRunsWithSessionID(t *testing.T) {
 		return ch, nil
 	}
 
-	st, _ := storesqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, _ := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	defer st.Close()
 
 	srv := New(cfg, &stubResolver{p: provider}, nil, concurrency.New(4, 4, time.Second), st)
@@ -1661,7 +1661,7 @@ func TestMessagesEndpointReplaysToolCallsCorrectly(t *testing.T) {
 
 	// Wire a real Read-tool-style stub that always succeeds with "TOOL OK".
 	type fakeTool struct{}
-	st, _ := storesqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, _ := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	defer st.Close()
 	srv := New(cfg, &stubResolver{p: provider}, []tools.Tool{&fakeBuiltinTool{}}, concurrency.New(4, 4, time.Second), st)
 	ts := httptest.NewServer(srv.Mux())
@@ -1767,7 +1767,7 @@ func TestMessagesEndpoint404OnUnknownSession(t *testing.T) {
 	cfg := &config.Config{
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 1, MaxQueueDepth: 1},
 	}
-	st, _ := storesqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, _ := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	defer st.Close()
 	srv := New(cfg, &stubResolver{}, nil, concurrency.New(1, 1, time.Second), st)
 	ts := httptest.NewServer(srv.Mux())
@@ -1946,7 +1946,7 @@ func TestRunRequest_UserBearerValidation(t *testing.T) {
 // the substrate get an "unknown agent" 400 on /v1/runs even though
 // `agentDef({op:"list"})` confirms the row exists.
 func TestLookupAgent_FallsThroughToSubstrate(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -2001,7 +2001,7 @@ func TestLookupAgent_FallsThroughToSubstrate(t *testing.T) {
 // AND agent_def_active, dynamic_agents wins (older code path; would
 // only happen during a transition where both paths get used).
 func TestLookupAgent_DynamicAgentsStillWins(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -2060,7 +2060,7 @@ func TestLookupAgent_DynamicAgentsStillWins(t *testing.T) {
 // skills: ["position-relevance-filtering"]) stopped knowing to call
 // mcp__jobs__getAgentContext because its body was replaced by the skill.
 func TestLookupAgent_SystemPromptBaseSetFromSubstrate(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -2113,7 +2113,7 @@ func TestLookupAgent_SystemPromptBaseSetFromSubstrate(t *testing.T) {
 // test fails on the unfixed signature (it wouldn't compile against the
 // old ctx-only lookupAgent, and semantically would resolve "" not T).
 func TestLookupAgent_ResolvesExplicitTenantWithoutPrincipalOnCtx(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -2161,7 +2161,7 @@ func TestLookupAgent_ResolvesExplicitTenantWithoutPrincipalOnCtx(t *testing.T) {
 // — historical dynamic_agents callers didn't declare skills: — but
 // the invariant should hold uniformly across both runtime paths.
 func TestLookupAgent_SystemPromptBaseSetFromDynamic(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

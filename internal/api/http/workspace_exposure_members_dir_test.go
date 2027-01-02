@@ -10,7 +10,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // pendingUsers reads every user with a status the store does not write
@@ -28,7 +28,7 @@ func (p pendingUsers) UserGet(ctx context.Context, tenantID, subject string) (st
 // tenant-mode member may view and act, an isolated user neither unless a
 // rule allows it, and a user of another tenant or a disabled one is no one.
 func TestSurfaceShare_IsolatedUserNeedsExplicitAllow(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "dir.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "dir.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

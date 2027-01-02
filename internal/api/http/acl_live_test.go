@@ -18,7 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -131,7 +131,7 @@ func newACLLiveFixture(t *testing.T, live bool, change func(st store.Store), scr
 		"worker": {Model: "stub-model", Tools: []string{"Change", "Bash", "Agent"}, SystemPrompt: "worker"},
 		"child":  {Model: "stub-model", Tools: []string{"Change", "Bash"}, SystemPrompt: "child"},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "acllive.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "acllive.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

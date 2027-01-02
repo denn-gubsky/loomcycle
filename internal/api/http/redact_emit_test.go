@@ -18,7 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/redact"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -26,7 +26,7 @@ import (
 // makeRecordingEmit closure can persist events. redactor may be nil (disabled).
 func emitFixture(t *testing.T, redactor *redact.Redactor) (*Server, store.Store, string, context.Context, func()) {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -352,7 +352,7 @@ func TestRun_ToolGetsTheSecretItsStoredCallMasks(t *testing.T) {
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 2, MaxQueueDepth: 2},
 		Env:         config.Env{RedactSecrets: true},
 	}
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "redact.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "redact.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

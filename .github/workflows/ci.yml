@@ -785,14 +785,16 @@ jobs:
           SPLIT: ${{ matrix.split }}
         run: |
           flags=(-race '-gcflags=modernc.org/...=-race=false' '-gcflags=gopkg.in/yaml.v3=-race=false')
-          run=()
           if [ -n "$SPLIT" ]; then
+            # One package, whose tests mostly wait: several processes share the
+            # runner. One core is left over, as some tests start programs.
             # shellcheck disable=SC2086 # one package in a split shard
-            run=(-run "$(scripts/ci/split-tests.sh $PKGS "$SPLIT" "${flags[@]}")")
+            scripts/ci/test-procs.sh "$(($(nproc) > 2 ? $(nproc) - 1 : 1))" $PKGS "$SPLIT" "${flags[@]}"
+            exit
           fi
           # in-modules.sh runs each package from its own module's directory.
           # shellcheck disable=SC2086 # PKGS is a space-separated list
-          scripts/ci/in-modules.sh go test "${flags[@]}" -timeout 3600s "${run[@]}" -- $PKGS
+          scripts/ci/in-modules.sh go test "${flags[@]}" -timeout 3600s -- $PKGS
 
       # The importers of a changed package, on a pull request: the same tests,
       # without the race detector (see Select packages).
@@ -803,13 +805,13 @@ jobs:
           PKGS: ${{ steps.sel.outputs.plain }}
           SPLIT: ${{ matrix.split }}
         run: |
-          run=()
           if [ -n "$SPLIT" ]; then
             # shellcheck disable=SC2086 # one package in a split shard
-            run=(-run "$(scripts/ci/split-tests.sh $PKGS "$SPLIT")")
+            scripts/ci/test-procs.sh "$(($(nproc) > 2 ? $(nproc) - 1 : 1))" $PKGS "$SPLIT"
+            exit
           fi
           # shellcheck disable=SC2086 # PKGS is a space-separated list
-          scripts/ci/in-modules.sh go test -timeout 3600s "${run[@]}" -- $PKGS
+          scripts/ci/in-modules.sh go test -timeout 3600s -- $PKGS
 
 
   go-postgres:

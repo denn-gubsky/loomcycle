@@ -10,7 +10,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // seedDue writes n active schedules, each due a minute ago.
@@ -39,7 +39,7 @@ func seedDue(t *testing.T, st store.Store, n int) {
 // Fails-before: both replicas fire every row (the runs outlast the listing,
 // and next_run_at only moved after a run), so the runner sees 2× the slots.
 func TestScheduler_TwoReplicasFireEachSlotOnce(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

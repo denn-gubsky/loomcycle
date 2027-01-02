@@ -9,7 +9,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
 
@@ -17,7 +17,7 @@ import (
 // call runs as its own tenant (mcpPrincipalCtx), and the tool is the tenant
 // operator's: a member token is not offered it.
 func TestDesignSystemDefTool_ConfinedToTheCallersTenantAndOperators(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

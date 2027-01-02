@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	runcancel "github.com/denn-gubsky/loomcycle/internal/cancel"
+	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/contextplugin"
 	"github.com/denn-gubsky/loomcycle/internal/fence"
@@ -1749,6 +1750,7 @@ func parkForChildren(ctx context.Context, opts *RunOptions, bg *tools.Background
 		emit(providers.Event{Type: providers.EventAwaitingChildren,
 			AwaitingChildren: &providers.AwaitingChildrenEventInfo{ChildRunIDs: ids, SinceTurn: sinceTurn}})
 	}
+	defer concurrency.RunSlotFrom(ctx).LendWhileParked()()
 	defer providers.BeginWait(ctx)()
 	pp := newParkPause(ctx, opts.PauseGate)
 	defer pp.done()
@@ -5831,6 +5833,7 @@ func executePendingTools(
 
 	resCh := make(chan result, len(pending))
 	sem := make(chan struct{}, parallelism)
+	slotCalls := concurrency.RunSlotFrom(ctx).BeginCalls(min(parallelism, len(pending)))
 
 	var wg sync.WaitGroup
 	for i, tu := range pending {
@@ -5861,6 +5864,8 @@ func executePendingTools(
 				}}
 				return
 			}
+			ctx, endSlotCall := slotCalls.Start(ctx)
+			defer endSlotCall()
 			// The call is work for a run on a time budget: a wait beside it
 			// must not stop the clock while it runs. Its own waits, made under
 			// callCtx, do. After the slot, so queueing for one is not work.
@@ -5877,6 +5882,7 @@ func executePendingTools(
 	}
 	safego.Go(ctx, "loop.tool_results_close", func() {
 		wg.Wait()
+		slotCalls.End()
 		close(resCh)
 	})
 

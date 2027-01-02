@@ -17,7 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -45,7 +45,7 @@ func runSpawnChain(t *testing.T, parentAgentID string, content []loop.PromptCont
 			{Type: providers.EventDone, StopReason: "tool_use", Usage: &providers.Usage{InputTokens: 1, OutputTokens: 1}},
 		})
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "chain.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "chain.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

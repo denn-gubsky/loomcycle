@@ -14,7 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -65,7 +65,7 @@ func newVolumeDetachHarness(t *testing.T) (*detachHarness, *volumeWriterProvider
 		Volumes:     map[string]config.Volume{"pool": {Path: root, Mode: "rw", DynamicRoot: true}},
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "detach_volumes.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "detach_volumes.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

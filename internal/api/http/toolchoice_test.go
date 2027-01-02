@@ -14,11 +14,11 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
-func toolChoiceServer(t *testing.T) (*Server, *httptest.Server, *recordingProvider, *storesqlite.Store) {
+func toolChoiceServer(t *testing.T) (*Server, *httptest.Server, *recordingProvider, teststore.Store) {
 	t.Helper()
 	cfg := &config.Config{
 		Defaults: config.Defaults{Provider: "stub", Model: "stub-model"},
@@ -32,7 +32,7 @@ func toolChoiceServer(t *testing.T) (*Server, *httptest.Server, *recordingProvid
 	}
 	cfg.Env.AuthToken = ""
 	prov := &recordingProvider{}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "toolchoice.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "toolchoice.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

@@ -19,7 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // A restore brings budgets and month-to-date usage with it, and they bind at
@@ -146,7 +146,7 @@ func TestRestore_TheRunItResumesIsBoundByTheRestoredBudget(t *testing.T) {
 func TestRestore_ASpentBudgetRefusesANewRunRightAwayAndAfterARestart(t *testing.T) {
 	for _, tc := range restoreOnEveryCallSite {
 		t.Run(tc.name, func(t *testing.T) {
-			src, err := storesqlite.Open(filepath.Join(t.TempDir(), "source.db"))
+			src, err := teststore.Open(t, filepath.Join(t.TempDir(), "source.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -191,7 +191,7 @@ func TestRestore_ASpentBudgetRefusesANewRunRightAwayAndAfterARestart(t *testing.
 // Carried usage is budget state only: the usage report — what an operator
 // bills from — reads the same before and after a restore that carried usage.
 func TestRestore_CarriedUsageIsNotInTheUsageReport(t *testing.T) {
-	src, err := storesqlite.Open(filepath.Join(t.TempDir(), "source.db"))
+	src, err := teststore.Open(t, filepath.Join(t.TempDir(), "source.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

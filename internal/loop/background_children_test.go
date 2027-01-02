@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -182,56 +183,58 @@ func TestRun_ChildrenNoteRidesTheNextCallOnceForSeveral(t *testing.T) {
 // complete: it parks — no model call — until EVERY one has ended, wakes once
 // with a note naming how each ended, and completes after its next turn.
 func TestRun_AwaitingChildrenParksUntilEveryChildEnds(t *testing.T) {
-	prov := &fakeProvider{responses: [][]providers.Event{
-		toolTurn(spawnCall("s1", `{"ids":["r_1","r_2"],"notify":true}`)),
-		endTurn("started them"),
-		endTurn("read them"),
-	}}
-	tool := &spawnTool{}
-	sink := &childEvents{}
-	type out struct {
-		res RunResult
-		err error
-	}
-	done := make(chan out, 1)
-	go func() {
-		res, err := runWithSpawn(context.Background(), prov, tool, 0, sink)
-		done <- out{res, err}
-	}()
-	waitFor(t, func() bool { return len(sink.of(providers.EventAwaitingChildren)) == 1 })
-	parked := sink.of(providers.EventAwaitingChildren)[0].AwaitingChildren
-	if parked == nil || strings.Join(parked.ChildRunIDs, ",") != "r_1,r_2" {
-		t.Fatalf("awaiting_children = %+v, want r_1 and r_2", parked)
-	}
-	tool.finish("r_1")
-	time.Sleep(50 * time.Millisecond)
-	select {
-	case o := <-done:
-		t.Fatalf("the run ended with a child still running: %+v %v", o.res, o.err)
-	default:
-	}
-	prov.mu.Lock()
-	calls := len(prov.calls)
-	prov.mu.Unlock()
-	if calls != 2 {
-		t.Fatalf("%d model calls while parked, want 2 (no call while waiting)", calls)
-	}
-	tool.finish("r_2")
-	o := <-done
-	if o.err != nil || o.res.StopReason != "end_turn" || o.res.FinalText != "read them" {
-		t.Fatalf("run = %+v, %v; want it to complete on the turn after the wake", o.res, o.err)
-	}
-	wake := "Every background child you were waiting for has ended: r_1 (worker): completed; r_2 (worker): completed. Use Agent poll to read their results."
-	if got := lastUserText(prov.calls[2]); got != wake {
-		t.Errorf("wake call ends with %q, want %q", got, wake)
-	}
-	if n := len(sink.of(providers.EventAwaitingChildren)); n != 1 {
-		t.Errorf("parked %d times, want once", n)
-	}
-	// The completion notes of r_1 and r_2 were folded into the wake note.
-	if n := len(sink.of(providers.EventChildrenNote)); n != 1 {
-		t.Errorf("%d notes, want only the wake note", n)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		prov := &fakeProvider{responses: [][]providers.Event{
+			toolTurn(spawnCall("s1", `{"ids":["r_1","r_2"],"notify":true}`)),
+			endTurn("started them"),
+			endTurn("read them"),
+		}}
+		tool := &spawnTool{}
+		sink := &childEvents{}
+		type out struct {
+			res RunResult
+			err error
+		}
+		done := make(chan out, 1)
+		go func() {
+			res, err := runWithSpawn(context.Background(), prov, tool, 0, sink)
+			done <- out{res, err}
+		}()
+		waitFor(t, func() bool { return len(sink.of(providers.EventAwaitingChildren)) == 1 })
+		parked := sink.of(providers.EventAwaitingChildren)[0].AwaitingChildren
+		if parked == nil || strings.Join(parked.ChildRunIDs, ",") != "r_1,r_2" {
+			t.Fatalf("awaiting_children = %+v, want r_1 and r_2", parked)
+		}
+		tool.finish("r_1")
+		time.Sleep(50 * time.Millisecond)
+		select {
+		case o := <-done:
+			t.Fatalf("the run ended with a child still running: %+v %v", o.res, o.err)
+		default:
+		}
+		prov.mu.Lock()
+		calls := len(prov.calls)
+		prov.mu.Unlock()
+		if calls != 2 {
+			t.Fatalf("%d model calls while parked, want 2 (no call while waiting)", calls)
+		}
+		tool.finish("r_2")
+		o := <-done
+		if o.err != nil || o.res.StopReason != "end_turn" || o.res.FinalText != "read them" {
+			t.Fatalf("run = %+v, %v; want it to complete on the turn after the wake", o.res, o.err)
+		}
+		wake := "Every background child you were waiting for has ended: r_1 (worker): completed; r_2 (worker): completed. Use Agent poll to read their results."
+		if got := lastUserText(prov.calls[2]); got != wake {
+			t.Errorf("wake call ends with %q, want %q", got, wake)
+		}
+		if n := len(sink.of(providers.EventAwaitingChildren)); n != 1 {
+			t.Errorf("parked %d times, want once", n)
+		}
+		// The completion notes of r_1 and r_2 were folded into the wake note.
+		if n := len(sink.of(providers.EventChildrenNote)); n != 1 {
+			t.Errorf("%d notes, want only the wake note", n)
+		}
+	})
 }
 
 // Children started with on_parent_end: cancel do not hold the run: it
@@ -447,62 +450,64 @@ func TestRun_AwaitingChildrenKeepsHeartbeating(t *testing.T) {
 // last has ended, with a note naming every child it was waiting for. The
 // note's event names them too, so a later resume does not note them again.
 func TestRun_ResumedIntoAwaitingChildrenWakesOnceWhenTheLastEnds(t *testing.T) {
-	prov := &fakeProvider{responses: [][]providers.Event{endTurn("read them")}}
-	sink := &childEvents{}
-	var bg *tools.Background
-	ready := make(chan struct{})
-	done := make(chan error, 1)
-	go func() {
-		_, err := Run(context.Background(), RunOptions{
-			Provider: prov,
-			Model:    "fake-model",
-			PriorMessages: []providers.Message{
-				{Role: "user", Content: []providers.ContentBlock{{Type: "text", Text: "go"}}},
-				{Role: "assistant", Content: []providers.ContentBlock{{Type: "text", Text: "started them"}}},
-			},
-			RestoreBackground: func(_ context.Context, b *tools.Background) {
-				b.Restore(tools.RestoredChild{ChildSpec: tools.ChildSpec{RunID: "r_1", Agent: "worker", Index: -1, Notify: true},
-					State: tools.ChildCompleted, Result: tools.ChildResult{Output: "out-r_1"}})
-				b.Restore(tools.RestoredChild{ChildSpec: tools.ChildSpec{RunID: "r_2", Agent: "worker", Index: -1, Notify: true},
-					State: tools.ChildRunning})
-				bg = b
-				close(ready)
-			},
-			ResumeAwaitingChildren: true,
-			Resumed:                true,
-			OnEvent:                sink.add,
-		})
-		done <- err
-	}()
-	<-ready
-	waitFor(t, func() bool { return len(sink.of(providers.EventAwaitingChildren)) == 1 })
-	if a := sink.of(providers.EventAwaitingChildren)[0].AwaitingChildren; a == nil || strings.Join(a.ChildRunIDs, ",") != "r_2" {
-		t.Fatalf("awaiting_children = %+v, want only the child still running", a)
-	}
-	time.Sleep(50 * time.Millisecond)
-	prov.mu.Lock()
-	calls := len(prov.calls)
-	prov.mu.Unlock()
-	if calls != 0 {
-		t.Fatalf("%d model calls while waiting, want none", calls)
-	}
-	bg.Finish("r_2", tools.ChildCompleted, tools.ChildResult{Output: "out-r_2"})
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
+	synctest.Test(t, func(t *testing.T) {
+		prov := &fakeProvider{responses: [][]providers.Event{endTurn("read them")}}
+		sink := &childEvents{}
+		var bg *tools.Background
+		ready := make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			_, err := Run(context.Background(), RunOptions{
+				Provider: prov,
+				Model:    "fake-model",
+				PriorMessages: []providers.Message{
+					{Role: "user", Content: []providers.ContentBlock{{Type: "text", Text: "go"}}},
+					{Role: "assistant", Content: []providers.ContentBlock{{Type: "text", Text: "started them"}}},
+				},
+				RestoreBackground: func(_ context.Context, b *tools.Background) {
+					b.Restore(tools.RestoredChild{ChildSpec: tools.ChildSpec{RunID: "r_1", Agent: "worker", Index: -1, Notify: true},
+						State: tools.ChildCompleted, Result: tools.ChildResult{Output: "out-r_1"}})
+					b.Restore(tools.RestoredChild{ChildSpec: tools.ChildSpec{RunID: "r_2", Agent: "worker", Index: -1, Notify: true},
+						State: tools.ChildRunning})
+					bg = b
+					close(ready)
+				},
+				ResumeAwaitingChildren: true,
+				Resumed:                true,
+				OnEvent:                sink.add,
+			})
+			done <- err
+		}()
+		<-ready
+		waitFor(t, func() bool { return len(sink.of(providers.EventAwaitingChildren)) == 1 })
+		if a := sink.of(providers.EventAwaitingChildren)[0].AwaitingChildren; a == nil || strings.Join(a.ChildRunIDs, ",") != "r_2" {
+			t.Fatalf("awaiting_children = %+v, want only the child still running", a)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the resumed run did not wake when its last child ended")
-	}
-	wake := "Every background child you were waiting for has ended: r_1 (worker): completed; r_2 (worker): completed. Use Agent poll to read their results."
-	if len(prov.calls) != 1 || lastUserText(prov.calls[0]) != wake {
-		t.Fatalf("calls = %d, last = %q; want one call ending with %q", len(prov.calls), lastUserText(prov.calls[0]), wake)
-	}
-	notes := sink.of(providers.EventChildrenNote)
-	if len(notes) != 1 || strings.Join(notes[0].ChildrenNote.ChildRunIDs, ",") != "r_1,r_2" {
-		t.Errorf("children_note events = %+v, want one naming r_1 and r_2", notes)
-	}
+		time.Sleep(50 * time.Millisecond)
+		prov.mu.Lock()
+		calls := len(prov.calls)
+		prov.mu.Unlock()
+		if calls != 0 {
+			t.Fatalf("%d model calls while waiting, want none", calls)
+		}
+		bg.Finish("r_2", tools.ChildCompleted, tools.ChildResult{Output: "out-r_2"})
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the resumed run did not wake when its last child ended")
+		}
+		wake := "Every background child you were waiting for has ended: r_1 (worker): completed; r_2 (worker): completed. Use Agent poll to read their results."
+		if len(prov.calls) != 1 || lastUserText(prov.calls[0]) != wake {
+			t.Fatalf("calls = %d, last = %q; want one call ending with %q", len(prov.calls), lastUserText(prov.calls[0]), wake)
+		}
+		notes := sink.of(providers.EventChildrenNote)
+		if len(notes) != 1 || strings.Join(notes[0].ChildrenNote.ChildRunIDs, ",") != "r_1,r_2" {
+			t.Errorf("children_note events = %+v, want one naming r_1 and r_2", notes)
+		}
+	})
 }
 
 // A run resumed into the wait and cancelled there ends cancelled, without a

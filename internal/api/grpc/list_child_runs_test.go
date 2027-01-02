@@ -2,9 +2,7 @@ package grpc
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"testing"
 
 	"google.golang.org/grpc/codes"
@@ -104,36 +102,5 @@ func TestGrpcListChildRuns_RefusesMalformedArguments(t *testing.T) {
 	}
 	if _, err := adapter.ListChildRuns(context.Background(), &loomcyclepb.ListChildRunsRequest{ParentRunId: "r_nope"}); status.Code(err) != codes.NotFound {
 		t.Errorf("unknown run: code=%s, want NotFound", status.Code(err))
-	}
-}
-
-func TestRequiredScopeForRPC_ListChildRunsIsARunsRead(t *testing.T) {
-	if got := requiredScopeForRPC(grpcMethodPrefix + "ListChildRuns"); got != auth.ScopeRunsRead {
-		t.Errorf("ListChildRuns scope = %q, want %q (an unlisted RPC defaults to admin)", got, auth.ScopeRunsRead)
-	}
-}
-
-// The stream's parent_run_id must reach the connector: an unforwarded filter
-// does not error, it streams every run, which looks like a busy parent.
-func TestGrpcStreamUserRunStates_ForwardsTheParentRunFilter(t *testing.T) {
-	mc := &n8nMock{}
-	client, cleanup := startTestServerWithConnector(t, mc)
-	defer cleanup()
-	stream, err := client.StreamUserRunStates(context.Background(), &loomcyclepb.StreamUserRunStatesRequest{
-		UserId: "user-a", ParentRunId: "r_parent_1",
-	})
-	if err != nil {
-		t.Fatalf("StreamUserRunStates: %v", err)
-	}
-	for {
-		if _, err := stream.Recv(); err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			t.Fatalf("Recv: %v", err)
-		}
-	}
-	if mc.lastStreamReq.ParentRunID != "r_parent_1" {
-		t.Errorf("connector received ParentRunID %q, want r_parent_1", mc.lastStreamReq.ParentRunID)
 	}
 }

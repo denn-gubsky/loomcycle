@@ -12,7 +12,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -387,7 +387,7 @@ func (f *fakeEmbedder) Dimension() int   { return len(f.vocab) }
 // the cleanup func (closes the underlying SQLite).
 func vectorMemoryFixture(t *testing.T) (*Memory, *fakeEmbedder, context.Context, func()) {
 	t.Helper()
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -671,7 +671,7 @@ func TestMemoryVector_SearchKeyPrefix(t *testing.T) {
 
 func TestMemoryVector_SearchDimensionMismatch(t *testing.T) {
 	// Two different embedders → two different dims → mismatch.
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

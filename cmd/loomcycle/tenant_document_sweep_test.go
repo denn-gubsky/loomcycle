@@ -6,14 +6,14 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // TestBootSweep_MovesTenantDocumentRowsAnOldReplicaWrote — a row an old-binary
 // replica writes after the migration ran (here: after this store opened) is moved
 // by the next boot's sweep.
 func TestBootSweep_MovesTenantDocumentRowsAnOldReplicaWrote(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

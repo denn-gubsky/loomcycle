@@ -35,6 +35,9 @@ func (b *boot) buildProviders() {
 			"max_queued_runs_per_user", cfg.Concurrency.MaxQueuedRunsPerUser,
 			"global_cap", cfg.Concurrency.MaxConcurrentRuns)
 	}
+	if n := cfg.Concurrency.MaxConcurrentSubRuns; n > 0 {
+		slog.Info("concurrency: sub-run cap enabled", "max_concurrent_sub_runs", n)
+	}
 	if n := cfg.Concurrency.MaxConcurrentRunsPerTenant; n > 0 {
 		slog.Info("concurrency: per-tenant cap enabled", "max_concurrent_runs_per_tenant", n)
 	}

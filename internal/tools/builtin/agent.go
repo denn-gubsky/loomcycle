@@ -1091,8 +1091,8 @@ func (a *AgentTool) executeSpawn(ctx context.Context, in agentInput) (tools.Resu
 		outcome = &tools.ChildOutcome{}
 	}
 	subCtx = tools.WithChildOutcome(subCtx, outcome)
-	endWait := providers.BeginWait(ctx) // the caller's run is parked while its child works
-	defer endWait()                     // every exit, a panic included: a wait left open would stop the budget for good
+	endWait := beginRunWait(ctx) // the caller's run is parked while its child works
+	defer endWait()              // every exit, a panic included: a wait left open would stop the budget for good
 	output, state, runID, timedOut, err := a.runChildBounded(subCtx, in.TimeoutMs, in.Name, in.Prompt, in.DefID)
 	endWait()
 	// A child that ran is described, not raised, whatever its end. One that
@@ -1454,8 +1454,8 @@ func (a *AgentTool) executeParallelSpawn(ctx context.Context, in agentInput) (to
 		}
 	}
 
-	endWait := providers.BeginWait(ctx) // the caller's run is parked while its children work
-	defer endWait()                     // idempotent; closes the wait on every exit
+	endWait := beginRunWait(ctx) // the caller's run is parked while its children work
+	defer endWait()              // idempotent; closes the wait on every exit
 	wg.Wait()
 	endWait()
 	// A row whose entry asked for the object carries it in place of its text

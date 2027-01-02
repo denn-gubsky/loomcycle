@@ -11,7 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -34,7 +34,7 @@ func TestOperatorCtx_GrantsAgentToolsWildcard(t *testing.T) {
 // and an authenticated tenant operator alike — as the operator plane, so its
 // authoring is not narrowed by an agent's policies.
 func TestMCPOperatorCtx_IsNotNarrowedByTheCapabilityCeiling(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -69,7 +69,7 @@ func TestMCPMemberSession_AuthorsDefinitionsButNotAsTheOperator(t *testing.T) {
 		"default volume": {Path: t.TempDir(), Mode: "rw", Default: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			st, err := sqlite.Open(":memory:")
+			st, err := teststore.Open(t, ":memory:")
 			if err != nil {
 				t.Fatalf("sqlite.Open: %v", err)
 			}
@@ -110,7 +110,7 @@ func TestMCPMemberSession_AuthorsDefinitionsButNotAsTheOperator(t *testing.T) {
 // refused, and a volume its own rules do not let it mount is refused; the
 // tenant operator's session writes each of them.
 func TestMCPMemberSession_CannotGrantOperatorGradeCapabilities(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -157,9 +157,9 @@ func TestMCPMemberSession_CannotGrantOperatorGradeCapabilities(t *testing.T) {
 
 // fyFixture is an AgentDef tool over a store with a "work" volume, plus a
 // tenant operator's and a member's MCP session of tenant acme.
-func fyFixture(t *testing.T, memberEff *authz.Effective) (*builtin.AgentDef, *sqlite.Store, context.Context, context.Context) {
+func fyFixture(t *testing.T, memberEff *authz.Effective) (*builtin.AgentDef, teststore.Store, context.Context, context.Context) {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -272,7 +272,7 @@ func TestMCPAgentDefCreate_NamingARemovedItemIsRefused(t *testing.T) {
 // the member's own denies. Without a resolver (no set, no fault) the baseline
 // applies.
 func TestMCPMemberSession_AnUnreadableRuleSetGrantsNothing(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

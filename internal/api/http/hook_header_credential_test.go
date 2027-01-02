@@ -23,7 +23,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -56,7 +56,7 @@ type hookCredEnv struct {
 func newHookCredEnv(t *testing.T) *hookCredEnv {
 	t.Helper()
 	ctx := context.Background()
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "inlinecred.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "inlinecred.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

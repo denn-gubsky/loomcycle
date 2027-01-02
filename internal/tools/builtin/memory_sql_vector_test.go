@@ -10,7 +10,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -98,7 +98,7 @@ func TestMemorySQL_EmbedDirectiveRoundTrip(t *testing.T) {
 	})
 
 	emb := newFakeEmbedder("fake", "fake-1", "apple", "zebra")
-	s, _ := sqlite.Open(":memory:")
+	s, _ := teststore.Open(t, ":memory:")
 	defer s.Close()
 	tool := &Memory{Store: s, SqlMem: mgr, Embedder: emb}
 	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "vec-agent")

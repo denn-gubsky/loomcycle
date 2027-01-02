@@ -15,14 +15,14 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // A run's spec on gRPC GetRun never carries whose access-control rules bound
 // it: the record keeps acl_origin for the server, the wire does not.
 func TestGrpcGetRun_SpecCarriesNoACLOrigin(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "grpc-spec.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "grpc-spec.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

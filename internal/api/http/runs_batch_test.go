@@ -18,7 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -85,7 +85,7 @@ func newBatchTestServer(t *testing.T, p providers.Provider, maxRuns int) *Server
 	}
 	cfg.Env.AuthToken = "" // open mode
 	sem := concurrency.New(maxRuns, maxRuns, 2*time.Second)
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "batch.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "batch.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

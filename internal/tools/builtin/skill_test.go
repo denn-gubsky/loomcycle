@@ -11,7 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/skills"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -308,7 +308,7 @@ func TestSkillTool_ResolvesDBActiveOverStatic(t *testing.T) {
 	})
 	// Store contains a promoted SkillDef row for the same name
 	// with a DIFFERENT body.
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestSkillTool_SubstrateOnlyHintsAtAvailable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := sqlite.Open(":memory:")
+	store, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -410,7 +410,7 @@ func TestSkillTool_UnknownSkillHintIsTenantConfined(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -451,7 +451,7 @@ func TestSkillTool_NoSourcesConfigured(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := sqlite.Open(":memory:")
+	store, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -601,7 +601,7 @@ func TestSkillTool_RetiredActiveSkillDefIsNotServed(t *testing.T) {
 	}{
 		{Name: "with-static", Body: "STATIC BODY"},
 	})
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -684,7 +684,7 @@ func TestSkillTool_EveryListedSkillCanBeInvoked(t *testing.T) {
 		{Name: "static-only", Body: "STATIC ONLY"},
 		{Name: "shared-over-static", Body: "STATIC SHADOWED"},
 	})
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -750,7 +750,7 @@ func TestSkillTool_UnknownSkillHintNamesOnlyLoadableSkills(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

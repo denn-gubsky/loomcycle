@@ -10,7 +10,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -66,7 +66,7 @@ func TestStoredLocalAgentBody_StaleHelpPlaceholderStillResolves(t *testing.T) {
 // register_agent system prompt (on the operator plane too), and a team node's
 // system_prompt and input_template.
 func TestHelpPlaceholder_RefusedOnRegisterAgentAndTeamTemplates(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

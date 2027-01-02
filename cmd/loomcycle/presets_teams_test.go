@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -53,7 +53,7 @@ func TestEmbedded_TeamExamplesTeamsLoadAndAreWrittenAtBoot(t *testing.T) {
 		}
 	}
 
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "teams.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "teams.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

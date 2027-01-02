@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // These boot the real binary (RFC ES F1): a SIGTERM pauses the runs in flight
@@ -277,8 +277,8 @@ func TestBoot_ShutdownPausesRunAndRestartResumesIt(t *testing.T) {
 }
 
 // readRunMaybe is readRun for a diagnostic: an error, not a failure.
-func readRunMaybe(dataDir, agentID string) (store.Run, error) {
-	st, err := storesqlite.Open(filepath.Join(dataDir, "loomcycle.db"))
+func readRunMaybe(t *testing.T, dataDir, agentID string) (store.Run, error) {
+	st, err := teststore.SQLite(t, filepath.Join(dataDir, "loomcycle.db"))
 	if err != nil {
 		return store.Run{}, err
 	}
@@ -288,7 +288,7 @@ func readRunMaybe(dataDir, agentID string) (store.Run, error) {
 
 func readRun(t *testing.T, dataDir, agentID string) store.Run {
 	t.Helper()
-	st, err := storesqlite.Open(filepath.Join(dataDir, "loomcycle.db"))
+	st, err := teststore.SQLite(t, filepath.Join(dataDir, "loomcycle.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -303,7 +303,7 @@ func readRun(t *testing.T, dataDir, agentID string) store.Run {
 // runText is the run's streamed answer text, from its stored events.
 func runText(t *testing.T, dataDir, runID string) string {
 	t.Helper()
-	st, err := storesqlite.Open(filepath.Join(dataDir, "loomcycle.db"))
+	st, err := teststore.SQLite(t, filepath.Join(dataDir, "loomcycle.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -366,7 +366,7 @@ func waitForSleeper(t *testing.T, root string, rb *runningBoot, dataDir, agentID
 			}
 		}
 		if time.Now().After(deadline) {
-			if run, err := readRunMaybe(dataDir, agentID); err == nil {
+			if run, err := readRunMaybe(t, dataDir, agentID); err == nil {
 				t.Logf("the run: status=%s error=%q answer=%q", run.Status, run.ErrorMsg, runText(t, dataDir, run.ID))
 			}
 			var files []string

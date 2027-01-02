@@ -1,11 +1,6 @@
 package config
 
-import (
-	"os"
-	"path/filepath"
-	"strings"
-	"testing"
-)
+import "testing"
 
 // The decision block and the memory reranker each had a cap of their own on
 // calls in flight (max_concurrent, default 4). Both are gone: every model call
@@ -45,13 +40,7 @@ func TestLoad_ARemovedConcurrencyKeyFailsNamingItsReplacement(t *testing.T) {
 		{"reranker, decision kind", "\nmemory:\n  reranker:\n    kind: decision\n    model: decide\n    max_concurrent: 2\n", wantRerankerRemoved},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := Load(writeCfg(t, decisionCfg(c.body)))
-			if err == nil {
-				t.Fatal("the config loaded: the removed key was accepted or silently dropped")
-			}
-			if !strings.Contains(err.Error(), c.want) {
-				t.Errorf("error does not name the replacement:\n got: %v\nwant: %s", err, c.want)
-			}
+			refuseYAML(t, decisionCfg(c.body), c.want)
 		})
 	}
 }
@@ -89,13 +78,7 @@ func TestLoadLayers_ARemovedConcurrencyKeyFailsInAnyLayer(t *testing.T) {
 	base := decisionCfg("")
 	cleanDecision := "\ndecision:\n  default: decide\n  models: [decide]\n  timeout_ms: 20000\n"
 	cleanReranker := "\nmemory:\n  reranker:\n    provider: ollama-local\n    model: qwen3.6:latest\n    timeout_ms: 20000\n"
-	file := func(body string) Layer {
-		p := filepath.Join(t.TempDir(), "layer.yaml")
-		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return Layer{Name: p}
-	}
+	file := func(body string) Layer { return Layer{Name: writeCfg(t, body)} }
 	mem := func(name, body string) Layer { return Layer{Name: name, Data: []byte(body)} }
 	for _, c := range []struct {
 		name   string
@@ -111,12 +94,7 @@ func TestLoadLayers_ARemovedConcurrencyKeyFailsInAnyLayer(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := LoadLayers(c.layers...)
-			if err == nil {
-				t.Fatal("the layered config loaded: the removed key was accepted or silently dropped")
-			}
-			if !strings.Contains(err.Error(), c.want) {
-				t.Errorf("error does not name the replacement:\n got: %v\nwant: %s", err, c.want)
-			}
+			wantError(t, err, c.want)
 		})
 	}
 	// Control: the same layers without the key load, so the failures above are
@@ -129,8 +107,7 @@ func TestLoadLayers_ARemovedConcurrencyKeyFailsInAnyLayer(t *testing.T) {
 // TestLoad_TheReplacementLoads — what the two messages point to is a config
 // that loads: the caps, per kind, on the provider.
 func TestLoad_TheReplacementLoads(t *testing.T) {
-	cfg, err := Load(writeCfg(t, `
-defaults: { provider: anthropic, model: claude-sonnet-4-6 }
+	cfg := mustLoadYAML(t, yamlDefaults+`
 providers:
   ollama-local:
     driver: ollama
@@ -146,10 +123,7 @@ memory:
   reranker:
     provider: ollama-local
     model: qwen3.6:latest
-`))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
+`)
 	lanes := cfg.Providers["ollama-local"].EffectiveLanes()
 	if lanes[ModelKindChat].MaxConcurrent != 2 || lanes[ModelKindDecision].MaxConcurrent != 2 {
 		t.Errorf("lanes = %+v, want chat and decision capped at 2", lanes)

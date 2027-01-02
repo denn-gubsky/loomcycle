@@ -21,6 +21,9 @@ type answer struct {
 	exit   int32
 	class  string
 	detail string
+	// partial is what a command that was ended had printed. It is not sent:
+	// commandInQuota puts its end in the detail.
+	partial []byte
 }
 
 func refuse(class, format string, args ...any) answer {
@@ -170,6 +173,13 @@ func (w *worker) run(ctx context.Context, start *workspacepb.OpStart, input []by
 	// the app address (api.go), read from ctx where the link's flag is
 	// passed on.
 	ctx = withAPI(ctx, start.GetApi())
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done, a := w.takePlace(id, start.GetOp(), cancel)
+	if a.class != "" {
+		return a
+	}
+	defer done()
 	switch start.GetOp() {
 	case workspace.OpOpen:
 		return hidePaths(w.open(id, dir, start.GetArgs()), false, dir, w.opt.Root)
@@ -209,20 +219,13 @@ func (w *worker) run(ctx context.Context, start *workspacepb.OpStart, input []by
 			return refuse(workspace.ClassFailed, "removing the workspace's checkpoints: %v", err)
 		}
 		w.dropQuota(id)
+		_ = w.unpark(id)
 		return answer{}
 	case workspace.OpPark:
-		// A durable workspace no run holds (RFC GW P12 plan §3.3): what runs
-		// in it ends, as at a removal, and the directory stays. The update
-		// address its servers posted to goes with them (servers.Drop).
 		if _, _, a := w.workspaceDir(id); a.class != "" {
 			return a
 		}
-		w.kernels.Drop(id)
-		w.servers.Drop(id)
-		if err := w.engine.Forget(ctx, id); err != nil {
-			return refuse(workspace.ClassFailed, "ending the workspace's session: %v", err)
-		}
-		return answer{}
+		return w.parkOp(ctx, id)
 	case workspace.OpFork:
 		if bad := w.onRoot(id, start.GetOp()); bad != nil {
 			return *bad
@@ -343,14 +346,19 @@ func (w *worker) open(id, dir string, raw []byte) answer {
 		if !st.IsDir() {
 			return refuse(workspace.ClassFailed, "the workspace's name is taken by something that is not a directory")
 		}
+		// A parked one takes a place again (the core opens it as it pins
+		// it to a run).
+		if a := w.reopen(id); a.class != "" {
+			return a
+		}
 		return w.recordQuota(id, in.DiskQuotaBytes)
 	}
-	held, err := w.held()
-	if err != nil {
-		return refuse(workspace.ClassFailed, "listing the workspaces: %v", err)
+	quota := in.DiskQuotaBytes
+	if quota == 0 {
+		quota = workspace.DefaultDiskQuotaBytes
 	}
-	if len(held) >= w.opt.Capacity {
-		return refuse(workspace.ClassAtCapacity, "this worker holds %d workspaces, its capacity", len(held))
+	if a := w.atCapacity(quota); a.class != "" {
+		return a
 	}
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return refuse(workspace.ClassFailed, "making the workspace: %v", err)
@@ -372,12 +380,8 @@ func (w *worker) openRoot(id, name string) answer {
 		if st, err := os.Lstat(filepath.Join(w.opt.Root, id)); err == nil && st.IsDir() {
 			return refuse(workspace.ClassExists, "the workspace already has a directory of its own")
 		}
-		held, err := w.held()
-		if err != nil {
-			return refuse(workspace.ClassFailed, "listing the workspaces: %v", err)
-		}
-		if len(held) >= w.opt.Capacity {
-			return refuse(workspace.ClassAtCapacity, "this worker holds %d workspaces, its capacity", len(held))
+		if a := w.atCapacity(0); a.class != "" {
+			return a
 		}
 	}
 	return w.bindRoot(id, name)
