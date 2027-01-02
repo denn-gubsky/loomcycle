@@ -87,8 +87,7 @@ func Run(t *testing.T, factory Factory) {
 		{"GetRunEventsSince", testGetRunEventsSince},
 		{"GetLastEventOfTypesBefore", testGetLastEventOfTypesBefore},
 		// RFC CD Part C — the memory/document change-data-capture feed
-		// (append / tenant-scoped since-cursor / prune). sqlite always;
-		// Postgres when a DSN is set.
+		// (append / tenant-scoped since-cursor / prune).
 		{"MemoryChangesFeed", testMemoryChangesFeed},
 		{"MemoryListReturnsTemporalColumns", testMemoryListReturnsTemporalColumns},
 		{"MemoryGetReturnsTemporalColumns", testMemoryGetReturnsTemporalColumns},
