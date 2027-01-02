@@ -73,6 +73,58 @@ func TestSanitizeAnthropicToolSchema_FlattensInlineUnion(t *testing.T) {
 	}
 }
 
+// One object has to stand for every variant of a union: it offers each variant's
+// discriminator value, and requires only what all of them require. For allOf,
+// where every part applies at once, all the requirements stay.
+func TestSanitizeAnthropicToolSchema_FlatSchemaAdmitsEveryVariant(t *testing.T) {
+	for _, c := range []struct{ name, in, want string }{
+		// The first variant's value was the only one kept once, which told the
+		// model that the other variants do not exist.
+		{"a discriminator with const",
+			`{"anyOf":[
+			  {"type":"object","properties":{"kind":{"type":"string","const":"create"},"name":{"type":"string"}},"required":["kind","name"]},
+			  {"type":"object","properties":{"kind":{"type":"string","const":"delete"},"id":{"type":"string"}},"required":["kind","id"]}]}`,
+			`{"properties":{"id":{"type":"string"},"kind":{"enum":["create","delete"],"type":"string"},"name":{"type":"string"}},"required":["kind"],"type":"object"}`},
+		{"a discriminator with enum, a shared value listed once",
+			`{"oneOf":[
+			  {"type":"object","properties":{"kind":{"type":"string","enum":["create","copy"]}},"required":["kind"]},
+			  {"type":"object","properties":{"kind":{"type":"string","enum":["copy","delete"]}},"required":["kind"]},
+			  {"type":"object","properties":{"kind":{"type":"string","const":"purge"}},"required":["kind"]}]}`,
+			`{"properties":{"kind":{"enum":["create","copy","delete","purge"],"type":"string"}},"required":["kind"],"type":"object"}`},
+		{"a discriminator that is not a string",
+			`{"anyOf":[{"type":"object","properties":{"ok":{"type":"boolean","const":true}}},{"type":"object","properties":{"ok":{"type":"boolean","const":false}}}]}`,
+			`{"properties":{"ok":{"enum":[true,false],"type":"boolean"}},"type":"object"}`},
+		{"a property one variant leaves open is open",
+			`{"anyOf":[{"type":"object","properties":{"kind":{"type":"string","const":"a"}}},{"type":"object","properties":{"kind":{"type":"string"}}},{"type":"object","properties":{"kind":{"type":"string","const":"c"}}}]}`,
+			`{"properties":{"kind":{"type":"string"}},"type":"object"}`},
+		{"a property of two types keeps the first",
+			`{"anyOf":[{"type":"object","properties":{"v":{"type":"string","enum":["a"]}}},{"type":"object","properties":{"v":{"type":"number","enum":[1]}}}]}`,
+			`{"properties":{"v":{"enum":["a"],"type":"string"}},"type":"object"}`},
+		{"what the schema around a union requires stays required",
+			`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"anyOf":[{"properties":{"a":{"type":"string"}},"required":["a"]},{"properties":{"b":{"type":"string"}},"required":["b"]}]}`,
+			`{"properties":{"a":{"type":"string"},"b":{"type":"string"},"id":{"type":"string"}},"required":["id"],"type":"object"}`},
+		{"a variant of the surrounding type is used though one of another type comes first",
+			`{"type":"object","oneOf":[{"type":"array","items":{"type":"string"}},{"type":"object","properties":{"f":{"type":"string"}},"required":["f"]}]}`,
+			`{"properties":{"f":{"type":"string"}},"required":["f"],"type":"object"}`},
+		{"a variant whose $ref leads nowhere requires nothing",
+			`{"anyOf":[{"type":"object","properties":{"a":{"type":"string"}},"required":["a"]},{"$ref":"#/$defs/Missing"}]}`,
+			`{"properties":{"a":{"type":"string"}},"type":"object"}`},
+		// The definition still serves the other $refs to it.
+		{"the definitions of the variants stay as they were",
+			`{"anyOf":[{"$ref":"#/$defs/A"},{"$ref":"#/$defs/B"}],"$defs":{"A":{"type":"object","properties":{"k":{"const":"a"}}},"B":{"type":"object","properties":{"k":{"const":"b"}}}}}`,
+			`{"$defs":{"A":{"properties":{"k":{"const":"a"}},"type":"object"},"B":{"properties":{"k":{"const":"b"}},"type":"object"}},"properties":{"k":{"enum":["a","b"]}},"type":"object"}`},
+		{"allOf requires what each part requires, and keeps the first of two declarations",
+			`{"type":"object","allOf":[{"properties":{"k":{"type":"string","enum":["a"]}},"required":["k"]},{"properties":{"k":{"type":"string","enum":["a","b"]},"n":{"type":"number"}},"required":["n"]}]}`,
+			`{"properties":{"k":{"enum":["a"],"type":"string"},"n":{"type":"number"}},"required":["k","n"],"type":"object"}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := string(sanitizeAnthropicToolSchema(json.RawMessage(c.in))); got != c.want {
+				t.Errorf("got  %s\nwant %s", got, c.want)
+			}
+		})
+	}
+}
+
 // Only a combinator at the top level is refused. Everything else passes byte for
 // byte: rewriting more would break tools that work.
 func TestSanitizeAnthropicToolSchema_AcceptedSchemasAreUntouched(t *testing.T) {

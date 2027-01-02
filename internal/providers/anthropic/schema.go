@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/providers/schemaunion"
 )
 
 // Anthropic's Messages API rejects a tool whose input_schema carries a
@@ -21,9 +22,10 @@ import (
 // additionalProperties are all accepted.
 //
 // So this sanitizer is deliberately minimal and SURGICAL: it flattens
-// ONLY a top-level combinator into a single object schema (merging the
-// variants' properties + required, resolving $ref variants against the
-// schema's own $defs/definitions), and returns every schema WITHOUT a
+// ONLY a top-level combinator into a single object schema (a union's
+// variants through schemaunion.Fold, allOf's parts by joining properties +
+// required, $ref variants resolved against the schema's own
+// $defs/definitions), and returns every schema WITHOUT a
 // top-level combinator byte-for-byte unchanged. Currently-working tools
 // are untouched; nested unions Anthropic already accepts are preserved.
 //
@@ -32,8 +34,7 @@ import (
 // defense) so the SAME union-rooted tool produces the same flattened
 // shape on both providers — least-surprising, and already validated in
 // production on the Gemini path for the union-rooted jobs-search-agent
-// tools. (Kept self-contained rather than extracting a shared helper, to
-// avoid refactoring the working Gemini driver on a behaviour change.)
+// tools. What a union needs beyond that merge is shared: schemaunion.Fold.
 
 // sanitizeAnthropicTools returns a copy of the tool list with each
 // input_schema sanitized. The input slice + its ToolSpecs are not
@@ -76,8 +77,15 @@ func sanitizeAnthropicToolSchema(raw json.RawMessage) json.RawMessage {
 	}
 
 	defs := collectAnthropicDefs(root)
-	for _, v := range variants {
-		mergeAnthropicSchemaInto(root, resolveAnthropicVariant(v, defs))
+	parts := make([]map[string]any, len(variants))
+	for i, v := range variants {
+		parts[i] = resolveAnthropicVariant(v, defs)
+	}
+	if combinator != "allOf" {
+		parts = []map[string]any{schemaunion.Fold(root, parts, mergeAnthropicSchemaInto, anthropicTypesConflict)}
+	}
+	for _, part := range parts {
+		mergeAnthropicSchemaInto(root, part)
 	}
 	delete(root, combinator)
 	// A union-rooted schema declares no top-level type; the flattened
@@ -110,7 +118,7 @@ func collectAnthropicDefs(root map[string]any) map[string]any {
 
 // resolveAnthropicVariant returns the variant's object schema, inlining a
 // single `$ref` against defs. A dangling ref or a non-object variant
-// yields nil (merged as a no-op).
+// yields nil (merged as a no-op; in a union, a variant that requires nothing).
 func resolveAnthropicVariant(v any, defs map[string]any) map[string]any {
 	m, ok := v.(map[string]any)
 	if !ok {
@@ -126,7 +134,8 @@ func resolveAnthropicVariant(v any, defs map[string]any) map[string]any {
 }
 
 // mergeAnthropicSchemaInto folds src into dst: existing dst keys win for
-// scalars; `properties` maps merge key-by-key; `required` slices union.
+// scalars; `properties` maps merge key-by-key; `required` slices union. That is
+// the meaning of allOf; the variants of a union go through schemaunion.Fold first.
 // On a type conflict (dst object vs src array), src's structural fields
 // (properties/items/required) are dropped — folding them across a type
 // boundary produces a malformed schema. Mirrors mergeGeminiSchemaInto.
@@ -134,12 +143,7 @@ func mergeAnthropicSchemaInto(dst, src map[string]any) {
 	if src == nil {
 		return
 	}
-	typesConflict := false
-	if dstType, dstHas := dst["type"].(string); dstHas {
-		if srcType, srcHas := src["type"].(string); srcHas {
-			typesConflict = dstType != srcType
-		}
-	}
+	typesConflict := anthropicTypesConflict(dst, src)
 	structural := map[string]bool{"properties": true, "items": true, "required": true}
 	for k, v := range src {
 		if typesConflict && structural[k] {
@@ -186,4 +190,12 @@ func mergeAnthropicSchemaInto(dst, src map[string]any) {
 			}
 		}
 	}
+}
+
+// anthropicTypesConflict reports two schemas that each name one type, and not
+// the same one.
+func anthropicTypesConflict(dst, src map[string]any) bool {
+	dstType, dstHas := dst["type"].(string)
+	srcType, srcHas := src["type"].(string)
+	return dstHas && srcHas && dstType != srcType
 }
