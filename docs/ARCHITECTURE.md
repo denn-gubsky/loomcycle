@@ -210,9 +210,9 @@ The race step compiles `modernc.org/...` and `gopkg.in/yaml.v3` without race ins
 
 The store contract's subtests borrow migrated schemas from a small pool and give them back emptied (TRUNCATE plus the rows the migrations seed), and up to six run at once. Migrating a fresh schema for each of about 1,000 subtests had been most of that job's length.
 
-References: `.github/workflows/ci.yml`, `.github/workflows/nightly-report.yml`, `scripts/README.md`, `scripts/ci/`, `internal/store/postgres/schema_pool_test.go`.
-
 **The Go cache holds dependencies only.** The `go-deps` job, off pull requests, compiles the modules we depend on (`scripts/ci/build-deps.sh`) and saves them; every other Go job restores that set and saves nothing. `go test` keeps its results in the same cache, so a job that ran tests must never save it: the nightly run would then report a test as passed without running it. `TestCIGoCache_OnlyGoDepsSavesIt` checks this.
+
+References: `.github/workflows/ci.yml`, `.github/workflows/nightly-report.yml`, `scripts/README.md`, `scripts/ci/`, `internal/store/postgres/schema_pool_test.go`.
 
 ## Request flow (POST /v1/runs)
 
