@@ -942,6 +942,19 @@ on a subscribed source becomes a wave of agent runs. Arrive at it deliberately.
   `ack: after_read` nothing is counted: the message is acknowledged before the
   wave runs.
 
+  ⚠️ **Two consequences to know:**
+
+  - **Messages read together are stopped together.** The count is per message,
+    but the limit ends the whole wave. A message that was read in the same three
+    walks as a stuck one also reaches three: it is acknowledged, and audited as
+    stopped without a result, although nothing was wrong with it. With
+    `per: message` its own runs may have published their results to the sink, each
+    time. With `per: once` it never got a walk of its own. Set
+    `source.batch: 1` if one message must not take others with it.
+  - **Waiting counts.** Time parked (a review nobody answered, for example) or
+    paused (the runtime is paused) is part of the 24 hours. Three such days now
+    acknowledge the message, where before it was run again.
+
   You see it in three places: a warning in the log, an
   [audit record](audit-trail.md) `team_message_stopped` with the team, the
   channel, the message's id and the number of walks (never its content), and an

@@ -1,11 +1,14 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -227,10 +230,22 @@ func TestSweepTeamSubscriptions_AFailedAckIsTriedAgainAtTheNextTimeLimit(t *test
 	f.srv.store = st
 	f.feed("acme")
 	ids := f.waiting()
+	var mu sync.Mutex
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(lockedWriter{&mu, &logs}, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
 	for range maxWalkLimitHits {
 		f.walk(f.timeLimit)
 	}
 	f.wantStillRun("while acks fail", ids)
+	// Logged before the ack, so a crash right after it leaves a trace.
+	mu.Lock()
+	got := logs.String()
+	mu.Unlock()
+	if !strings.Contains(got, "acknowledging a message without a result") || !strings.Contains(got, "message="+ids[0]+" walks=3") {
+		t.Errorf("no log line before the ack of %s:\n%s", ids[0], got)
+	}
 	st.down = false
 	f.walk(f.timeLimit)
 	if got, evs := f.waiting(), f.stopped(); len(got) != 0 || len(evs) != 1 || evs[0].StoppedMessageWalks != 4 {

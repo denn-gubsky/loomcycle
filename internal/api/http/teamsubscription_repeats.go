@@ -106,6 +106,11 @@ func (s *Server) countWalkLimit(walkCtx context.Context, sub teamSubscription, b
 	if done == 0 {
 		return
 	}
+	// Before the ack: a crash between it and the audit records leaves this line.
+	for i, m := range msgs[:done] {
+		slog.WarnContext(ctx, "team-subscriptions: acknowledging a message without a result; its walks kept reaching their time limit",
+			"tenant", sub.TenantID, "team", sub.Name, "channel", sub.Source, "message", m.ID, "walks", counts[i])
+	}
 	last := msgs[done-1]
 	if err := io.Ack(ctx, sub.Source, store.EncodeChannelCursor(last.VisibleAt, last.ID)); err != nil {
 		if errors.Is(err, store.ErrChannelCursorRegression) {
