@@ -38,46 +38,24 @@ func findByRole(t *testing.T, msgs []map[string]json.RawMessage, role string) ma
 	return nil
 }
 
-func TestToolMessage_EmptyResultStillSerializesContent(t *testing.T) {
-	body, err := buildRequestBody(providers.Request{
-		Model: "deepseek-v4-pro",
-		Messages: []providers.Message{{
-			Role: "user",
-			Content: []providers.ContentBlock{
-				// Empty tool output — the F10 trigger (e.g. `mkdir -p`).
-				{Type: "tool_result", ToolUseID: "call_1", Text: ""},
-			},
-		}},
-	})
-	if err != nil {
-		t.Fatalf("buildRequestBody: %v", err)
-	}
-	tool := findByRole(t, decodeWireMessages(t, body), "tool")
-	raw, ok := tool["content"]
-	if !ok {
-		t.Fatalf("role:tool omitted `content` on empty output — DeepSeek 400s. body: %s", body)
-	}
-	if string(raw) != `""` {
-		t.Errorf("content = %s, want \"\"", raw)
-	}
-}
-
-func TestToolMessage_NonEmptyResultRoundTrips(t *testing.T) {
-	body, err := buildRequestBody(providers.Request{
-		Model: "deepseek-v4-pro",
-		Messages: []providers.Message{{
-			Role: "user",
-			Content: []providers.ContentBlock{
-				{Type: "tool_result", ToolUseID: "call_1", Text: "done"},
-			},
-		}},
-	})
-	if err != nil {
-		t.Fatalf("buildRequestBody: %v", err)
-	}
-	tool := findByRole(t, decodeWireMessages(t, body), "tool")
-	if string(tool["content"]) != `"done"` {
-		t.Errorf("content = %s, want \"done\"", tool["content"])
+// An empty result is what a command like `mkdir -p` returns; DeepSeek answers 400
+// to a role:tool message without the field.
+func TestToolMessage_AlwaysCarriesItsContent(t *testing.T) {
+	for _, text := range []string{"", "done"} {
+		body, err := buildRequestBody(providers.Request{
+			Model: "deepseek-v4-pro",
+			Messages: []providers.Message{{
+				Role:    "user",
+				Content: []providers.ContentBlock{{Type: "tool_result", ToolUseID: "call_1", Text: text}},
+			}},
+		})
+		if err != nil {
+			t.Fatalf("buildRequestBody: %v", err)
+		}
+		tool := findByRole(t, decodeWireMessages(t, body), "tool")
+		if got := string(tool["content"]); got != `"`+text+`"` {
+			t.Errorf("content for the result %q = %s; body: %s", text, got, body)
+		}
 	}
 }
 

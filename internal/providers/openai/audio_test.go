@@ -104,12 +104,12 @@ func TestTranscribeAudio_TenantKeyOverridesAndRestrictionRefuses(t *testing.T) {
 // after its header timeout; the audio call must not, and ends only with ctx.
 func TestTranscribeAudio_NoHeaderTimeout(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(300 * time.Millisecond)
+		time.Sleep(60 * time.Millisecond)
 		_, _ = io.WriteString(w, `{"text":"slow"}`)
 	}))
 	defer srv.Close()
 	// The production client: a header timeout well under the server's delay.
-	d := New("", srv.URL, streamhttp.Options{HeaderTimeout: 50 * time.Millisecond}, nil)
+	d := New("", srv.URL, streamhttp.Options{HeaderTimeout: 10 * time.Millisecond}, nil)
 	res, err := d.TranscribeAudio(context.Background(), providers.AudioRequest{Model: "m", File: []byte("x"), Filename: "a.wav"})
 	if err != nil {
 		t.Fatalf("a slow answer was cut off: %v", err)
@@ -118,7 +118,7 @@ func TestTranscribeAudio_NoHeaderTimeout(t *testing.T) {
 		t.Errorf("body = %q", res.Body)
 	}
 	// The chat client keeps its bound.
-	if tr, ok := d.http.Transport.(*http.Transport); !ok || tr.ResponseHeaderTimeout != 50*time.Millisecond {
+	if tr, ok := d.http.Transport.(*http.Transport); !ok || tr.ResponseHeaderTimeout != 10*time.Millisecond {
 		t.Error("the chat client lost its header timeout")
 	}
 }
