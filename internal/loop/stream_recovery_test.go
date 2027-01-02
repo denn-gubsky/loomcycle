@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -84,40 +85,42 @@ func TestStreamRecovery_ABrokenStreamIsRetriedThenFallsBack(t *testing.T) {
 	forEachLoop(t, func(t *testing.T, l recoveryLoop) {
 		for name, serr := range streamFailures() {
 			t.Run(name, func(t *testing.T) {
-				first := &tieredProvider{id: "first"}
-				for range 20 {
-					first.responses = append(first.responses, brokenStream(serr))
-				}
-				second := &tieredProvider{id: "second", responses: [][]providers.Event{l.good}}
-				var cooled, stalled int
-				opts := RunOptions{
-					Provider: first, Model: "m", MaxSameProviderRetries: 2,
-					// One iteration: neither the retries nor the fallback may use it up.
-					MaxIterations:   1,
-					MarkRateLimited: func(string, string, time.Duration) { cooled++ },
-					MarkStalled:     func(string, string, string) { stalled++ },
-					FallbackPolicy:  FallbackPolicy{Enabled: true, MaxAttempts: 3},
-					ReResolve: func(context.Context, string, string, error) (providers.Provider, string, string, error) {
-						return second, "m2", "", nil
-					},
-				}
-				l.set(&opts)
-				res, err, events := runRecording(t, context.Background(), opts)
-				if err != nil {
-					t.Fatalf("run: %v, want the fallback to finish it", err)
-				}
-				if first.calls != 3 || second.calls != 1 {
-					t.Errorf("calls = %d then %d, want 3 (one and two retries) then 1", first.calls, second.calls)
-				}
-				if res.FinalText != "whole" {
-					t.Errorf("final text = %q, want only the whole answer", res.FinalText)
-				}
-				if n := countEvents(events, providers.EventRetry); n != 2 {
-					t.Errorf("retry events = %d, want 2", n)
-				}
-				if cooled != 1 || stalled != 0 {
-					t.Errorf("cooled %d stalled %d, want one cooldown and no stall", cooled, stalled)
-				}
+				synctest.Test(t, func(t *testing.T) {
+					first := &tieredProvider{id: "first"}
+					for range 20 {
+						first.responses = append(first.responses, brokenStream(serr))
+					}
+					second := &tieredProvider{id: "second", responses: [][]providers.Event{l.good}}
+					var cooled, stalled int
+					opts := RunOptions{
+						Provider: first, Model: "m", MaxSameProviderRetries: 2,
+						// One iteration: neither the retries nor the fallback may use it up.
+						MaxIterations:   1,
+						MarkRateLimited: func(string, string, time.Duration) { cooled++ },
+						MarkStalled:     func(string, string, string) { stalled++ },
+						FallbackPolicy:  FallbackPolicy{Enabled: true, MaxAttempts: 3},
+						ReResolve: func(context.Context, string, string, error) (providers.Provider, string, string, error) {
+							return second, "m2", "", nil
+						},
+					}
+					l.set(&opts)
+					res, err, events := runRecording(t, context.Background(), opts)
+					if err != nil {
+						t.Fatalf("run: %v, want the fallback to finish it", err)
+					}
+					if first.calls != 3 || second.calls != 1 {
+						t.Errorf("calls = %d then %d, want 3 (one and two retries) then 1", first.calls, second.calls)
+					}
+					if res.FinalText != "whole" {
+						t.Errorf("final text = %q, want only the whole answer", res.FinalText)
+					}
+					if n := countEvents(events, providers.EventRetry); n != 2 {
+						t.Errorf("retry events = %d, want 2", n)
+					}
+					if cooled != 1 || stalled != 0 {
+						t.Errorf("cooled %d stalled %d, want one cooldown and no stall", cooled, stalled)
+					}
+				})
 			})
 		}
 	})
@@ -126,23 +129,25 @@ func TestStreamRecovery_ABrokenStreamIsRetriedThenFallsBack(t *testing.T) {
 // TestStreamRecovery_AnAcceptedTurnGivesTheRetriesBack: the count is of
 // consecutive failures, so it starts over once a turn is accepted.
 func TestStreamRecovery_AnAcceptedTurnGivesTheRetriesBack(t *testing.T) {
-	cut := brokenStream(providers.NewStreamTruncated("first", "cut"))
-	prov := &tieredProvider{id: "first", responses: [][]providers.Event{
-		cut,
-		{
-			{Type: providers.EventToolCall, ToolUse: &providers.ToolUse{ID: "t1", Name: "Noop", Input: []byte(`{}`)}},
-			{Type: providers.EventDone, StopReason: "tool_use", Usage: &providers.Usage{InputTokens: 1, OutputTokens: 1, Model: "m"}},
-		},
-		cut,
-		successResponse(),
-	}}
-	ts := []tools.Tool{noopTool{}}
-	res, err, _ := runRecording(t, context.Background(), RunOptions{
-		Provider: prov, Model: "m", MaxSameProviderRetries: 1, Tools: ts, Dispatcher: tools.NewDispatcher(ts),
+	synctest.Test(t, func(t *testing.T) {
+		cut := brokenStream(providers.NewStreamTruncated("first", "cut"))
+		prov := &tieredProvider{id: "first", responses: [][]providers.Event{
+			cut,
+			{
+				{Type: providers.EventToolCall, ToolUse: &providers.ToolUse{ID: "t1", Name: "Noop", Input: []byte(`{}`)}},
+				{Type: providers.EventDone, StopReason: "tool_use", Usage: &providers.Usage{InputTokens: 1, OutputTokens: 1, Model: "m"}},
+			},
+			cut,
+			successResponse(),
+		}}
+		ts := []tools.Tool{noopTool{}}
+		res, err, _ := runRecording(t, context.Background(), RunOptions{
+			Provider: prov, Model: "m", MaxSameProviderRetries: 1, Tools: ts, Dispatcher: tools.NewDispatcher(ts),
+		})
+		if err != nil || res.StopReason != "end_turn" {
+			t.Fatalf("run: %v (stop %q), want each turn to have its own retry", err, res.StopReason)
+		}
 	})
-	if err != nil || res.StopReason != "end_turn" {
-		t.Fatalf("run: %v (stop %q), want each turn to have its own retry", err, res.StopReason)
-	}
 }
 
 // TestStreamRecovery_WithNoRetryNorFallbackTheRunFails: the defaults. One
