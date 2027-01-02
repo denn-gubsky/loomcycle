@@ -45,6 +45,7 @@ import (
 	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/providers/ratelimit"
+	"github.com/denn-gubsky/loomcycle/internal/providers/schemaunion"
 	"github.com/denn-gubsky/loomcycle/internal/providers/streamhttp"
 )
 
@@ -841,11 +842,8 @@ func (d *Driver) fetchModels(ctx context.Context) ([]string, error) {
 //     (deep-copied; cycles emit `{}`; unresolved refs emit `{}`).
 //     - Collapse `allOf: [...]` by merging each variant's
 //     `properties` + `required` into the parent.
-//     - Collapse `oneOf: [...]` / `anyOf: [...]` by inlining the
-//     FIRST variant's fields into the parent. This is lossy but
-//     Gemini-compatible — the alternative (drop entirely) loses
-//     type info; picking one variant preserves a usable shape for
-//     the model.
+//     - Collapse `oneOf: [...]` / `anyOf: [...]` into one schema that
+//     admits every variant (schemaunion.Fold), merged into the parent.
 //     - Strip the keys Gemini doesn't accept on each node:
 //     `additionalProperties`, `$schema`, `$id`, `$defs`,
 //     `definitions`.
@@ -940,16 +938,14 @@ func transformGeminiSchema(node any, defs map[string]any, visited map[string]boo
 		delete(n, "additionalProperties")
 		delete(n, "$schema")
 		delete(n, "$id")
-		// allOf / oneOf / anyOf: merge ALL variants' properties +
-		// required into the parent. Gemini's OpenAPI subset can't
+		// allOf / oneOf / anyOf: merge ALL variants' properties into
+		// the parent. Gemini's OpenAPI subset can't
 		// represent unions — the alternative (pick first variant)
 		// silently drops every other variant's shape, which breaks
 		// every Zod `z.discriminatedUnion` call once the model
-		// chooses any variant past the first. Merging is lossy at
-		// the discriminator-enum level (a `kind` field with
-		// `enum: ["create"]` collapses to bare `type: string`) but
-		// preserves every variant's payload shape — strictly less
-		// surprising than dropping data.
+		// chooses any variant past the first. Merging is lossy (which
+		// field goes with which `kind` is no longer said) but keeps
+		// every variant's discriminator value and payload shape.
 		//
 		// `mergeGeminiSchemaInto` defends against type-conflicting
 		// variants (e.g. one variant `type: object`, another
@@ -957,12 +953,17 @@ func transformGeminiSchema(node any, defs map[string]any, visited map[string]boo
 		// conflicting variant.
 		for _, key := range []string{"allOf", "oneOf", "anyOf"} {
 			if variants, ok := n[key].([]any); ok {
+				var parts []map[string]any
 				for _, v := range variants {
-					sub, ok := transformGeminiSchema(v, defs, visited).(map[string]any)
-					if !ok {
-						continue
+					if sub, ok := transformGeminiSchema(v, defs, visited).(map[string]any); ok {
+						parts = append(parts, sub)
 					}
-					mergeGeminiSchemaInto(n, sub)
+				}
+				if key != "allOf" {
+					parts = []map[string]any{foldGeminiUnion(n, parts)}
+				}
+				for _, part := range parts {
+					mergeGeminiSchemaInto(n, part)
 				}
 				delete(n, key)
 			}
@@ -981,10 +982,42 @@ func transformGeminiSchema(node any, defs map[string]any, visited map[string]boo
 	return node
 }
 
+// foldGeminiUnion is schemaunion.Fold, with the enums of the result put in the
+// form Gemini takes: of strings, on a schema whose type says so. Any other enum
+// is a 400 for the whole call, so it is left out and the type alone remains.
+func foldGeminiUnion(parent map[string]any, variants []map[string]any) map[string]any {
+	out := schemaunion.Fold(parent, variants, mergeGeminiSchemaInto, geminiTypesConflict)
+	stringEnum(out)
+	props, _ := out["properties"].(map[string]any)
+	for _, p := range props {
+		if schema, ok := p.(map[string]any); ok {
+			stringEnum(schema)
+		}
+	}
+	return out
+}
+
+func stringEnum(schema map[string]any) {
+	values, ok := schema["enum"].([]any)
+	if !ok {
+		return
+	}
+	for _, v := range values {
+		if _, isString := v.(string); !isString {
+			delete(schema, "enum")
+			return
+		}
+	}
+	if _, typed := schema["type"]; !typed {
+		schema["type"] = "string"
+	}
+}
+
 // mergeGeminiSchemaInto folds `src` into `dst` non-destructively:
 // existing keys on `dst` win (so parent constraints aren't
 // silently overwritten by a variant). `properties` maps are
-// merged key-by-key; `required` slices are union-ed.
+// merged key-by-key; `required` slices are union-ed. That is the
+// meaning of allOf; a union goes through foldGeminiUnion first.
 //
 // Type-conflict defense: if `dst` and `src` declare different
 // `type` values (e.g. `object` vs `array`), only non-structural
@@ -995,18 +1028,7 @@ func transformGeminiSchema(node any, defs map[string]any, visited map[string]boo
 // `type: array` with `properties: {...}` is malformed). dst's
 // type wins, src's structural fields drop.
 func mergeGeminiSchemaInto(dst, src map[string]any) {
-	typesConflict := false
-	if dstType, dstHas := dst["type"]; dstHas {
-		if srcType, srcHas := src["type"]; srcHas {
-			ds, dok := dstType.(string)
-			ss, sok := srcType.(string)
-			// Both strings: simple compare. Either non-string (rare
-			// `type: [...]` union form): conservatively treat as
-			// conflicting — the schema is already in territory
-			// Gemini won't fully accept.
-			typesConflict = !dok || !sok || ds != ss
-		}
-	}
+	typesConflict := geminiTypesConflict(dst, src)
 	structuralFields := map[string]bool{
 		"properties": true,
 		"items":      true,
@@ -1053,6 +1075,20 @@ func mergeGeminiSchemaInto(dst, src map[string]any) {
 			}
 		}
 	}
+}
+
+// geminiTypesConflict reports two schemas that both have a type, and not the same
+// one. A type that is not a string (the rare `type: [...]` union form) counts as
+// conflicting: the schema is already in territory Gemini won't fully accept.
+func geminiTypesConflict(dst, src map[string]any) bool {
+	dstType, dstHas := dst["type"]
+	srcType, srcHas := src["type"]
+	if !dstHas || !srcHas {
+		return false
+	}
+	ds, dok := dstType.(string)
+	ss, sok := srcType.(string)
+	return !dok || !sok || ds != ss
 }
 
 // deepCopyJSON returns a structural copy of a parsed JSON value
