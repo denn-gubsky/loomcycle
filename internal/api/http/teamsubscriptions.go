@@ -19,6 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
 
 // Armed subscriptions: a promoted team whose ENTRY state is a Starter runs on
@@ -510,7 +511,9 @@ func isUngrantedWalk(ctx context.Context) bool {
 // breakpoint set, the run row and its finish are all identical, and a bug fixed
 // in one is fixed in both.
 func (s *Server) runSubscribedTeam(ctx context.Context, sub teamSubscription) error {
-	input, err := json.Marshal(map[string]any{"op": "run", "def_id": sub.DefID})
+	// Never queued in a walk group: the message waits on its channel, which is a
+	// queue already, until the walk can start.
+	input, err := json.Marshal(map[string]any{"op": "run", "def_id": sub.DefID, "admission": "reject"})
 	if err != nil {
 		return err
 	}
@@ -539,6 +542,9 @@ func (s *Server) runSubscribedTeam(ctx context.Context, sub teamSubscription) er
 	if err != nil {
 		s.subBackoff.record(sub.DefID, err)
 		return err
+	}
+	if res.IsError && builtin.WalkRefusalCode(res.Text) == builtin.WalkLimitCode {
+		return nil // no failure, so no backoff: the next sweep asks again
 	}
 	if res.IsError {
 		// A failed walk does NOT ack its source, so without a backoff the same

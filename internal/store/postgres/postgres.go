@@ -34,7 +34,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlshared"
 )
@@ -166,6 +165,9 @@ func (s *Store) now() time.Time {
 	return time.Now()
 }
 
+// DefaultMaxOpenConns is the pool size when Config.MaxOpenConns is unset.
+const DefaultMaxOpenConns int32 = 32
+
 // Open dials Postgres, applies migrations (or verifies schema currency
 // when AutoMigrate is false), and returns a ready Store. Caller must
 // defer Close().
@@ -182,7 +184,7 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 		return nil, errors.New("postgres: DSN must be URL form (postgres://user:pass@host:port/db?...) — keyword=value DSNs are not supported by the embedded migrations driver")
 	}
 	if cfg.MaxOpenConns <= 0 {
-		cfg.MaxOpenConns = config.DefaultPgMaxOpenConns
+		cfg.MaxOpenConns = DefaultMaxOpenConns
 	}
 	if cfg.MinIdleConns < 0 {
 		cfg.MinIdleConns = 0
@@ -321,16 +323,22 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 // launch-storm window where the pool tries to open connections
 // faster than Postgres allows.
 func (s *Store) CreateSession(ctx context.Context, tenantID, agent, userID string) (store.Session, error) {
+	var sess store.Session
+	err := retryOnTransientConn(ctx, func() (err error) {
+		sess, err = createSession(ctx, s.pool, tenantID, agent, userID)
+		return err
+	})
+	return sess, err
+}
+
+func createSession(ctx context.Context, ex sqlshared.PgxRunner, tenantID, agent, userID string) (store.Session, error) {
 	id := newID("s_")
 	now := time.Now().UTC()
-	if err := retryOnTransientConn(ctx, func() error {
-		_, err := s.pool.Exec(ctx,
-			`INSERT INTO sessions (id, tenant_id, agent, user_id, created_at)
-			 VALUES ($1, $2, $3, $4, $5)`,
-			id, tenantID, agent, nullableText(userID), now,
-		)
-		return err
-	}); err != nil {
+	if _, err := ex.Exec(ctx,
+		`INSERT INTO sessions (id, tenant_id, agent, user_id, created_at)
+		 VALUES ($1, $2, $3, $4, $5)`,
+		id, tenantID, agent, nullableText(userID), now,
+	); err != nil {
 		return store.Session{}, fmt.Errorf("create session: %w", err)
 	}
 	return store.Session{
@@ -399,12 +407,13 @@ func (s *Store) GetSession(ctx context.Context, sessionID string) (store.Session
 // referenced session exists with a pre-check so we surface ErrNotFound
 // instead of a foreign-key constraint violation.
 func (s *Store) CreateRun(ctx context.Context, sessionID string, identity store.RunIdentity) (store.Run, error) {
-	return s.createRun(ctx, sessionID, identity, store.RunRunning, nil)
+	return s.createRun(ctx, s.pool, sessionID, identity, store.RunRunning, nil)
 }
 
 // createRun is CreateRun and CreateConfiguredRun: one INSERT, so a draft is
-// never visible in any other status on its way in.
-func (s *Store) createRun(ctx context.Context, sessionID string, identity store.RunIdentity, status store.RunStatus, draft json.RawMessage) (store.Run, error) {
+// never visible in any other status on its way in. ex is the pool, or the
+// transaction a walk group decides in.
+func (s *Store) createRun(ctx context.Context, ex sqlshared.PgxRunner, sessionID string, identity store.RunIdentity, status store.RunStatus, draft json.RawMessage) (store.Run, error) {
 	// Pre-check: surfacing FK violation as ErrNotFound is a contract
 	// requirement (the SQLite adapter does the same, and the storetest
 	// suite asserts the wrapped error type). Wrapped in
@@ -413,7 +422,7 @@ func (s *Store) createRun(ctx context.Context, sessionID string, identity store.
 	// both exposed to the launch-storm SQLSTATE 53300 window.
 	var exists bool
 	if err := retryOnTransientConn(ctx, func() error {
-		return s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE id = $1)`, sessionID).Scan(&exists)
+		return ex.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE id = $1)`, sessionID).Scan(&exists)
 	}); err != nil {
 		return store.Run{}, fmt.Errorf("check session: %w", err)
 	}
@@ -444,7 +453,7 @@ func (s *Store) createRun(ctx context.Context, sessionID string, identity store.
 		// without its run in hand (a continuation, a replay) is refused on the
 		// session's own mode, and a no-trace run whose session still read as
 		// ordinary would be continued.
-		_, err := s.pool.Exec(ctx,
+		_, err := ex.Exec(ctx,
 			`WITH marked AS (
 				UPDATE sessions SET retention = $23::text WHERE id = $2 AND $23::text <> ''
 			)

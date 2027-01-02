@@ -17,6 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem/sqlmemtest"
 	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -630,7 +631,7 @@ func documentFixtureWithRowCap(t *testing.T, maxRows int) (*Document, context.Co
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true, MaxRows: maxRows})
+	mgr, err := sqlmemtest.New(sqlmem.Config{Root: t.TempDir(), MaxRows: maxRows})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}

@@ -132,7 +132,7 @@ func TestChannelListen_AWakingMessageWakesAParkedRun(t *testing.T) {
 	h.publish(t, `{"guess":"owl"}`)
 	req := h.prov.waitForRequests(t, 1)[0]
 	text := listenRequestText(req)
-	if !strings.Contains(text, `"app/events", which you listen to`) || !strings.Contains(text, `{"guess":"owl"}`) || !strings.Contains(text, "published by bob") {
+	if !strings.Contains(text, `"app/events", which you listen to`) || countJSON(t, text, `{"guess":"owl"}`) != 1 || !strings.Contains(text, "published by bob") {
 		t.Fatalf("the woken turn did not carry the delivery:\n%s", text)
 	}
 	if !strings.Contains(text, "channel_message") {
@@ -159,7 +159,7 @@ func TestChannelListen_AWakingMessageWakesAParkedRun(t *testing.T) {
 	// A second message wakes it again, and the first is not delivered twice.
 	h.publish(t, `{"guess":"fox"}`)
 	second := listenRequestText(h.prov.waitForRequests(t, 2)[1])
-	if strings.Count(second, `{"guess":"owl"}`) != 1 || !strings.Contains(second, `{"guess":"fox"}`) {
+	if countJSON(t, second, `{"guess":"owl"}`) != 1 || countJSON(t, second, `{"guess":"fox"}`) != 1 {
 		t.Errorf("second turn: want owl once (history) and fox:\n%s", second)
 	}
 }
@@ -182,7 +182,7 @@ func TestChannelListen_ANonWakingMessageComesWithTheNextTurn(t *testing.T) {
 		t.Fatalf("operator turn: %d %s", code, body)
 	}
 	text := listenRequestText(h.prov.waitForRequests(t, 1)[0])
-	if !strings.Contains(text, "what is the status?") || !strings.Contains(text, `{"status":"green"}`) {
+	if !strings.Contains(text, "what is the status?") || countJSON(t, text, `{"status":"green"}`) != 1 {
 		t.Fatalf("the operator's turn did not bring the waiting message:\n%s", text)
 	}
 }
@@ -198,7 +198,7 @@ func TestChannelListen_EveryListenerGetsEveryMessage(t *testing.T) {
 	h.publish(t, `{"n":1}`)
 	reqs := h.prov.waitForRequests(t, 2)
 	for i, req := range reqs[:2] {
-		if !strings.Contains(listenRequestText(req), `{"n":1}`) {
+		if countJSON(t, listenRequestText(req), `{"n":1}`) != 1 {
 			t.Errorf("request %d lacks the message:\n%s", i, listenRequestText(req))
 		}
 	}

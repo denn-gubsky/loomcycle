@@ -247,9 +247,13 @@ func (s *Store) migrate(ctx context.Context) error {
 // userID may be empty (e.g. legacy callers); the column accepts NULL via the
 // pointer-conversion below so empty doesn't shadow as "" on read.
 func (s *Store) CreateSession(ctx context.Context, tenantID, agent, userID string) (store.Session, error) {
+	return createSession(ctx, s.db, tenantID, agent, userID)
+}
+
+func createSession(ctx context.Context, ex execer, tenantID, agent, userID string) (store.Session, error) {
 	id := newID("s_")
 	now := time.Now()
-	_, err := s.db.ExecContext(ctx,
+	_, err := ex.ExecContext(ctx,
 		`INSERT INTO sessions(id, tenant_id, agent, created_at, user_id) VALUES (?, ?, ?, ?, ?)`,
 		id, tenantID, agent, now.UnixNano(), nilIfEmpty(userID),
 	)
@@ -264,7 +268,15 @@ func (s *Store) CreateSession(ctx context.Context, tenantID, agent, userID strin
 // must not be able to disagree: a session read without its run in hand (a
 // continuation, a replay) is refused on the session's own mode, and a
 // no-trace run whose session still read as ordinary would be continued.
-func (s *Store) insertRunMarkingSession(ctx context.Context, sessionID, retention, query string, args ...any) error {
+func (s *Store) insertRunMarkingSession(ctx context.Context, conn *sql.Conn, sessionID, retention, query string, args ...any) error {
+	const mark = `UPDATE sessions SET retention = ? WHERE id = ?`
+	if conn != nil {
+		if _, err := conn.ExecContext(ctx, query, args...); err != nil || retention == "" {
+			return err
+		}
+		_, err := conn.ExecContext(ctx, mark, retention, sessionID)
+		return err
+	}
 	if retention == "" {
 		_, err := s.db.ExecContext(ctx, query, args...)
 		return err
@@ -277,7 +289,7 @@ func (s *Store) insertRunMarkingSession(ctx context.Context, sessionID, retentio
 	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET retention = ? WHERE id = ?`, retention, sessionID); err != nil {
+	if _, err := tx.ExecContext(ctx, mark, retention, sessionID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -335,16 +347,20 @@ func (s *Store) GetSession(ctx context.Context, sessionID string) (store.Session
 // supply identity fields (agent_id, parent linkage, denormalised user_id)
 // for v0.4+ tracking; an empty RunIdentity behaves as v0.3 did.
 func (s *Store) CreateRun(ctx context.Context, sessionID string, identity store.RunIdentity) (store.Run, error) {
-	return s.createRun(ctx, sessionID, identity, store.RunRunning, nil)
+	return s.createRun(ctx, nil, sessionID, identity, store.RunRunning, nil)
 }
 
 // createRun is CreateRun and CreateConfiguredRun: one INSERT, so a draft is
-// never visible in any other status on its way in.
-func (s *Store) createRun(ctx context.Context, sessionID string, identity store.RunIdentity, status store.RunStatus, draft json.RawMessage) (store.Run, error) {
+// never visible in any other status on its way in. conn, when not nil, is the
+// transaction a walk group decides in: every statement goes through it, since
+// another connection would wait for its write lock.
+func (s *Store) createRun(ctx context.Context, conn *sql.Conn, sessionID string, identity store.RunIdentity, status store.RunStatus, draft json.RawMessage) (store.Run, error) {
 	// Verify the session exists so a missing ID surfaces as ErrNotFound,
 	// not a foreign-key error.
-	if _, err := s.GetSession(ctx, sessionID); err != nil {
-		return store.Run{}, err
+	if conn == nil {
+		if _, err := s.GetSession(ctx, sessionID); err != nil {
+			return store.Run{}, err
+		}
 	}
 	id := identity.ID
 	if id == "" {
@@ -363,7 +379,7 @@ func (s *Store) createRun(ctx context.Context, sessionID string, identity store.
 	if err != nil {
 		return store.Run{}, fmt.Errorf("encode walk labels: %w", err)
 	}
-	err = s.insertRunMarkingSession(ctx, sessionID, identity.Retention,
+	err = s.insertRunMarkingSession(ctx, conn, sessionID, identity.Retention,
 		`INSERT INTO runs(id, session_id, status, started_at, agent_id, parent_agent_id, parent_run_id, user_id, tenant_id, user_tier, agent_def_id, model, parent_context, idempotency_key, interactive, operator_key_restricted, isolated, run_config, draft, walk_id, delivery_alt_key, retention, credentials_no_user_scope, credential_lend, lend_eligible, user_slot, walk_team, walk_labels)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, sessionID, string(status), now.UnixNano(),

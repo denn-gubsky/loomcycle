@@ -61,7 +61,7 @@ func TestFluidSurface_ABoundListsEventIsCheckedAgainstTheDataModel(t *testing.T)
 		t.Fatalf("input = %+v, want %d messages", in, len(want))
 	}
 	for i := range want {
-		if string(in[i].Payload) != want[i] {
+		if canonJSON(t, in[i].Payload) != canonJSON(t, want[i]) {
 			t.Errorf("input[%d] = %s, want %s", i, in[i].Payload, want[i])
 		}
 	}

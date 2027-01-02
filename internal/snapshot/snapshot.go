@@ -179,6 +179,9 @@ func capture(ctx context.Context, s store.Store, opts CaptureOptions) (*store.Sn
 	if err := m.section(captureTokenLimits(ctx, s, envelope.CreatedAt, &envelope.Sections.TokenLimits), &envelope.Sections.TokenLimits); err != nil {
 		return nil, nil, nil, err
 	}
+	if err := m.section(captureWalkGroups(ctx, s, &envelope.Sections.WalkGroups), &envelope.Sections.WalkGroups); err != nil {
+		return nil, nil, nil, err
+	}
 	if err := m.section(captureACL(ctx, s, &envelope.Sections.ACL), &envelope.Sections.ACL); err != nil {
 		return nil, nil, nil, err
 	}
@@ -1022,6 +1025,14 @@ func captureQueuedRuns(ctx context.Context, s store.Store, m *sizeMeter, out *Qu
 	out.Entries = make([]QueuedRunEntry, 0, len(rows))
 	for _, q := range rows {
 		r := q.Run
+		place, inGroup, err := s.WalkPlaceGet(ctx, r.ID)
+		if err != nil {
+			return fmt.Errorf("snapshot queued_runs: %w", err)
+		}
+		if inGroup && place.Waited {
+			// A process waits for its answer, and nothing else can start it.
+			continue
+		}
 		input, dropped := StripQueuedSecrets(q.Input)
 		entry := QueuedRunEntry{
 			RunID: r.ID, AgentID: r.AgentID, UserID: r.UserID, UserTier: r.UserTier,
@@ -1033,6 +1044,9 @@ func captureQueuedRuns(ctx context.Context, s store.Store, m *sizeMeter, out *Qu
 			IdempotencyKey: r.IdempotencyKey, DeliveryAltKey: r.DeliveryAltKey,
 			QueuedInput: input, SecretsDropped: dropped,
 			TranscriptEvents: []TranscriptEvent{},
+		}
+		if inGroup {
+			entry.WalkPlace = &WalkPlaceEntry{Group: place.Group, ChunkScope: place.ChunkScope, ChunkID: place.ChunkID}
 		}
 		// Best effort, as for a paused run: a failed read loses only the
 		// queued event, never the run.

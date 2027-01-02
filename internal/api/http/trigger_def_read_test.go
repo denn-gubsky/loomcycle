@@ -75,7 +75,7 @@ func TestTriggerDef_AMemberReadsNeitherLiteralsNorAnotherHoldersBody(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		return string(body)
+		return canonJSON(t, body)
 	}
 
 	creds := `"user_credentials":{"jobs":"` + literal + `","slack":"$cred:slack"}`

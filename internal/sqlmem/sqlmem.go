@@ -55,6 +55,9 @@ type Config struct {
 	// a power cut can then lose or corrupt them. For tests only, whose files
 	// live as long as the test; no operator setting reaches it.
 	NoFlush bool
+	// SchemaTemplates gives a new sqlite scope its schema as a file copy. For
+	// tests only, like NoFlush; see schema_templates.go.
+	SchemaTemplates *SchemaTemplates
 	// PgDSN is the SEPARATE aux-database DSN for the postgres tier (distinct
 	// from the main store DSN). Required by NewPostgres; ignored by New.
 	PgDSN string
