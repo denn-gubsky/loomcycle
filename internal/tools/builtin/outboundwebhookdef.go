@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/webhookout"
 )
@@ -345,6 +347,11 @@ func (o *OutboundWebhookDef) credentialMeta(ctx context.Context, key store.Outbo
 func (o *OutboundWebhookDef) newRow(ctx context.Context, op string, key store.OutboundWebhookKey, parent string, body json.RawMessage, description string) (store.OutboundWebhookDefRow, error) {
 	if len(description) > OutboundWebhookDefMaxDescriptionBytes {
 		return store.OutboundWebhookDefRow{}, fmt.Errorf("%s: description (%d bytes) exceeds %d bytes", op, len(description), OutboundWebhookDefMaxDescriptionBytes)
+	}
+	// Here and not in checkDefinition, which a promote also asks about a stored
+	// body. Its decoder lets a repeated key and a key in another case through.
+	if issues := teamgraph.KeyIssuesOf(body, reflect.TypeOf(config.OutboundWebhook{})); len(issues) > 0 {
+		return store.OutboundWebhookDefRow{}, fmt.Errorf("%s: %s", op, issues[0].Msg)
 	}
 	canonical, err := o.checkDefinition(ctx, op, key, body)
 	if err != nil {

@@ -14,7 +14,6 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"reflect"
 )
@@ -797,13 +796,8 @@ var webhookServerKeys = map[string]string{
 	"capture_disabled":        "only a snapshot restore sets it",
 }
 
-// checkWebhookOverlayKeys refuses an overlay that would not be read as
-// written: a key no field takes, a key repeated, a key matched only by
-// ignoring its case, or a key the server sets. Go's decoder drops an unknown
-// key without a word, so a misspelt or newer field (an "events" list sent to
-// a server that does not know it) became a webhook without it. Applied to
-// what an author sends, never to a stored definition, which a snapshot
-// restore re-validates.
+// checkWebhookOverlayKeys is checkOverlayKeys, which also refuses a key the
+// server sets.
 func checkWebhookOverlayKeys(overlay json.RawMessage) error {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(overlay, &top) == nil {
@@ -818,10 +812,7 @@ func checkWebhookOverlayKeys(overlay json.RawMessage) error {
 			}
 		}
 	}
-	if issues := teamgraph.KeyIssuesOf(overlay, reflect.TypeOf(mergedWebhookDef{})); len(issues) > 0 {
-		return fmt.Errorf("overlay: %s", issues[0].Msg)
-	}
-	return nil
+	return checkOverlayKeys(overlay, reflect.TypeOf(mergedWebhookDef{}), nil)
 }
 
 // checkServerLimits refuses what this server could not honour: a user_tier

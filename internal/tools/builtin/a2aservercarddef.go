@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -64,7 +65,7 @@ const a2aServerCardDefInputSchema = `{
     "parent_def_id": {"type": "string", "description": "Fork parent (optional for fork — when absent, forks the active def of the name, or bootstraps from a yaml template)."},
     "overlay": {
       "type": "object",
-      "description": "Mutable subset of the server-card definition for create/fork. Server-set fields are silently ignored if supplied.",
+      "description": "Mutable subset of the server-card definition for create/fork. Server-set fields are silently ignored if supplied. Keys are read as written: a key the definition does not have, a key repeated and a key that matches a field only by ignoring case are refused.",
       "additionalProperties": true
     },
     "description":   {"type": "string", "description": "Free-text rationale for create/fork."},
@@ -462,6 +463,9 @@ func (s *A2AServerCardDef) buildDefinition(name, parentJSON string, overlay json
 	}
 
 	if len(overlay) > 0 {
+		if err := checkOverlayKeys(overlay, reflect.TypeOf(mergedA2AServerCardDef{}), defRowKeys); err != nil {
+			return mergedA2AServerCardDef{}, err
+		}
 		var ov mergedA2AServerCardDef
 		if err := json.Unmarshal(overlay, &ov); err != nil {
 			return mergedA2AServerCardDef{}, fmt.Errorf("parse overlay: %w", err)

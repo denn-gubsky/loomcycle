@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -396,6 +397,9 @@ func (h *HookDef) buildDefinition(parent json.RawMessage, overlay json.RawMessag
 		}
 	}
 	if len(overlay) > 0 {
+		if err := checkOverlayKeys(overlay, reflect.TypeOf(hooks.Def{}), nil); err != nil {
+			return hooks.Def{}, err
+		}
 		var ov map[string]json.RawMessage
 		if err := json.Unmarshal(overlay, &ov); err != nil {
 			return hooks.Def{}, fmt.Errorf("parse overlay: %w", err)

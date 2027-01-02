@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/url"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -112,7 +113,7 @@ const mcpServerDefInputSchema = `{
     "parent_def_id": {"type": "string", "description": "Fork parent (optional for fork)."},
     "overlay": {
       "type": "object",
-      "description": "Mutable subset for create/fork: transport, url, headers, description, binary_results, binary_results_min_bytes, discovery, call_timeout_seconds, image_results.",
+      "description": "Mutable subset for create/fork: transport, url, headers, description, binary_results, binary_results_min_bytes, discovery, call_timeout_seconds, image_results. Keys are read as written: a key the definition does not have, a key repeated and a key that matches a field only by ignoring case are refused.",
       "properties": {
         "transport": {"type": "string", "enum": ["http","streamable-http"]},
         "url":       {"type": "string", "format": "uri"},
@@ -1227,6 +1228,9 @@ func (m *MCPServerDef) buildDefinition(parentJSON string, overlay json.RawMessag
 		}
 	}
 	if len(overlay) > 0 {
+		if err := checkOverlayKeys(overlay, reflect.TypeOf(mcpServerOverlay{}), defRowKeys); err != nil {
+			return mcpServerOverlay{}, err
+		}
 		var ov mcpServerOverlay
 		if err := json.Unmarshal(overlay, &ov); err != nil {
 			return mcpServerOverlay{}, fmt.Errorf("parse overlay: %w", err)

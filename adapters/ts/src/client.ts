@@ -4405,8 +4405,8 @@ export class LoomcycleClient {
   }
 
   /** `scheduleDef({op: "create"})` with the overlay typed and no loose
-   *  fallback. {@link ScheduleDefOverlay} stays OPEN (the server drops keys it
-   *  does not know), so a misspelt key still compiles here; what fails is a
+   *  fallback. {@link ScheduleDefOverlay} stays OPEN, so a misspelt key still
+   *  compiles here and the server refuses it; what fails to compile is a
    *  wrong type or value on a key it declares (`concurrency_policy: "skip"`,
    *  an `on_complete` entry missing its `tool`). New versions are promoted
    *  unless `promote: false`. */
@@ -4500,9 +4500,8 @@ export class LoomcycleClient {
   }
 
   /** `webhookDef({op: "create"})` with the overlay typed and no loose
-   *  fallback. {@link WebhookDefOverlay} stays OPEN for now (the server drops
-   *  keys it does not know), so a misspelt key still compiles here; what
-   *  fails is a wrong type or value on a key it declares (`delivery: "run"`,
+   *  fallback. {@link WebhookDefOverlay} stays OPEN, so a misspelt key still
+   *  compiles here and the server refuses it; what fails to compile is a wrong type or value on a key it declares (`delivery: "run"`,
    *  `auth.kind: "basic"`, a misspelt key inside `rate_limit`). Promoted
    *  unless `promote: false`. */
   async createWebhookDef(

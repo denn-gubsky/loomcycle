@@ -138,23 +138,6 @@ func TestOverlayClearsUserBearer_CaseVariantKey(t *testing.T) {
 	}
 }
 
-// TestScheduleDefTool_ACaseVariantEmptyBearerForkRemovesIt: through a real fork,
-// "User_Bearer":"" removes the parent's bearer, as user_bearer:"" does.
-func TestScheduleDefTool_ACaseVariantEmptyBearerForkRemovesIt(t *testing.T) {
-	tool, ctx := scheduleBearerFixture(t)
-	putCredential(t, tool.Credentials, "acme", "tenant", "", "tok", nil)
-	if text, isErr := scheduleCreate(t, tool, ctx, "s", `{"agent":"digest","schedule":"0 6 * * *","user_id":"alice","user_bearer":"$cred:tok"}`); isErr {
-		t.Fatal(text)
-	}
-	res, err := tool.Execute(ctx, json.RawMessage(`{"op":"fork","name":"s","overlay":{"User_Bearer":""}}`))
-	if err != nil || res.IsError {
-		t.Fatalf("fork: %v %s", err, res.Text)
-	}
-	if got := activeScheduleDef(t, tool, "s").UserBearer; got != "" {
-		t.Errorf("a fork with User_Bearer \"\": %q, want it removed", got)
-	}
-}
-
 // TestDocument_UpsertChunk_CaseVariantTagsReplaceTags: upsert_chunk onto an
 // existing chunk replace-sets its tags when tags is sent, in any case.
 func TestDocument_UpsertChunk_CaseVariantTagsReplaceTags(t *testing.T) {

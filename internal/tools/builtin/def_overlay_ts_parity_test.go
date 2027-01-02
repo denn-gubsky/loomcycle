@@ -18,9 +18,8 @@ import (
 //   - a Go field missing from TS is a field a typed caller cannot set — and on
 //     HookDefOverlay, which is closed because the server decodes it strictly,
 //     cannot set AT ALL;
-//   - a TS field missing from Go is worse: on HookDef the server refuses it, on
-//     ScheduleDef / WebhookDef it is silently dropped, so the caller believes
-//     they configured something they did not.
+//   - a TS field missing from Go is worse: the server refuses the call, so a typed
+//     caller that sets it cannot save at all.
 //
 // The field lists are read from both sources (reflection here, a scan of the TS
 // declaration there); the only list kept in this file is the server-only
