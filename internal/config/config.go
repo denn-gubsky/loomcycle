@@ -6014,7 +6014,7 @@ func loadLayerTree(layers []Layer) (*Config, string, error) {
 		src = append(src, l)
 	}
 	// Before any layer's text is ${...}-expanded.
-	denyDeclaredPrincipalBearers(src)
+	cfg.Warnings = append(cfg.Warnings, denyDeclaredPrincipalBearers(src)...)
 
 	// primaryPath is the LAST disk-file layer — used for configDir + relative
 	// system_prompt_file resolution. Embedded layers (Data != nil) have no
@@ -6040,7 +6040,7 @@ func loadLayerTree(layers []Layer) (*Config, string, error) {
 		if err != nil {
 			return nil, "", fmt.Errorf("read %s: %w", src[0].Name, err)
 		}
-		expanded := expandEnv(string(raw))
+		expanded := expandLayer(string(raw))
 		if err := refuseAssemblyKeys(src[0], expanded); err != nil {
 			return nil, "", err
 		}
@@ -7077,19 +7077,11 @@ func IsInfraSecretEnv(name string) bool {
 }
 
 // envNameDenied reports whether name may never be interpolated or named as a
-// credential source: a built-in infra secret, a principal's token_env, or a
-// forward-auth gate's secret_env.
+// credential source: a built-in infra secret, or a name a config declares as
+// holding one of loomcycle's own secrets: a principal's token_env, a
+// forward-auth gate's secret_env, or another name the layer scan read.
 func envNameDenied(name string) bool {
-	return expandDenyNames[name] || principalBearerEnvs.has(name) || forwardAuthSecretEnvs.has(name)
-}
-
-// onlyForwardAuthSecret reports a name denied for being a forward-auth gate's
-// secret and for nothing else. Such a name was registered later than the
-// others, so a yaml setting that refuses a denied name at load warns about this
-// one instead: the setting is refused where it is used, and a config that
-// loaded before still starts.
-func onlyForwardAuthSecret(name string) bool {
-	return forwardAuthSecretEnvs.has(name) && !expandDenyNames[name] && !principalBearerEnvs.has(name)
+	return expandDenyNames[name] || principalBearerEnvs.has(name) || forwardAuthSecretEnvs.has(name) || scannedSecretEnvs.has(name)
 }
 
 // principalBearerEnvs holds the token_env of every principal a config load in

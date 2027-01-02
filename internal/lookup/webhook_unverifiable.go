@@ -35,13 +35,19 @@ type UnverifiableWebhook struct {
 	ActAsUser bool
 }
 
-// Remedy says what to name instead.
+// Remedy says what to name instead, and with whose token: a fork lands in the
+// tenant of the token that writes it, so one written with another tenant's
+// leaves this webhook as it is.
 func (u UnverifiableWebhook) Remedy() string {
-	variable := fmt.Sprintf("set auth.%s to a LOOMCYCLE_* variable that is not one of loomcycle's own secrets", u.Field)
+	token := "a token that has no tenant"
+	if u.TenantID != "" {
+		token = fmt.Sprintf("a token of tenant %q", u.TenantID)
+	}
+	variable := fmt.Sprintf("fork it with %s and set auth.%s to a LOOMCYCLE_* variable that is not one of loomcycle's own secrets", token, u.Field)
 	if u.ActAsUser {
 		// config.CheckWebhookActAsUser refuses a stored secret, and the
 		// WebhookDef tool drops act_as_user from a version a non-admin writes.
-		return variable + ", in a fork an admin writes outside a run (act_as_user takes no stored credential, and a fork by anyone else drops it)"
+		return variable + "; the token must be an admin's, used outside a run (act_as_user takes no stored credential, and a fork by anyone else drops it)"
 	}
 	return variable + `, or store the value as a credential and set auth.secret to "$cred:<name>"`
 }
@@ -57,8 +63,9 @@ func (u UnverifiableWebhook) Remedy() string {
 // are judged from the config (webhook.UnresolvableStaticSecrets), and one that
 // has left the yaml is about to be retired.
 //
-// At most limit are returned, and more says how many others there are. On a
-// store error or the end of ctx, what was found so far is returned with it.
+// At most limit are returned, and more says how many others there are. A row
+// that cannot be read is skipped and named in err; the end of ctx ends the scan.
+// What was found is returned either way.
 func UnverifiableWebhooks(ctx context.Context, s UnverifiableStore, cfg *config.Config, limit int) (found []UnverifiableWebhook, more int, err error) {
 	add := func(u UnverifiableWebhook, a config.WebhookAuth) {
 		if config.CheckRuntimeWebhookVerifies(a) == nil {
@@ -86,7 +93,7 @@ func storedWebhookAuths(ctx context.Context, s UnverifiableStore, cfg *config.Co
 	if err != nil {
 		return fmt.Errorf("list webhook definitions: %w", err)
 	}
-	var nf *store.ErrNotFound
+	var unread unreadRows
 	for _, n := range names {
 		if n.ActiveDefID == "" {
 			continue
@@ -98,10 +105,10 @@ func storedWebhookAuths(ctx context.Context, s UnverifiableStore, cfg *config.Co
 		}
 		row, err := s.WebhookDefGetActive(ctx, n.TenantID, n.Name)
 		if err != nil {
-			if errors.As(err, &nf) { // deleted since it was listed
-				continue
+			if unread.add(fmt.Errorf("read webhook definition %q of tenant %q: %w", n.Name, n.TenantID, err)); ctx.Err() != nil {
+				break
 			}
-			return fmt.Errorf("read webhook definition %q: %w", n.Name, err)
+			continue
 		}
 		w, ok := webhookFromActiveRow(row)
 		if !ok || w.Inert() {
@@ -109,7 +116,32 @@ func storedWebhookAuths(ctx context.Context, s UnverifiableStore, cfg *config.Co
 		}
 		f(UnverifiableWebhook{TenantID: n.TenantID, Name: n.Name, ActAsUser: w.ActAsUser}, w.WithProviderDefaults().Auth)
 	}
-	return nil
+	return unread.err()
+}
+
+// unreadRows collects the rows a scan could not read: the first few by name, so
+// that a store that fails throughout does not make one endless log line.
+type unreadRows struct {
+	errs []error
+	more int
+}
+
+func (u *unreadRows) add(err error) {
+	var nf *store.ErrNotFound
+	switch {
+	case errors.As(err, &nf): // deleted since it was listed
+	case len(u.errs) < 10:
+		u.errs = append(u.errs, err)
+	default:
+		u.more++
+	}
+}
+
+func (u *unreadRows) err() error {
+	if u.more > 0 {
+		return errors.Join(append(u.errs, fmt.Errorf("and %d more", u.more))...)
+	}
+	return errors.Join(u.errs...)
 }
 
 // storedTeamWebhookAuths calls f with the auth of each webhook a stored team
@@ -119,17 +151,17 @@ func storedTeamWebhookAuths(ctx context.Context, s UnverifiableStore, f func(Unv
 	if err != nil {
 		return fmt.Errorf("list team definitions: %w", err)
 	}
-	var nf *store.ErrNotFound
+	var unread unreadRows
 	for _, n := range names {
 		if n.ActiveDefID == "" || n.ActiveRetired {
 			continue
 		}
 		row, err := s.TeamDefGet(ctx, n.ActiveDefID)
 		if err != nil {
-			if errors.As(err, &nf) { // deleted since it was listed
-				continue
+			if unread.add(fmt.Errorf("read team definition %q of tenant %q: %w", n.Name, n.TenantID, err)); ctx.Err() != nil {
+				break
 			}
-			return fmt.Errorf("read team definition %q: %w", n.Name, err)
+			continue
 		}
 		if n.TenantID == "" && row.BootstrappedFromStatic {
 			continue
@@ -139,5 +171,5 @@ func storedTeamWebhookAuths(ctx context.Context, s UnverifiableStore, f func(Unv
 			f(UnverifiableWebhook{TenantID: n.TenantID, Team: n.Name, Name: name}, auths[name])
 		}
 	}
-	return nil
+	return unread.err()
 }

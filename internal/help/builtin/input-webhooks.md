@@ -50,24 +50,31 @@ admits another name for them. `create` and `fork` refuse one, also when a fork
 carries it over from its parent: set `signing_secret_env` (or
 `bearer_token_env`) to a `LOOMCYCLE_*` variable, or `auth.secret`, in the overlay.
 A definition stored earlier with such a name stays stored, and its deliveries
-answer `503`. A yaml team is still written, and only that webhook answers `503`.
+answer `503`. A yaml team is still written, and only that webhook answers `503`;
+a yaml team that names one of loomcycle's own secrets is refused as a whole.
 
 **After an upgrade, read the boot log.** At each start the server logs one
 warning per stored webhook definition, and per webhook of a stored team, in any
 tenant, whose variable cannot verify: its name, its tenant, the variable's name
 (never the value) and what to set instead. Past 50 a last line says how many more
-there are. The scan changes nothing. To repair one, fork it:
+there are. The scan changes nothing. To repair one, fork it **with a token of the
+tenant the warning names** (for the shared tenant, `tenant=""`, a token that has no
+tenant). A fork lands in the tenant of the token that writes it, so with any other
+token it is refused for want of a parent, or writes a version elsewhere, while the
+webhook goes on answering `503`. In the fork:
 
 - set the variable's field to a `LOOMCYCLE_*` variable, or set `auth.secret` to a
   stored credential;
 - a webhook with **`act_as_user`** takes only the `LOOMCYCLE_*` variable, since it
-  refuses a stored secret. An **admin** has to write the fork, outside a run: a
-  fork by anyone else drops `act_as_user`.
+  refuses a stored secret. An **admin** has to write the fork, with an admin
+  token of that same tenant and outside a run: a fork by anyone else drops
+  `act_as_user`.
 
-**Removing an entry from the yaml** leaves the copy the server stored of it at
-boot. That copy then answers as a runtime definition and is held to this rule, so
-an entry whose variable is not a `LOOMCYCLE_*` one answers `503` from then on, and
-the boot log names it. Retire the copy if the webhook is no longer wanted.
+**Removing an entry from the yaml** leaves the copy the server stored of it. The
+server stores that copy once and does not update it when the yaml changes, so it
+can be older than the entry. It then answers as a runtime definition and is held to
+this rule: if the variable **the stored copy** names is not a `LOOMCYCLE_*` one, it
+answers `503` from then on, and the boot log names it. Retire the copy if the webhook is no longer wanted.
 
 For a webhook of the yaml's own `webhooks:` block the receiver authorizes a name
 when **any** of:
