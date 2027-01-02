@@ -29,13 +29,19 @@ func streamed(t providers.EventType) bool {
 // model streams (a limit, a channel delivery) settles nothing.
 func settles(t providers.EventType) bool {
 	switch t {
-	case "user_input", providers.EventUsage, providers.EventToolResult, providers.EventDone, providers.EventError,
+	case "user_input", providers.EventUsage, providers.EventTurnReasoning, providers.EventToolResult, providers.EventDone, providers.EventError,
 		providers.EventRetry, providers.EventProviderFallback, providers.EventTurnCancelled, providers.EventSteer,
 		providers.EventAwaitingInput, providers.EventAwaitingReview, providers.EventAwaitingChildren,
 		providers.EventChildrenNote, providers.EventHookDecision, providers.EventContextCompaction, providers.EventContextRecap:
 		return true
 	}
 	return false
+}
+
+// EndsThinking reports whether an event of type t means the thinking before it
+// is complete. An event that can arrive while a model thinks does not.
+func EndsThinking(t providers.EventType) bool {
+	return t != providers.EventThinking && (streamed(t) || settles(t))
 }
 
 // Text collects the text a run's model answered with, from its events in

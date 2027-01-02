@@ -462,8 +462,9 @@ function visible(ev: TranscriptEvent): boolean {
   // summaryFor / labelFor handle both.
   // prompt_snapshot is a store-side record read through
   // GET /v1/runs/{run_id}/prompt, not a timeline event; the system_prompt
-  // and user_input cards already show what the agent received.
-  return t !== "started" && t !== "usage" && t !== "session" && t !== "agent" && t !== "prompt_snapshot";
+  // and user_input cards already show what the agent received. turn_reasoning
+  // is such a record too: which model wrote the thinking shown above it.
+  return t !== "started" && t !== "usage" && t !== "session" && t !== "agent" && t !== "prompt_snapshot" && t !== "turn_reasoning";
 }
 
 // AwaitedState is what the agent is currently blocked on (or

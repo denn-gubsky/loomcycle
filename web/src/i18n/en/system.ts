@@ -297,6 +297,8 @@ export const system = {
   "system.audit.older": "older ›",
   "system.audit.olderLabel": "Older events",
   "system.audit.eventCount": { one: "{count} event", other: "{count} events" },
+  "system.audit.eventCountCapped": "more than {count} events",
+  "system.audit.pageOnly": "page {page}",
   "system.audit.page": "page {page} of {pages}",
   "system.audit.about":
     "Every event a run records lands here: model text, tool calls and results, usage, errors, fallbacks, host widenings and channel traffic. Filter by type or time on the left and pick an event to see its payload.",
