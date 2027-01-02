@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/denn-gubsky/loomcycle/internal/aclres"
+	"github.com/denn-gubsky/loomcycle/internal/api/reqmetrics"
 	"github.com/denn-gubsky/loomcycle/internal/attempts"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"log/slog"
@@ -4032,7 +4033,8 @@ func (s *Server) Mux() http.Handler {
 	// reads it (openmode_guard.go). The body deadline is around all of it, so
 	// no answer, a 404 included, waits for ever on a body (bodyDeadline).
 	routes := s.routes()
-	return s.bodyDeadline(s.securityHeaders(s.openModeGuard(routes, s.edgeHeaderFilter(routes))))
+	// Counted outside everything, so a guard's own refusal counts too.
+	return reqmetrics.HTTP(s.bodyDeadline(s.securityHeaders(s.openModeGuard(routes, s.edgeHeaderFilter(routes)))))
 }
 
 // routes is the route table Mux serves.
