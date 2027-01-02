@@ -1428,21 +1428,25 @@ func (c scimCtx) joinPlan(groups *scimTenantGroups, key string) identity.Plan {
 // scimMayJoin reports whether a sync would put a member in the loomcycle group
 // of the provider group key, so that a write of a group nobody can join does not
 // try every member again. It must refuse every name syncGroupsWith makes no group
-// under: one an exemption lists (aclDropExemptGroupClaims) and a manager group's.
-func (s *Server) scimMayJoin(ctx context.Context, c scimCtx, groups *scimTenantGroups, key string) (bool, error) {
+// under: one an exemption lists (aclDropExemptGroupClaims), which is returned as
+// exempt, and a manager group's.
+func (s *Server) scimMayJoin(ctx context.Context, c scimCtx, groups *scimTenantGroups, key string) (mayJoin bool, exempt string, err error) {
 	if err := groups.load(ctx, s.store, c.tenant); err != nil {
-		return false, err
+		return false, "", err
 	}
 	plan := c.joinPlan(groups, key)
 	if len(plan.Create) == 0 {
-		return len(plan.Add) > 0, nil
+		return len(plan.Add) > 0, "", nil
 	}
 	name := plan.Create[0].Name
-	exempt, err := s.aclExemptGroupNames(ctx, c.tenant)
+	names, err := s.aclExemptGroupNames(ctx, c.tenant)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
-	return !exempt[name] && !s.managerGroupsOf(nil)[name], nil
+	if names[name] {
+		return false, name, nil
+	}
+	return !s.managerGroupsOf(nil)[name], "", nil
 }
 
 // scimGateMembers is the users the gate itself added to a loomcycle group.
@@ -1813,9 +1817,9 @@ func (s *Server) applySCIMGroup(w http.ResponseWriter, r *http.Request, c scimCt
 		s.scimNotFoundOr500(w, err, "Group")
 		return
 	}
-	mayJoin := true // a rename syncs every member whatever this says
+	mayJoin, exempt := true, "" // a rename syncs every member whatever this says
 	if !renamed {
-		if mayJoin, err = s.scimMayJoin(ctx, c, &groups, g.DisplayKey); err != nil {
+		if mayJoin, exempt, err = s.scimMayJoin(ctx, c, &groups, g.DisplayKey); err != nil {
 			s.scimNotFoundOr500(w, err, "Group")
 			return
 		}
@@ -1881,6 +1885,10 @@ func (s *Server) applySCIMGroup(w http.ResponseWriter, r *http.Request, c scimCt
 		join = unionSubjects(join, want)
 	case mayJoin:
 		join = unionSubjects(join, notHolding)
+	case exempt != "" && len(want) > 0 && len(join) == 0:
+		// The sync of a member added records the refusal; with none to sync,
+		// one record for them all keeps it in sight.
+		s.recordExemptGroupNotProvisioned(ctx, c.g.Name, c.tenant, "", exempt)
 	}
 	// Access to take away before access to give.
 	mineErr := s.scimResync(ctx, c, &groups, s.scimLeaving(ctx, c, &groups, mine))

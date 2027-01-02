@@ -694,49 +694,84 @@ func TestSCIM_ADeleteKeepsAGroupThatGainedAMemberMeanwhile(t *testing.T) {
 }
 
 // A SCIM group whose loomcycle group a sync will not make gives its members
-// nothing, so a later write of it does not sync and audit every one again.
+// nothing, so a later write of it does not sync every one again, and records the
+// refusal once for them all. One who leaves it is synced, and when the sync may
+// make the group the next write joins those who are left.
 func TestSCIM_AGroupNobodyCanJoinIsNotSyncedOnEveryWrite(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		setup func(t *testing.T, f *gateFixture)
-		rows  int // auth_exempt_group_not_provisioned, after the create
+		name    string
+		refuse  func(t *testing.T, f *gateFixture) (lift func())
+		records int // one refusal on the record, or none
 	}{
-		{"an exemption names it", func(t *testing.T, f *gateFixture) {
-			if _, err := f.st.AclDefPut(context.Background(), store.AclDefRow{TenantID: "acme", Name: "restricted",
+		{"an exemption names it", func(t *testing.T, f *gateFixture) func() {
+			ctx := context.Background()
+			if _, err := f.st.AclDefPut(ctx, store.AclDefRow{TenantID: "acme", Name: "restricted",
 				Rules: []byte(`[{"effect":"deny","actions":["retire"],"resources":["def:acl/x"]}]`)}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.st.AclBindingPut(context.Background(), store.AclBindingRow{TenantID: "acme", ACLName: "restricted",
-				SubjectKind: "tenant", ExceptGroups: []string{"editors"}}); err != nil {
+			b, err := f.st.AclBindingPut(ctx, store.AclBindingRow{TenantID: "acme", ACLName: "restricted",
+				SubjectKind: "tenant", ExceptGroups: []string{"editors"}})
+			if err != nil {
 				t.Fatal(err)
 			}
+			return func() {
+				if ok, err := f.st.AclBindingRetire(ctx, "acme", b.BindingID); err != nil || !ok {
+					t.Fatalf("retire the binding: %t, %v", ok, err)
+				}
+			}
 		}, 1},
-		{"it is a manager group's name", func(_ *testing.T, f *gateFixture) { setManagerGroups(f.srv, "local", "editors") }, 0},
+		{"it is a manager group's name", func(_ *testing.T, f *gateFixture) func() {
+			setManagerGroups(f.srv, "local", "editors")
+			return func() { setManagerGroups(f.srv, "local") }
+		}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newSCIMFixture(t, scimOpts{trusted: true, groups: true})
-			tc.setup(t, f)
+			lift := tc.refuse(t, f)
 			aliceID, alice := f.scimUser(t, bSCIMAcme, "alice@acme.test")
-			body := jsonBody(t, map[string]any{"displayName": "Editors", "members": []map[string]string{{"value": aliceID}}})
+			bobID, bob := f.scimUser(t, bSCIMAcme, "bob@acme.test")
 			h := hook(f)
-			syncs := 0
-			count := func() { h.onGroupsOfSubject[alice] = func() { syncs++ } } // once per write
-			count()
-			code, out := f.call(t, bSCIMAcme, "POST", "/scim/v2/Groups", body)
-			if code != http.StatusCreated {
-				t.Fatalf("create = %d %v", code, out)
-			}
-			if n := len(f.auditOf("auth_exempt_group_not_provisioned")); syncs != 1 || n != tc.rows {
-				t.Fatalf("the create synced alice %d times with %d refusals on the record, want 1 and %d", syncs, n, tc.rows)
-			}
-			for range 2 {
-				count()
-				if code, out := f.call(t, bSCIMAcme, "PUT", "/scim/v2/Groups/"+out["id"].(string), body); code != http.StatusOK {
-					t.Fatalf("put = %d %v", code, out)
+			path := ""
+			// write pushes the group with these members, and checks who was
+			// synced and how many refusals the write put on the record.
+			write := func(what string, ids, wantSynced []string, records int) {
+				t.Helper()
+				synced := []string{}
+				for _, sub := range []string{alice, bob} {
+					h.onGroupsOfSubject[sub] = func() { synced = append(synced, sub) }
+				}
+				before := len(f.auditOf("auth_exempt_group_not_provisioned"))
+				ms := []map[string]string{}
+				for _, id := range ids {
+					ms = append(ms, map[string]string{"value": id})
+				}
+				method, url, want := "PUT", path, http.StatusOK
+				if path == "" {
+					method, url, want = "POST", "/scim/v2/Groups", http.StatusCreated
+				}
+				code, out := f.call(t, bSCIMAcme, method, url, jsonBody(t, map[string]any{"displayName": "Editors", "members": ms}))
+				if code != want {
+					t.Fatalf("%s = %d %v, want %d", what, code, out, want)
+				}
+				path = "/scim/v2/Groups/" + out["id"].(string)
+				slices.Sort(synced)
+				slices.Sort(wantSynced)
+				if !slices.Equal(synced, wantSynced) {
+					t.Errorf("%s synced %v, want %v", what, synced, wantSynced)
+				}
+				if n := len(f.auditOf("auth_exempt_group_not_provisioned")) - before; n != records {
+					t.Errorf("%s put %d refusals on the record, want %d", what, n, records)
 				}
 			}
-			if n := len(f.auditOf("auth_exempt_group_not_provisioned")); syncs != 1 || n != tc.rows {
-				t.Errorf("after two unchanged writes: %d syncs of alice and %d refusals on the record, want 1 and %d still", syncs, n, tc.rows)
+			both := []string{aliceID, bobID}
+			write("the create", both, []string{alice, bob}, 2*tc.records)
+			write("an unchanged write", both, nil, tc.records)
+			write("a second one", both, nil, tc.records)
+			write("bob's removal", []string{aliceID}, []string{bob}, tc.records)
+			lift()
+			write("the write after the name is free", []string{aliceID}, []string{alice}, 0)
+			if groups, err := f.st.GroupsOfSubject(context.Background(), "acme", alice); err != nil || !slices.Contains(groups, "editors") {
+				t.Errorf("alice is in %v, %v; want editors once the name is free", groups, err)
 			}
 		})
 	}
