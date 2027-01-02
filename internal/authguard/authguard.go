@@ -18,6 +18,9 @@
 // They keep them, and count through this package (counts.go), so every
 // count by address, login, link or person is kept in one place. The lock on a
 // password account is not here: it is a column of the account.
+//
+// An inbound webhook delivery is no sign-in, but its secret can be guessed like
+// one: Deliveries (deliveries.go) limits that by the same numbers.
 package authguard
 
 import (
@@ -142,6 +145,8 @@ type Guard struct {
 	// failed counts this process's own failures by throttle key, so a pause
 	// does not wait for the store.
 	failed map[string]tally
+	// swept is when ended tallies were last looked for in a full map.
+	swept time.Time
 	// checking holds, by throttle key, the places of the checks in progress.
 	checking map[string]*places
 }
@@ -282,29 +287,42 @@ func (g *Guard) countLocally(a *Attempt) bool {
 	if minted && g.isPaused(key, now) {
 		return false
 	}
+	g.addFailure(key, now, FailureLimit)
+	return true
+}
+
+// addFailure adds one to key's failures of the window that runs, and pauses key
+// for a window when that reaches limit. It returns the count. A limit of 0
+// pauses nothing.
+func (g *Guard) addFailure(key string, now time.Time, limit int) int {
 	g.mu.Lock()
-	t := g.failed[key]
+	t, ok := g.failed[key]
 	if !t.end.After(now) {
 		t = tally{end: now.Add(FailureWindow)}
-		if len(g.failed) >= pausedMax {
+		if !ok && len(g.failed) >= pausedMax {
 			g.dropTalliesLocked(now)
 		}
 	}
 	t.n++
 	g.failed[key] = t
 	g.mu.Unlock()
-	if t.n >= FailureLimit {
+	if limit > 0 && t.n >= limit {
 		g.pause(key, now.Add(FailureWindow), now)
 	}
-	return true
+	return t.n
 }
 
 // dropTalliesLocked makes room: every ended tally, or, with none ended, one
-// other. The store still has what is dropped.
+// other. The store still has a bearer's count that is dropped. Ended ones are
+// looked for once a minute at most, so that a flood of new keys does not read the
+// whole map for each.
 func (g *Guard) dropTalliesLocked(now time.Time) {
-	for k, t := range g.failed {
-		if !t.end.After(now) {
-			delete(g.failed, k)
+	if now.Sub(g.swept) >= time.Minute {
+		g.swept = now
+		for k, t := range g.failed {
+			if !t.end.After(now) {
+				delete(g.failed, k)
+			}
 		}
 	}
 	for k := range g.failed {
@@ -345,15 +363,21 @@ func (g *Guard) keyOf(a *Attempt) string {
 	return g.key(apiCount, a.Source)
 }
 
-func (g *Guard) isPaused(key string, now time.Time) bool {
+func (g *Guard) isPaused(key string, now time.Time) bool { return g.pausedFor(key, now) > 0 }
+
+// pausedFor is how long key stays paused, 0 when it is not.
+func (g *Guard) pausedFor(key string, now time.Time) time.Duration {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	u, ok := g.paused[key]
 	if ok && !u.After(now) {
 		delete(g.paused, key)
-		return false
+		ok = false
 	}
-	return ok
+	if !ok {
+		return 0
+	}
+	return u.Sub(now)
 }
 
 func (g *Guard) pause(key string, until, now time.Time) {
