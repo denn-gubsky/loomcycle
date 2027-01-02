@@ -261,6 +261,11 @@ func (w *worker) commandInQuota(ctx context.Context, id, real string, run func(c
 	mctx := context.WithoutCancel(ctx)
 	if u, release, err := w.writeLock(mctx, id, v); err == nil {
 		w.measureLocked(mctx, u, v)
+		if u.full.Load() && !wasStopped {
+			// Twice, as the watch does: a file renamed under the walk can
+			// be counted at both its names, and no session ends for that.
+			w.measureLocked(mctx, u, v)
+		}
 		snap, full = u.snapshot(), u.full.Load()
 		release()
 	}
@@ -281,15 +286,32 @@ func (w *worker) commandInQuota(ctx context.Context, id, real string, run func(c
 const maxStoppedOutput = 640
 
 // stoppedForQuota answers a command stopped for its workspace's quota, with
-// the end of what it had printed.
+// the end of what the engine kept of its output (the first MaxOutput bytes).
 func stoppedForQuota(snap workspace.Usage, partial []byte) answer {
 	a := refuse(workspace.ClassOverQuota, "stopped while it ran: the workspace passed its quota of %d bytes, and now holds %d; what it had written stays, so remove files before running another command", snap.QuotaBytes, snap.UsedBytes)
 	if len(partial) == 0 {
 		return a
 	}
-	tail := partial[max(len(partial)-maxStoppedOutput, 0):]
-	a.detail += "; its output ended:\n" + strings.ToValidUTF8(string(tail), "")
+	if tail := outputTail(partial); len(tail) > 0 {
+		a.detail += "; its output ended:\n" + strings.ToValidUTF8(string(tail), "")
+	}
 	return a
+}
+
+// outputTail is the last maxStoppedOutput bytes of out, from the first line
+// that starts in them: the core masks a secret it finds whole or by its
+// start, so a tail that began inside one would show the rest of it. Output
+// with no line break there is cut where the bound falls.
+func outputTail(out []byte) []byte {
+	from := len(out) - maxStoppedOutput
+	if from <= 0 {
+		return out
+	}
+	// From the byte before, so a tail that already starts a line stays whole.
+	if i := bytes.IndexByte(out[from-1:], '\n'); i >= 0 {
+		from += i
+	}
+	return out[from:]
 }
 
 // inQuota runs a write or an edit of the Workspace tool under the

@@ -131,7 +131,7 @@ type Container struct {
 	opt ContainerOptions
 	mu  sync.Mutex
 	// locks serialises starting and removing one workspace's session.
-	locks map[string]*sync.Mutex
+	locks map[string]*sessionLock
 	// egress is the sessions' way out; nil when they have no network.
 	egress *egress
 }
@@ -178,7 +178,7 @@ func NewContainer(opt ContainerOptions) (*Container, error) {
 	if opt.MaxOutput <= 0 {
 		opt.MaxOutput = DefaultMaxOutput
 	}
-	c := &Container{opt: opt, locks: map[string]*sync.Mutex{}}
+	c := &Container{opt: opt, locks: map[string]*sessionLock{}}
 	if opt.Egress != nil {
 		eg, err := newEgress(*opt.Egress, opt.Image, opt.WorkerKey)
 		if err != nil {
@@ -422,23 +422,39 @@ func (c *Container) Reconcile(ctx context.Context) error {
 	return c.egressReconcile(ctx)
 }
 
-func (c *Container) lock(workspace string) *sync.Mutex {
+// sessionLock is one workspace's lock, kept while users hold or wait for it.
+type sessionLock struct {
+	sync.Mutex
+	users int // guarded by Container.mu
+}
+
+// lock takes workspace's lock and returns its release. The entry goes with
+// its last user, never under one that waits: the next caller would make a
+// lock of its own, and the two would start one session's container at once.
+func (c *Container) lock(workspace string) (unlock func()) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	l := c.locks[workspace]
 	if l == nil {
-		l = &sync.Mutex{}
+		l = &sessionLock{}
 		c.locks[workspace] = l
 	}
-	return l
+	l.users++
+	c.mu.Unlock()
+	l.Lock()
+	return func() {
+		l.Unlock()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if l.users--; l.users == 0 {
+			delete(c.locks, workspace)
+		}
+	}
 }
 
 // ensure starts workspace's session unless it is running; one that stopped
 // is removed and started again over the same directory.
 func (c *Container) ensure(ctx context.Context, workspace, root string) error {
-	l := c.lock(workspace)
-	l.Lock()
-	defer l.Unlock()
+	defer c.lock(workspace)()
 	ctx, cancel := context.WithTimeout(ctx, sessionTimeout)
 	defer cancel()
 	name := c.session(workspace)
@@ -494,16 +510,11 @@ func (c *Container) ensure(ctx context.Context, workspace, root string) error {
 
 // Forget removes workspace's session and everything running in it.
 func (c *Container) Forget(ctx context.Context, workspace string) error {
-	l := c.lock(workspace)
-	l.Lock()
-	defer l.Unlock()
+	defer c.lock(workspace)()
 	err := c.remove(ctx, c.session(workspace))
 	if eerr := c.egressDown(ctx, workspace); err == nil {
 		err = eerr
 	}
-	c.mu.Lock()
-	delete(c.locks, workspace)
-	c.mu.Unlock()
 	return err
 }
 
