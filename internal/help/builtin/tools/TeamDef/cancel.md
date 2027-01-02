@@ -7,7 +7,8 @@ cancelled: the member runs it has going are cancelled with it, no further
 state starts, and its run ends `cancelled` with the reason
 `cancelled by its parent`. The call waits (up to 15 seconds) for each walk to
 stop, then answers with how each ended. A walk that had already finished is
-left as it ended; `poll` still reads its answer.
+left as it ended; `poll` still reads its answer. One still `queued` leaves
+the queue and never starts.
 
 Only walks of your own run can be cancelled here. A walk you ran in
 `mode: "detach"` is not your child, and cannot be.

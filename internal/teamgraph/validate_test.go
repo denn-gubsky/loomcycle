@@ -58,6 +58,10 @@ func TestValidate_Rejections(t *testing.T) {
 	}{
 		{"empty entry",
 			`{"entry":"","states":[{"state":"a","handler":{"kind":"terminal"}}]}`, "`entry` is required"},
+		{"walk group with a space",
+			`{"entry":"a","walk_limit":{"group":"a b"},"states":[{"state":"a","handler":{"kind":"terminal"}}]}`, "walk_limit.group"},
+		{"walk limit with no group",
+			`{"entry":"a","walk_limit":{},"states":[{"state":"a","handler":{"kind":"terminal"}}]}`, "walk_limit.group"},
 		{"no states",
 			`{"entry":"a","states":[]}`, "at least one state"},
 		{"entry not a state",
