@@ -135,8 +135,7 @@ func newReviewHarnessWith(t *testing.T, edit func(*config.Config)) *reviewHarnes
 	prov := &numberedProvider{}
 	srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{}, concurrency.New(4, 4, 100*time.Millisecond), st)
 	srv.SetSteerRegistry(steer.NewRegistry(0))
-	ts := httptest.NewServer(srv.Mux())
-	t.Cleanup(ts.Close)
+	ts := memoryServer(t, srv.Mux())
 	return &reviewHarness{t: t, srv: srv, ts: ts, st: st, prov: prov}
 }
 
@@ -153,7 +152,7 @@ func (h *reviewHarness) startAt(path, body string) (runID, agentID string, frame
 	ctx, cancel := context.WithCancel(authz.WithMode(context.Background(), authz.ModeCompat))
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, h.ts.URL+path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := h.ts.Client().Do(req)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -232,7 +231,7 @@ func (h *reviewHarness) waitHeld(runID string, round int) {
 
 func (h *reviewHarness) review(runID, body string) (int, string) {
 	h.t.Helper()
-	resp, err := http.Post(h.ts.URL+"/v1/runs/"+runID+"/review", "application/json", strings.NewReader(body))
+	resp, err := h.ts.Client().Post(h.ts.URL+"/v1/runs/"+runID+"/review", "application/json", strings.NewReader(body))
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -271,7 +270,7 @@ func TestReview_RejectWithFeedbackThenApprove(t *testing.T) {
 	h.waitHeld(runID, 1)
 
 	// While held the run reports what it is waiting for.
-	resp, err := http.Get(h.ts.URL + "/v1/agents/" + agentID)
+	resp, err := h.ts.Client().Get(h.ts.URL + "/v1/agents/" + agentID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +313,7 @@ func TestReview_RejectWithoutFeedbackEndsRejected(t *testing.T) {
 	if run.StopReason != "rejected" {
 		t.Errorf("stop_reason = %q", run.StopReason)
 	}
-	resp, err := http.Get(h.ts.URL + "/v1/agents/" + agentID)
+	resp, err := h.ts.Client().Get(h.ts.URL + "/v1/agents/" + agentID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -496,7 +495,7 @@ func TestReview_DisarmingAHeldRunReleasesItNow(t *testing.T) {
 	defer stop()
 	h.waitFrame(frames, "awaiting_review")
 	h.waitHeld(runID, 1)
-	resp, err := http.Post(h.ts.URL+"/v1/runs/"+runID+"/retune", "application/json", strings.NewReader(`{"review":false}`))
+	resp, err := h.ts.Client().Post(h.ts.URL+"/v1/runs/"+runID+"/retune", "application/json", strings.NewReader(`{"review":false}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -517,7 +516,7 @@ func TestReview_ARetuneDoesNotEndTheHold(t *testing.T) {
 	defer stop()
 	h.waitFrame(frames, "awaiting_review")
 	h.waitHeld(runID, 1)
-	resp, err := http.Post(h.ts.URL+"/v1/runs/"+runID+"/retune", "application/json", strings.NewReader(`{"max_tokens":512}`))
+	resp, err := h.ts.Client().Post(h.ts.URL+"/v1/runs/"+runID+"/retune", "application/json", strings.NewReader(`{"max_tokens":512}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -525,7 +524,7 @@ func TestReview_ARetuneDoesNotEndTheHold(t *testing.T) {
 	if last, _ := h.st.GetLastEventForRun(context.Background(), runID); last.Type == string(providers.EventAwaitingReview) {
 		t.Fatal("the retune wrote nothing after the hold, so this test would pass for the wrong reason")
 	}
-	resp, err = http.Get(h.ts.URL + "/v1/agents/" + agentID)
+	resp, err = h.ts.Client().Get(h.ts.URL + "/v1/agents/" + agentID)
 	if err != nil {
 		t.Fatal(err)
 	}

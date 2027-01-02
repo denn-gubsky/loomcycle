@@ -14,7 +14,7 @@ import (
 
 func (h *reviewHarness) heldReview(runID string) (*connector.HeldReview, json.RawMessage) {
 	h.t.Helper()
-	resp, err := http.Get(h.ts.URL + "/v1/runs/" + runID)
+	resp, err := h.ts.Client().Get(h.ts.URL + "/v1/runs/" + runID)
 	if err != nil {
 		h.t.Fatal(err)
 	}

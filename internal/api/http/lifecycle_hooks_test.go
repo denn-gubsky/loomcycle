@@ -82,7 +82,7 @@ func TestLifecycleHooks_AHooksHoldWaitsForAVerdictNotADisarm(t *testing.T) {
 		t.Fatalf("held = %v by %q", held, by)
 	}
 
-	resp, err := http.Post(h.ts.URL+"/v1/runs/"+runID+"/retune", "application/json", strings.NewReader(`{"review":false}`))
+	resp, err := h.ts.Client().Post(h.ts.URL+"/v1/runs/"+runID+"/retune", "application/json", strings.NewReader(`{"review":false}`))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -114,32 +114,34 @@ func TestStreamWalks_SendsTheWalksTheCallerMayRead(t *testing.T) {
 		{"admin_focused", principalCtx("", "root", auth.ScopeAdmin), connector.WalkStreamRequest{Tenant: "evil"}, []string{"evil"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(tc.ctx)
-			defer cancel()
-			var got []string
-			opened, done := make(chan struct{}), make(chan struct{})
-			go func() {
-				defer close(done)
-				_ = h.srv.StreamWalks(ctx, tc.req, func(f connector.WalkStreamFrame) error {
-					if f.Open {
-						close(opened)
-					} else if f.Event != nil && f.Event.NeedsPerson == nil {
-						got = append(got, name[f.Event.RunID])
-					}
-					return nil
-				})
-			}()
-			<-opened
-			for _, r := range []store.Run{alice, member, inner, bob, evil, plain} {
-				bus.Publish(runstate.RunStateEvent{RunID: r.ID, AgentID: r.AgentID, UserID: r.UserID, TenantID: r.TenantID, Status: "running", ParentContext: r.ParentContext})
-			}
-			time.Sleep(150 * time.Millisecond) // absence is part of what is checked
-			cancel()
-			<-done
-			slices.Sort(got)
-			if !slices.Equal(got, tc.want) {
-				t.Errorf("events of %v, want %v", got, tc.want)
-			}
+			onFakeClock(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(tc.ctx)
+				defer cancel()
+				var got []string
+				opened, done := make(chan struct{}), make(chan struct{})
+				go func() {
+					defer close(done)
+					_ = h.srv.StreamWalks(ctx, tc.req, func(f connector.WalkStreamFrame) error {
+						if f.Open {
+							close(opened)
+						} else if f.Event != nil && f.Event.NeedsPerson == nil {
+							got = append(got, name[f.Event.RunID])
+						}
+						return nil
+					})
+				}()
+				<-opened
+				for _, r := range []store.Run{alice, member, inner, bob, evil, plain} {
+					bus.Publish(runstate.RunStateEvent{RunID: r.ID, AgentID: r.AgentID, UserID: r.UserID, TenantID: r.TenantID, Status: "running", ParentContext: r.ParentContext})
+				}
+				time.Sleep(150 * time.Millisecond) // absence is part of what is checked
+				cancel()
+				<-done
+				slices.Sort(got)
+				if !slices.Equal(got, tc.want) {
+					t.Errorf("events of %v, want %v", got, tc.want)
+				}
+			})
 		})
 	}
 }
@@ -186,39 +188,41 @@ func TestStreamWalks_AWalksRowSaysWhenAPersonIsNeeded(t *testing.T) {
 // A question is announced before its row exists, and it ends without the walk
 // ending: the second look finds the one, and a count of 0 says the other.
 func TestStreamWalks_SaysThatNobodyIsNeededAnyMore(t *testing.T) {
-	h := newWalkHarness(t)
-	bus := busServer(t, h)
-	ctx := context.Background()
-	sess, err := h.st.CreateSession(ctx, "acme", "team:dev", "alice")
-	if err != nil {
-		t.Fatal(err)
-	}
-	walk, err := h.st.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "team:dev", UserID: "alice", TenantID: "acme"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	frames := openWalkStream(t, h.srv, principalCtx("acme", "op", auth.ScopeTenant), connector.WalkStreamRequest{})
-	count := func(n int) {
-		t.Helper()
-		nextWalkFrame(t, frames, fmt.Sprintf("a count of %d", n), func(f connector.WalkStreamFrame) bool {
-			return f.Event != nil && f.Event.NeedsPerson != nil && f.Event.NeedsPerson.Count == n
-		})
-	}
-	publish := func() {
-		bus.Publish(runstate.RunStateEvent{RunID: walk.ID, AgentID: "team:dev", UserID: "alice", TenantID: "acme", Status: "running"})
-	}
-	publish()
-	count(0)
-	if _, err := h.st.InterruptCreate(ctx, store.InterruptRow{InterruptID: "intr_1", RunID: walk.ID, Kind: store.InterruptKindQuestion,
-		Status: store.InterruptStatusPending, Priority: "normal", Question: "?", CreatedAt: time.Now()}); err != nil {
-		t.Fatal(err)
-	}
-	count(1) // no event after the row: the second look
-	if err := h.st.InterruptResolve(ctx, "intr_1", "yes", "u", nil); err != nil {
-		t.Fatal(err)
-	}
-	publish()
-	count(0)
+	onFakeClock(t, func(t *testing.T) {
+		h := newWalkHarness(t)
+		bus := busServer(t, h)
+		ctx := context.Background()
+		sess, err := h.st.CreateSession(ctx, "acme", "team:dev", "alice")
+		if err != nil {
+			t.Fatal(err)
+		}
+		walk, err := h.st.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "team:dev", UserID: "alice", TenantID: "acme"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		frames := openWalkStream(t, h.srv, principalCtx("acme", "op", auth.ScopeTenant), connector.WalkStreamRequest{})
+		count := func(n int) {
+			t.Helper()
+			nextWalkFrame(t, frames, fmt.Sprintf("a count of %d", n), func(f connector.WalkStreamFrame) bool {
+				return f.Event != nil && f.Event.NeedsPerson != nil && f.Event.NeedsPerson.Count == n
+			})
+		}
+		publish := func() {
+			bus.Publish(runstate.RunStateEvent{RunID: walk.ID, AgentID: "team:dev", UserID: "alice", TenantID: "acme", Status: "running"})
+		}
+		publish()
+		count(0)
+		if _, err := h.st.InterruptCreate(ctx, store.InterruptRow{InterruptID: "intr_1", RunID: walk.ID, Kind: store.InterruptKindQuestion,
+			Status: store.InterruptStatusPending, Priority: "normal", Question: "?", CreatedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		count(1) // no event after the row: the second look
+		if err := h.st.InterruptResolve(ctx, "intr_1", "yes", "u", nil); err != nil {
+			t.Fatal(err)
+		}
+		publish()
+		count(0)
+	})
 }
 
 // A reader that fell behind is told that it did, after what was still

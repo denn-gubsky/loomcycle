@@ -2,7 +2,6 @@ package http
 
 import (
 	"context"
-	"net/http"
 	"testing"
 	"time"
 
@@ -21,7 +20,7 @@ func TestTeamMember_CancelRequestedIsOnlyTheMembersOwnCancel(t *testing.T) {
 		want bool
 	}{
 		"the member cancelled": {func(t *testing.T, h *reviewHarness, run store.Run, _ context.CancelFunc) {
-			resp, err := http.Post(h.ts.URL+"/v1/agents/"+run.AgentID+"/cancel", "application/json", nil)
+			resp, err := h.ts.Client().Post(h.ts.URL+"/v1/agents/"+run.AgentID+"/cancel", "application/json", nil)
 			if err != nil {
 				t.Fatal(err)
 			}

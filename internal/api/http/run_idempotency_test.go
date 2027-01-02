@@ -77,35 +77,37 @@ func TestIdempotencyKey_ASecondDetachedCallReturnsTheFirstRun(t *testing.T) {
 // A join on a key that is already held waits for that run and answers with
 // its result, read from the row.
 func TestIdempotencyKey_AJoinWaitsForTheRunThatHoldsTheKey(t *testing.T) {
-	s, gate := newGatedBatchServer(t, 4)
-	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
-	first := batchOne(t, s, ctx, "detach", 0, keyed("k1", "u1"))
+	onFakeClock(t, func(t *testing.T) {
+		s, gate := newGatedBatchServer(t, 4)
+		ctx := authz.WithMode(context.Background(), authz.ModeCompat)
+		first := batchOne(t, s, ctx, "detach", 0, keyed("k1", "u1"))
 
-	joined := make(chan connector.SpawnRunResult, 1)
-	go func() { joined <- batchOne(t, s, ctx, "join", 0, keyed("k1", "u1")) }()
-	select {
-	case r := <-joined:
-		t.Fatalf("the join returned while the run was still going: %+v", r)
-	case <-time.After(3 * existingRunPollInterval):
-	}
-	gate <- struct{}{}
-	select {
-	case r := <-joined:
-		if !r.Deduplicated || r.RunID != first.RunID || r.Status != "completed" || r.FinalText != "partial" {
-			t.Errorf("join = %+v, want the first run completed with its answer, deduplicated", r)
+		joined := make(chan connector.SpawnRunResult, 1)
+		go func() { joined <- batchOne(t, s, ctx, "join", 0, keyed("k1", "u1")) }()
+		select {
+		case r := <-joined:
+			t.Fatalf("the join returned while the run was still going: %+v", r)
+		case <-time.After(3 * existingRunPollInterval):
 		}
-		if r.Usage == nil || r.Usage.OutputTokens == 0 {
-			t.Errorf("join usage = %+v, want the run's usage from its row", r.Usage)
+		gate <- struct{}{}
+		select {
+		case r := <-joined:
+			if !r.Deduplicated || r.RunID != first.RunID || r.Status != "completed" || r.FinalText != "partial" {
+				t.Errorf("join = %+v, want the first run completed with its answer, deduplicated", r)
+			}
+			if r.Usage == nil || r.Usage.OutputTokens == 0 {
+				t.Errorf("join usage = %+v, want the run's usage from its row", r.Usage)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the join did not return after the run ended")
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the join did not return after the run ended")
-	}
 
-	// And once more after the run has ended: answered at once.
-	again := batchOne(t, s, ctx, "join", 0, keyed("k1", "u1"))
-	if !again.Deduplicated || again.RunID != first.RunID || again.Status != "completed" || again.FinalText != "partial" {
-		t.Errorf("a join after the end = %+v", again)
-	}
+		// And once more after the run has ended: answered at once.
+		again := batchOne(t, s, ctx, "join", 0, keyed("k1", "u1"))
+		if !again.Deduplicated || again.RunID != first.RunID || again.Status != "completed" || again.FinalText != "partial" {
+			t.Errorf("a join after the end = %+v", again)
+		}
+	})
 }
 
 // The joiner did not start the run, so its timeout ends the wait and nothing

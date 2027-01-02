@@ -423,69 +423,78 @@ func TestResume_RefusedChildIsRetriedForItsFanoutParent(t *testing.T) {
 		{"caller rules", "alice", runConfigRecord{ACLOrigin: &aclOriginRecord{Subject: "alice", Class: "member"}}, func(e *fanoutFaultEnv) *atomic.Bool { return e.acl }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := fanoutFaultFixture(t)
-			parent := e.pausedRun(t, "breeder", "alice", "", runConfigRecord{})
-			child := e.pausedRun(t, "worker", tc.user, parent.ID, tc.rec)
-			e.blockOn(t, parent, child, "worker")
+			onFakeClock(t, func(t *testing.T) {
+				e := fanoutFaultFixture(t)
+				parent := e.pausedRun(t, "breeder", "alice", "", runConfigRecord{})
+				child := e.pausedRun(t, "worker", tc.user, parent.ID, tc.rec)
+				e.blockOn(t, parent, child, "worker")
 
-			tc.flag(e).Store(true)
-			report := e.srv.resumePausedRunsReport(context.Background())
-			if report.Resumed != 1 || len(report.Warnings) != 1 {
-				t.Fatalf("report = %+v, want the parent resumed and the child refused", report)
-			}
-			if _, live := e.srv.cancelReg.Get(child.AgentID); live || !stillPaused(t, e.srv, child) {
-				t.Fatalf("the refused child is live=%v; want it paused with nothing registered", live)
-			}
+				tc.flag(e).Store(true)
+				report := e.srv.resumePausedRunsReport(context.Background())
+				if report.Resumed != 1 || len(report.Warnings) != 1 {
+					t.Fatalf("report = %+v, want the parent resumed and the child refused", report)
+				}
+				if _, live := e.srv.cancelReg.Get(child.AgentID); live || !stillPaused(t, e.srv, child) {
+					t.Fatalf("the refused child is live=%v; want it paused with nothing registered", live)
+				}
 
-			tc.flag(e).Store(false)
-			if got := e.waitEnded(t, parent); got.Status != store.RunCompleted {
-				t.Fatalf("the parent ended %s: %s", got.Status, got.ErrorMsg)
-			}
-			if res := e.fanoutResult(t, parent); !res.Ok || res.RunID != child.ID {
-				t.Errorf("the parent's result is %+v, want the child's", res)
-			}
+				tc.flag(e).Store(false)
+				if got := e.waitEnded(t, parent); got.Status != store.RunCompleted {
+					t.Fatalf("the parent ended %s: %s", got.Status, got.ErrorMsg)
+				}
+				if res := e.fanoutResult(t, parent); !res.Ok || res.RunID != child.ID {
+					t.Errorf("the parent's result is %+v, want the child's", res)
+				}
+			})
 		})
 	}
 }
 
 // A refused child that itself waits for a refused child: both are tried again.
 func TestResume_RefusedChildrenAreRetriedDownTheTree(t *testing.T) {
-	e := fanoutFaultFixture(t)
-	top := e.pausedRun(t, "breeder", "alice", "", runConfigRecord{})
-	mid := e.pausedRun(t, "mid", "alice", top.ID, runConfigRecord{})
-	leaf := e.pausedRun(t, "worker", "alice", mid.ID, runConfigRecord{})
-	e.blockOn(t, top, mid, "mid")
-	e.blockOn(t, mid, leaf, "worker")
+	onFakeClock(t, func(t *testing.T) {
+		e := fanoutFaultFixture(t)
+		top := e.pausedRun(t, "breeder", "alice", "", runConfigRecord{})
+		mid := e.pausedRun(t, "mid", "alice", top.ID, runConfigRecord{})
+		leaf := e.pausedRun(t, "worker", "alice", mid.ID, runConfigRecord{})
+		e.blockOn(t, top, mid, "mid")
+		e.blockOn(t, mid, leaf, "worker")
 
-	e.volumes.Store(true)
-	if report := e.srv.resumePausedRunsReport(context.Background()); report.Resumed != 1 || len(report.Warnings) != 2 {
-		t.Fatalf("report = %+v, want only the top run resumed", report)
-	}
-	e.volumes.Store(false)
-	for _, run := range []store.Run{top, mid, leaf} {
-		if got := e.waitEnded(t, run); got.Status != store.RunCompleted {
-			t.Errorf("%s ended %s: %s", run.AgentID, got.Status, got.ErrorMsg)
+		e.volumes.Store(true)
+		if report := e.srv.resumePausedRunsReport(context.Background()); report.Resumed != 1 || len(report.Warnings) != 2 {
+			t.Fatalf("report = %+v, want only the top run resumed", report)
 		}
-	}
+		e.volumes.Store(false)
+		for _, run := range []store.Run{top, mid, leaf} {
+			if got := e.waitEnded(t, run); got.Status != store.RunCompleted {
+				t.Errorf("%s ended %s: %s", run.AgentID, got.Status, got.ErrorMsg)
+			}
+		}
+	})
 }
 
 // A child that stays refused does not hold its parent for ever: past the
 // backstop the parent goes on, told that the child has no result.
 func TestResume_FanoutParentGivesUpOnAChildThatStaysRefused(t *testing.T) {
-	e := fanoutFaultFixture(t)
-	e.srv.childAwaitBackstop = time.Second
-	parent := e.pausedRun(t, "breeder", "alice", "", runConfigRecord{})
-	child := e.pausedRun(t, "worker", "alice", parent.ID, runConfigRecord{})
-	e.blockOn(t, parent, child, "worker")
+	onFakeClock(t, func(t *testing.T) {
+		e := fanoutFaultFixture(t)
+		life, stop := context.WithCancel(context.Background())
+		defer stop() // the child's retry goes on after its parent gave up
+		e.srv.SetLifetime(life)
+		e.srv.childAwaitBackstop = time.Second
+		parent := e.pausedRun(t, "breeder", "alice", "", runConfigRecord{})
+		child := e.pausedRun(t, "worker", "alice", parent.ID, runConfigRecord{})
+		e.blockOn(t, parent, child, "worker")
 
-	e.volumes.Store(true)
-	e.srv.resumePausedRunsReport(context.Background())
-	if got := e.waitEnded(t, parent); got.Status != store.RunCompleted {
-		t.Fatalf("the parent ended %s: %s", got.Status, got.ErrorMsg)
-	}
-	if res := e.fanoutResult(t, parent); res.Ok {
-		t.Errorf("the parent's result is %+v, want the child reported as not finished", res)
-	}
+		e.volumes.Store(true)
+		e.srv.resumePausedRunsReport(context.Background())
+		if got := e.waitEnded(t, parent); got.Status != store.RunCompleted {
+			t.Fatalf("the parent ended %s: %s", got.Status, got.ErrorMsg)
+		}
+		if res := e.fanoutResult(t, parent); res.Ok {
+			t.Errorf("the parent's result is %+v, want the child reported as not finished", res)
+		}
+	})
 }
 
 // Only a run somebody waits for is tried again by the pass: a refused top-level

@@ -6,7 +6,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -39,9 +38,7 @@ func bodyDeadlineConnFor(t *testing.T, legacy string, h func(*Server) http.Handl
 	if h != nil {
 		handler = h(s)
 	}
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
-	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	conn, err := dialServer(t.Context(), memoryServer(t, handler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,16 +85,18 @@ func TestAuthMiddleware_ARefusedCallersStalledBodyIsCutOff(t *testing.T) {
 		{"scope not held", bodyDeadlineMember, length, 0, http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			conn, br := bodyDeadlineConn(t, nil)
-			for range tc.failures {
-				fmt.Fprint(conn, postHead("wrong-guess", "Content-Length: 2")+"{}")
-				wantStatus(t, br, http.StatusUnauthorized)
-			}
-			fmt.Fprint(conn, postHead(tc.bearer, tc.framing))
-			wantStatus(t, br, tc.want)
-			if _, err := br.ReadByte(); err != io.EOF {
-				t.Fatalf("after the refusal: %v, want the connection closed", err)
-			}
+			onFakeClock(t, func(t *testing.T) {
+				conn, br := bodyDeadlineConn(t, nil)
+				for range tc.failures {
+					fmt.Fprint(conn, postHead("wrong-guess", "Content-Length: 2")+"{}")
+					wantStatus(t, br, http.StatusUnauthorized)
+				}
+				fmt.Fprint(conn, postHead(tc.bearer, tc.framing))
+				wantStatus(t, br, tc.want)
+				if _, err := br.ReadByte(); err != io.EOF {
+					t.Fatalf("after the refusal: %v, want the connection closed", err)
+				}
+			})
 		})
 	}
 }
@@ -147,16 +146,18 @@ func TestMux_AStalledBodyIsCutOffOnEveryKindOfRoute(t *testing.T) {
 		{"open mode, refused by its guard", "POST /v1/runs" + stalled + "Sec-Fetch-Site: cross-site\r\n", true, http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			legacy := bodyDeadlineLegacy
-			if tc.open {
-				legacy = ""
-			}
-			conn, br := bodyDeadlineConnFor(t, legacy, nil)
-			fmt.Fprint(conn, tc.request+"\r\n{")
-			wantStatus(t, br, tc.want)
-			if _, err := br.ReadByte(); err != io.EOF {
-				t.Fatalf("after the answer: %v, want the connection closed", err)
-			}
+			onFakeClock(t, func(t *testing.T) {
+				legacy := bodyDeadlineLegacy
+				if tc.open {
+					legacy = ""
+				}
+				conn, br := bodyDeadlineConnFor(t, legacy, nil)
+				fmt.Fprint(conn, tc.request+"\r\n{")
+				wantStatus(t, br, tc.want)
+				if _, err := br.ReadByte(); err != io.EOF {
+					t.Fatalf("after the answer: %v, want the connection closed", err)
+				}
+			})
 		})
 	}
 }
@@ -166,16 +167,18 @@ func TestMux_AStalledBodyIsCutOffOnEveryKindOfRoute(t *testing.T) {
 func TestBodyDeadline_ComesBackWhenAnAdmittedCallerIsRefused(t *testing.T) {
 	for name, legacy := range map[string]string{"bearer": bodyDeadlineLegacy, "open mode": ""} {
 		t.Run(name, func(t *testing.T) {
-			conn, br := bodyDeadlineConnFor(t, legacy, func(s *Server) http.Handler {
-				return s.bodyDeadline(s.authMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-					http.Error(w, "paused", http.StatusServiceUnavailable)
-				})))
+			onFakeClock(t, func(t *testing.T) {
+				conn, br := bodyDeadlineConnFor(t, legacy, func(s *Server) http.Handler {
+					return s.bodyDeadline(s.authMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+						http.Error(w, "paused", http.StatusServiceUnavailable)
+					})))
+				})
+				fmt.Fprint(conn, postHead(legacy, "Content-Length: 1000"))
+				wantStatus(t, br, http.StatusServiceUnavailable)
+				if _, err := br.ReadByte(); err != io.EOF {
+					t.Fatalf("after the refusal: %v, want the connection closed", err)
+				}
 			})
-			fmt.Fprint(conn, postHead(legacy, "Content-Length: 1000"))
-			wantStatus(t, br, http.StatusServiceUnavailable)
-			if _, err := br.ReadByte(); err != io.EOF {
-				t.Fatalf("after the refusal: %v, want the connection closed", err)
-			}
 		})
 	}
 }
@@ -183,16 +186,18 @@ func TestBodyDeadline_ComesBackWhenAnAdmittedCallerIsRefused(t *testing.T) {
 // Open mode admits everyone, so a slow upload arrives there too, and the
 // connection serves the next request after it.
 func TestBodyDeadline_AnOpenModeSlowBodyArrives(t *testing.T) {
-	const size = 300 << 10
-	conn, br := bodyDeadlineConnFor(t, "", func(s *Server) http.Handler {
-		return s.bodyDeadline(s.authMiddleware(readsBody(size)))
+	onFakeClock(t, func(t *testing.T) {
+		const size = 300 << 10
+		conn, br := bodyDeadlineConnFor(t, "", func(s *Server) http.Handler {
+			return s.bodyDeadline(s.authMiddleware(readsBody(size)))
+		})
+		for range 2 {
+			fmt.Fprint(conn, postHead("", fmt.Sprintf("Content-Length: %d", size)))
+			time.Sleep(3 * bodyDeadlineShort)
+			fmt.Fprint(conn, strings.Repeat("a", size))
+			wantStatus(t, br, http.StatusOK)
+		}
 	})
-	for range 2 {
-		fmt.Fprint(conn, postHead("", fmt.Sprintf("Content-Length: %d", size)))
-		time.Sleep(3 * bodyDeadlineShort)
-		fmt.Fprint(conn, strings.Repeat("a", size))
-		wantStatus(t, br, http.StatusOK)
-	}
 }
 
 // A stream answered to a caller whose body arrived outlives the deadline, on an
@@ -214,16 +219,18 @@ func TestBodyDeadline_AStreamIsNotCut(t *testing.T) {
 		"public":   func(s *Server) http.Handler { return s.bodyDeadline(stream) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			conn, br := bodyDeadlineConn(t, h)
-			fmt.Fprint(conn, postHead(bodyDeadlineLegacy, "Content-Length: 2")+"{}")
-			resp, err := http.ReadResponse(br, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer resp.Body.Close()
-			if b, _ := io.ReadAll(resp.Body); string(b) != "served" {
-				t.Fatalf("answer = %q, want it served past the deadline", b)
-			}
+			onFakeClock(t, func(t *testing.T) {
+				conn, br := bodyDeadlineConn(t, h)
+				fmt.Fprint(conn, postHead(bodyDeadlineLegacy, "Content-Length: 2")+"{}")
+				resp, err := http.ReadResponse(br, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer resp.Body.Close()
+				if b, _ := io.ReadAll(resp.Body); string(b) != "served" {
+					t.Fatalf("answer = %q, want it served past the deadline", b)
+				}
+			})
 		})
 	}
 }

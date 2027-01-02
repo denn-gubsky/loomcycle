@@ -50,40 +50,42 @@ func TestResumeCluster_AFreeSlotKeepsTheSessionLockThroughout(t *testing.T) {
 // another replica holds the session when it is admitted, it goes back to
 // paused — never failed — and is resumed once the session is free.
 func TestResumeCluster_ASessionTakenWhileItWaitedPutsTheRunBackToPaused(t *testing.T) {
-	srv, locker := clusterResumeServer(t, &recordingScriptedProvider{defaultS: endTurn()}, 300*time.Millisecond)
-	srv.sem = concurrency.New(1, 8, 0)
-	held, err := srv.sem.Acquire(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := pausedRunRow(t, srv, "worker", "a_cluster_wait", false, oneUserSeg("go"))
-	resumeOne(t, srv)
-	waitFor(t, "the run to queue with its lock let go", func() bool {
-		return srv.sem.Stats().Queued == 1 && locker.holding() == 0
-	})
-	// It beats while it waits, so another replica still counts it live.
-	time.Sleep(700 * time.Millisecond)
-	r, err := srv.store.GetRun(context.Background(), run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if age := time.Since(r.LastHeartbeatAt); age > 300*time.Millisecond {
-		t.Errorf("the waiting run's heartbeat is %s old, past the 300ms stale bound: another replica would see no live run", age)
-	}
-	other, ok := locker.TryLock(context.Background(), run.SessionID) // another replica's request
-	if !ok {
-		t.Fatal("fixture: the session lock is held while the run waits")
-	}
-	held()
-	waitFor(t, "the run to go back to paused", func() bool {
+	onFakeClock(t, func(t *testing.T) {
+		srv, locker := clusterResumeServer(t, &recordingScriptedProvider{defaultS: endTurn()}, 300*time.Millisecond)
+		srv.sem = concurrency.New(1, 8, 0)
+		held, err := srv.sem.Acquire(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := pausedRunRow(t, srv, "worker", "a_cluster_wait", false, oneUserSeg("go"))
+		resumeOne(t, srv)
+		waitFor(t, "the run to queue with its lock let go", func() bool {
+			return srv.sem.Stats().Queued == 1 && locker.holding() == 0
+		})
+		// It beats while it waits, so another replica still counts it live.
+		time.Sleep(700 * time.Millisecond)
 		r, err := srv.store.GetRun(context.Background(), run.ID)
-		return err == nil && r.Status == store.RunRunning && r.PauseState == store.PauseStatePaused
+		if err != nil {
+			t.Fatal(err)
+		}
+		if age := time.Since(r.LastHeartbeatAt); age > 300*time.Millisecond {
+			t.Errorf("the waiting run's heartbeat is %s old, past the 300ms stale bound: another replica would see no live run", age)
+		}
+		other, ok := locker.TryLock(context.Background(), run.SessionID) // another replica's request
+		if !ok {
+			t.Fatal("fixture: the session lock is held while the run waits")
+		}
+		held()
+		waitFor(t, "the run to go back to paused", func() bool {
+			r, err := srv.store.GetRun(context.Background(), run.ID)
+			return err == nil && r.Status == store.RunRunning && r.PauseState == store.PauseStatePaused
+		})
+		if runStatusIs(srv, run.ID, store.RunFailed) {
+			t.Fatal("the run was failed for a busy session")
+		}
+		other()
+		waitFor(t, "the run to be resumed once the session is free", func() bool { return runStatusIs(srv, run.ID, store.RunCompleted) })
 	})
-	if runStatusIs(srv, run.ID, store.RunFailed) {
-		t.Fatal("the run was failed for a busy session")
-	}
-	other()
-	waitFor(t, "the run to be resumed once the session is free", func() bool { return runStatusIs(srv, run.ID, store.RunCompleted) })
 }
 
 // overlapProvider records how many of its calls ran at once.
@@ -180,43 +182,45 @@ func TestResumeCluster_APausingSiblingKeepsTheSessionBusy(t *testing.T) {
 // everything: scheduled before, its first try finds the run still registered
 // (errRunAlreadyLive) and gives up, leaving the row paused on one replica.
 func TestResumeCluster_TheBusyRetryIsScheduledAfterTheTeardown(t *testing.T) {
-	srv, locker := clusterResumeServer(t, &recordingScriptedProvider{defaultS: endTurn()}, 0)
-	srv.sem = concurrency.New(1, 8, 0)
-	held, err := srv.sem.Acquire(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := pausedRunRow(t, srv, "worker", "a_requeue_order", false, oneUserSeg("go"))
-	var mu sync.Mutex
-	requeued, registeredThen := false, false
-	srv.runPhaseHook = func(phase string) {
-		if phase != "resume.requeue" {
-			return
+	onFakeClock(t, func(t *testing.T) {
+		srv, locker := clusterResumeServer(t, &recordingScriptedProvider{defaultS: endTurn()}, 0)
+		srv.sem = concurrency.New(1, 8, 0)
+		held, err := srv.sem.Acquire(context.Background())
+		if err != nil {
+			t.Fatal(err)
 		}
-		_, live := srv.cancelReg.Get(run.AgentID)
+		run := pausedRunRow(t, srv, "worker", "a_requeue_order", false, oneUserSeg("go"))
+		var mu sync.Mutex
+		requeued, registeredThen := false, false
+		srv.runPhaseHook = func(phase string) {
+			if phase != "resume.requeue" {
+				return
+			}
+			_, live := srv.cancelReg.Get(run.AgentID)
+			mu.Lock()
+			requeued, registeredThen = true, live
+			mu.Unlock()
+		}
+		resumeOne(t, srv)
+		waitFor(t, "the run to queue with its lock let go", func() bool {
+			return srv.sem.Stats().Queued == 1 && locker.holding() == 0
+		})
+		other, ok := locker.TryLock(context.Background(), run.SessionID)
+		if !ok {
+			t.Fatal("fixture: the session lock is held while the run waits")
+		}
+		held()
+		waitFor(t, "the busy retry to be scheduled", func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return requeued
+		})
 		mu.Lock()
-		requeued, registeredThen = true, live
+		if registeredThen {
+			t.Error("the busy retry was scheduled while the run was still registered: its first try finds it live and gives up")
+		}
 		mu.Unlock()
-	}
-	resumeOne(t, srv)
-	waitFor(t, "the run to queue with its lock let go", func() bool {
-		return srv.sem.Stats().Queued == 1 && locker.holding() == 0
+		other()
+		waitFor(t, "the run to be resumed once the session is free", func() bool { return runStatusIs(srv, run.ID, store.RunCompleted) })
 	})
-	other, ok := locker.TryLock(context.Background(), run.SessionID)
-	if !ok {
-		t.Fatal("fixture: the session lock is held while the run waits")
-	}
-	held()
-	waitFor(t, "the busy retry to be scheduled", func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return requeued
-	})
-	mu.Lock()
-	if registeredThen {
-		t.Error("the busy retry was scheduled while the run was still registered: its first try finds it live and gives up")
-	}
-	mu.Unlock()
-	other()
-	waitFor(t, "the run to be resumed once the session is free", func() bool { return runStatusIs(srv, run.ID, store.RunCompleted) })
 }

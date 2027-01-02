@@ -170,33 +170,35 @@ func TestAuthGuard_ReleaseAndSeen(t *testing.T) {
 // A password gate is one target whatever account is tried, and a sign-in
 // through it makes the address known.
 func TestAuthGuard_PasswordGuessesCountForTheGate(t *testing.T) {
-	f, ctx := watchedFixture(t), context.Background()
-	login := func(addr, user, pass string) int {
-		return f.from(addr, "", "POST", "/v1/_auth/complete/local", jsonBody(t, map[string]string{"login": user, "password": pass})).Code
-	}
-	// In turn: a gate checks one password per login at a time.
-	for a := range 11 {
-		for g := range 2 {
-			if code := login(fmt.Sprintf("203.0.113.%d", a+1), fmt.Sprintf("u%d", g), "wrong-password-123"); code != http.StatusUnauthorized {
-				t.Errorf("guess: %d", code)
+	onFakeClock(t, func(t *testing.T) {
+		f, ctx := watchedFixture(t), context.Background()
+		login := func(addr, user, pass string) int {
+			return f.from(addr, "", "POST", "/v1/_auth/complete/local", jsonBody(t, map[string]string{"login": user, "password": pass})).Code
+		}
+		// In turn: a gate checks one password per login at a time.
+		for a := range 11 {
+			for g := range 2 {
+				if code := login(fmt.Sprintf("203.0.113.%d", a+1), fmt.Sprintf("u%d", g), "wrong-password-123"); code != http.StatusUnauthorized {
+					t.Errorf("guess: %d", code)
+				}
 			}
 		}
-	}
-	f.srv.authWatch().Flush(ctx)
-	target := authguard.PasswordTarget("local")
-	// One password over two accounts is two different guesses.
-	creds, sources, err := f.st.AuthGuessTally(ctx, target, time.Time{}.AddDate(1999, 0, 0))
-	if err != nil || creds != 2 || sources != 11 {
-		t.Fatalf("tally = %d credentials, %d sources, %v; want 2, 11", creds, sources, err)
-	}
-	b := f.redeemed(t, "local", "ann", f.inviteCode(t, bAcmeOp, "local", `{}`))
-	if code, _ := b.me(); code != http.StatusOK {
-		t.Fatalf("signed in: %d", code)
-	}
-	f.srv.authWatch().Flush(ctx)
-	if row, err := f.st.AuthSourceGet(ctx, f.srv.watchedSourceKey("127.0.0.1")); err != nil || row.KnownUntil.IsZero() {
-		t.Fatalf("a sign-in did not make its address known: %+v, %v", row, err)
-	}
+		f.srv.authWatch().Flush(ctx)
+		target := authguard.PasswordTarget("local")
+		// One password over two accounts is two different guesses.
+		creds, sources, err := f.st.AuthGuessTally(ctx, target, time.Time{}.AddDate(1999, 0, 0))
+		if err != nil || creds != 2 || sources != 11 {
+			t.Fatalf("tally = %d credentials, %d sources, %v; want 2, 11", creds, sources, err)
+		}
+		b := f.redeemed(t, "local", "ann", f.inviteCode(t, bAcmeOp, "local", `{}`))
+		if code, _ := b.me(); code != http.StatusOK {
+			t.Fatalf("signed in: %d", code)
+		}
+		f.srv.authWatch().Flush(ctx)
+		if row, err := f.st.AuthSourceGet(ctx, f.srv.watchedSourceKey("127.0.0.1")); err != nil || row.KnownUntil.IsZero() {
+			t.Fatalf("a sign-in did not make its address known: %+v, %v", row, err)
+		}
+	})
 }
 
 func TestAuthGuard_LimitsModeLooksForNothing(t *testing.T) {
