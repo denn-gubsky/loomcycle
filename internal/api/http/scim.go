@@ -1408,20 +1408,33 @@ func (g *scimTenantGroups) load(ctx context.Context, st store.Store, tenant stri
 // first, so its repeat finds no change there. A member somebody else added is
 // left out. group is that loomcycle group. mayJoin is false when a sync would
 // put no member in a group of that key (the gate makes none, or its name is
-// unusable or taken). It is true, though nobody will join, for a group not made
-// yet whose name is a manager group's or in an exemption: syncGroupsWith refuses
-// those later.
+// unusable, taken, or one a sync makes no group under), so that a write of it
+// does not try every member again.
 func (s *Server) scimGroupHolders(ctx context.Context, c scimCtx, groups *scimTenantGroups, key string) (group string, holders []string, mayJoin bool, err error) {
 	if err := groups.load(ctx, s.store, c.tenant); err != nil {
 		return "", nil, false, err
 	}
 	// What the sync of somebody in no group would do names the group.
 	plan := identity.SyncPlan(c.g.Name, c.tenant, c.g.Identity, []string{key}, identityGroups(groups.all), nil)
-	if len(plan.Add) == 0 || len(plan.Create) > 0 {
-		return "", nil, len(plan.Add) > 0, nil
+	if len(plan.Create) > 0 {
+		refused, err := s.syncMakesNoGroup(ctx, c.tenant, plan.Create[0].Name)
+		return "", nil, !refused && err == nil, err
+	}
+	if len(plan.Add) == 0 {
+		return "", nil, false, nil
 	}
 	holders, err = s.scimGateMembers(ctx, c, plan.Add[0])
 	return plan.Add[0], holders, err == nil, err
+}
+
+// syncMakesNoGroup reports a name syncGroupsWith provisions no group under: a
+// manager group's, or one an exemption lists (aclDropExemptGroupClaims).
+func (s *Server) syncMakesNoGroup(ctx context.Context, tenant, name string) (bool, error) {
+	if s.managerGroupsOf(nil)[name] {
+		return true, nil
+	}
+	exempt, err := s.aclExemptGroupNames(ctx, tenant)
+	return exempt[name], err
 }
 
 // scimGateMembers is the users the gate itself added to a loomcycle group.

@@ -693,6 +693,76 @@ func TestSCIM_ADeleteKeepsAGroupThatGainedAMemberMeanwhile(t *testing.T) {
 	}
 }
 
+// A SCIM group whose loomcycle group a sync will not make gives its members
+// nothing, so a later write of it does not sync and audit every one again.
+func TestSCIM_AGroupNobodyCanJoinIsNotSyncedOnEveryWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, f *gateFixture)
+		rows  int // auth_exempt_group_not_provisioned, after the create
+	}{
+		{"an exemption names it", func(t *testing.T, f *gateFixture) {
+			if _, err := f.st.AclDefPut(context.Background(), store.AclDefRow{TenantID: "acme", Name: "restricted",
+				Rules: []byte(`[{"effect":"deny","actions":["retire"],"resources":["def:acl/x"]}]`)}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.st.AclBindingPut(context.Background(), store.AclBindingRow{TenantID: "acme", ACLName: "restricted",
+				SubjectKind: "tenant", ExceptGroups: []string{"editors"}}); err != nil {
+				t.Fatal(err)
+			}
+		}, 1},
+		{"it is a manager group's name", func(_ *testing.T, f *gateFixture) { setManagerGroups(f.srv, "local", "editors") }, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSCIMFixture(t, scimOpts{trusted: true, groups: true})
+			tc.setup(t, f)
+			aliceID, alice := f.scimUser(t, bSCIMAcme, "alice@acme.test")
+			body := jsonBody(t, map[string]any{"displayName": "Editors", "members": []map[string]string{{"value": aliceID}}})
+			h := hook(f)
+			syncs := 0
+			count := func() { h.onGroupsOfSubject[alice] = func() { syncs++ } } // once per write
+			count()
+			code, out := f.call(t, bSCIMAcme, "POST", "/scim/v2/Groups", body)
+			if code != http.StatusCreated {
+				t.Fatalf("create = %d %v", code, out)
+			}
+			if n := len(f.auditOf("auth_exempt_group_not_provisioned")); syncs != 1 || n != tc.rows {
+				t.Fatalf("the create synced alice %d times with %d refusals on the record, want 1 and %d", syncs, n, tc.rows)
+			}
+			for range 2 {
+				count()
+				if code, out := f.call(t, bSCIMAcme, "PUT", "/scim/v2/Groups/"+out["id"].(string), body); code != http.StatusOK {
+					t.Fatalf("put = %d %v", code, out)
+				}
+			}
+			if n := len(f.auditOf("auth_exempt_group_not_provisioned")); syncs != 1 || n != tc.rows {
+				t.Errorf("after two unchanged writes: %d syncs of alice and %d refusals on the record, want 1 and %d still", syncs, n, tc.rows)
+			}
+		})
+	}
+}
+
+// A create takes out whom the gate left in the loomcycle group of its name, not
+// a member somebody added by hand.
+func TestSCIM_ANewGroupKeepsAMemberAddedByHand(t *testing.T) {
+	f := newSCIMFixture(t, scimOpts{trusted: true, groups: true})
+	ctx := context.Background()
+	_, alice := f.scimUser(t, bSCIMAcme, "alice@acme.test")
+	_, carol := f.scimUser(t, bSCIMAcme, "carol@acme.test")
+	f.strand(t, alice, "sales")
+	if err := f.st.GroupMemberAdd(ctx, store.GroupMemberRow{TenantID: "acme", GroupName: "sales",
+		MemberKind: store.GroupMemberUser, MemberID: carol, AddedBy: "acme-op"}); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := f.call(t, bSCIMAcme, "POST", "/scim/v2/Groups", `{"displayName":"Sales"}`); code != http.StatusCreated {
+		t.Fatalf("create = %d %v", code, out)
+	}
+	rows, err := f.st.GroupMembers(ctx, "acme", "sales")
+	if err != nil || len(rows) != 1 || rows[0].MemberID != carol {
+		t.Errorf("sales after the create = %v, %v; want only the member added by hand", rows, err)
+	}
+}
+
 // strand puts subject in a loomcycle group, as the gate, for a provider group
 // SCIM does not have.
 func (f *gateFixture) strand(t *testing.T, subject, group string) {
