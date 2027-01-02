@@ -9,6 +9,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem/sqlmemtest"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -79,7 +80,7 @@ func TestMemorySearch_DeletedChunksAreNeverReturned(t *testing.T) {
 // full-text leg, for a caller whose rules deny nothing.
 func TestMemorySearch_DeletedChunksAreNeverReturnedOnPostgres(t *testing.T) {
 	st, _ := pgVectorStoreOrSkip(t)
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
+	mgr, err := sqlmemtest.New(sqlmem.Config{Root: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}

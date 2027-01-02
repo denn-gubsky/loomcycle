@@ -75,6 +75,17 @@ func TestSign_NodePromptsAreContentIdentifying(t *testing.T) {
 // The literal below was produced by the code as it stood BEFORE SystemPrompt and
 // Layout existed. Do not regenerate it to make this test pass — a diff here
 // means stored hashes just became wrong.
+func TestSign_TheWalkGroupIsContentIdentifying(t *testing.T) {
+	d := Definition{Entry: "a", States: []State{{ID: "a", Handler: Handler{Kind: HandlerTerminal}}}}
+	none := Sign("t", d)
+	d.WalkLimit = &WalkLimit{Group: "g"}
+	g := Sign("t", d)
+	d.WalkLimit = &WalkLimit{Group: "h"}
+	if h := Sign("t", d); none == g || g == h {
+		t.Errorf("hashes %s, %s, %s: naming or changing the walk group must make a new version", none, g, h)
+	}
+}
+
 func TestSign_ByteStableForDefinitionsWithoutTheNewFields(t *testing.T) {
 	d := Definition{Entry: "a", States: []State{{ID: "a", Handler: Handler{Kind: HandlerTerminal}}}}
 

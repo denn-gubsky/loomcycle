@@ -66,10 +66,23 @@ func makeServer(t *testing.T, prov providers.Provider, cfg *config.Config) (*Ser
 	if err != nil {
 		t.Fatal(err)
 	}
+	return makeServerOn(t, st, prov, cfg), dbPath
+}
+
+// makeSQLiteServer is makeServer for a test that opens or reads the database
+// file itself: on Postgres the returned path names no file.
+func makeSQLiteServer(t *testing.T, prov providers.Provider, cfg *config.Config) (*Server, string) {
+	t.Helper()
+	dbPath := filepath.Join(t.TempDir(), "tracking.db")
+	return makeServerOn(t, openSQLite(t, dbPath), prov, cfg), dbPath
+}
+
+func makeServerOn(t *testing.T, st store.Store, prov providers.Provider, cfg *config.Config) *Server {
+	t.Helper()
 	t.Cleanup(func() { _ = st.Close() })
 	srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{}, concurrency.New(8, 8, time.Second), st)
 	stopDetachedOnCleanup(t, srv)
-	return srv, dbPath
+	return srv
 }
 
 // stopDetachedOnCleanup ends the goroutines srv started that outlive a call —

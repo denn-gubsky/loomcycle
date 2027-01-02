@@ -10,13 +10,14 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/store/sqlshared"
 )
 
 // RFC DI D5: configured (created, not started) runs. See the store.Store
 // interface for the contract of each operation.
 
 func (s *Store) CreateConfiguredRun(ctx context.Context, sessionID string, identity store.RunIdentity, draft json.RawMessage) (store.Run, error) {
-	return s.createRun(ctx, sessionID, identity, store.RunConfigured, draft)
+	return s.createRun(ctx, s.pool, sessionID, identity, store.RunConfigured, draft)
 }
 
 // draftGuardErr turns "the guarded statement matched no row" into the right
@@ -70,7 +71,7 @@ func (s *Store) UpdateRunDraft(ctx context.Context, runID string, draft json.Raw
 }
 
 func (s *Store) StartConfiguredRun(ctx context.Context, runID string, identity store.RunIdentity, draft json.RawMessage) (store.Run, error) {
-	n, err := s.startRun(ctx, runID, identity, store.RunConfigured, draft)
+	n, err := s.startRun(ctx, s.pool, runID, identity, store.RunConfigured, draft)
 	if err != nil {
 		return store.Run{}, fmt.Errorf("start configured run: %w", err)
 	}
@@ -83,9 +84,9 @@ func (s *Store) StartConfiguredRun(ctx context.Context, runID string, identity s
 // startRun moves a run from status `from` to running and records what was
 // resolved at start; with a non-empty draft, only while the stored draft is
 // still that one. Returns how many rows moved (0 or 1).
-func (s *Store) startRun(ctx context.Context, runID string, identity store.RunIdentity, from store.RunStatus, draft json.RawMessage) (int64, error) {
+func (s *Store) startRun(ctx context.Context, ex sqlshared.PgxRunner, runID string, identity store.RunIdentity, from store.RunStatus, draft json.RawMessage) (int64, error) {
 	now := time.Now().UTC()
-	tag, err := s.pool.Exec(ctx,
+	tag, err := ex.Exec(ctx,
 		`UPDATE runs SET
 			status                  = $2,
 			started_at              = $3,

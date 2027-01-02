@@ -5,18 +5,16 @@ import (
 	"testing"
 )
 
-// TestAgentDefTool_CreateDedupsUnchangedDefOnPostgres is the store-level half
-// of the jsonb dedup miss: on Postgres the active definition comes back
-// re-spaced and key-reordered, so re-creating an unchanged definition that
-// holds an unhashed capability list minted a new identical version each time.
-func TestAgentDefTool_CreateDedupsUnchangedDefOnPostgres(t *testing.T) {
-	st, _ := pgVectorStoreOrSkip(t)
+// TestAgentDefTool_CreateDedupsAnUnchangedDefWithUnhashedFields: on Postgres
+// (teststore.PostgresEnv, nightly) the active definition comes back re-spaced
+// and key-reordered, and re-creating an unchanged definition that holds an
+// unhashed capability list minted a new identical version each time.
+func TestAgentDefTool_CreateDedupsAnUnchangedDefWithUnhashedFields(t *testing.T) {
 	tool, ctx, cleanup := agentDefFixture(t)
 	defer cleanup()
-	tool.Store = st
 	ctx = operatorPlane(ctx)
 
-	const create = `{"op":"create","name":"dedup-pg","promote":true,"overlay":{` +
+	const create = `{"op":"create","name":"dedup","promote":true,"overlay":{` +
 		`"system_prompt":"stay the same",` +
 		`"skills":["alpha","beta"],` +
 		`"workspace":{"ops":["read","write"],"open":true,"share":true}}}`
@@ -38,7 +36,7 @@ func TestAgentDefTool_CreateDedupsUnchangedDefOnPostgres(t *testing.T) {
 		t.Fatalf("decode second create: %v", err)
 	}
 	if b["deduplicated"] != true || b["def_id"] != a["def_id"] {
-		t.Fatalf("re-creating an unchanged definition minted a new version on Postgres: first def_id=%v, second def_id=%v deduplicated=%v",
+		t.Fatalf("re-creating an unchanged definition minted a new version: first def_id=%v, second def_id=%v deduplicated=%v",
 			a["def_id"], b["def_id"], b["deduplicated"])
 	}
 }

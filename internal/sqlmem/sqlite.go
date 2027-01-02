@@ -964,11 +964,22 @@ func (b *sqliteBackend) close() error {
 
 // schemaStamped and stampSchema: sqlite keeps no stamp (Manager.EnsureStamped).
 // Its statements run in process, and the scope's file is the agent's to write.
-func (b *sqliteBackend) schemaStamped(context.Context, ScopeKey, string) (bool, error) {
-	return false, nil
+//
+// Tests are the exception: with Config.SchemaTemplates a new scope's document
+// file is a copy of one provisioned at the same stamp (schema_templates.go).
+func (b *sqliteBackend) schemaStamped(_ context.Context, key ScopeKey, stamp string) (bool, error) {
+	if b.cfg.SchemaTemplates == nil {
+		return false, nil
+	}
+	return b.scopeFromTemplate(key, stamp)
 }
 
-func (b *sqliteBackend) stampSchema(context.Context, ScopeKey, string) error { return nil }
+func (b *sqliteBackend) stampSchema(ctx context.Context, key ScopeKey, stamp string) error {
+	if b.cfg.SchemaTemplates == nil {
+		return nil
+	}
+	return b.saveTemplate(ctx, key, stamp)
+}
 
 // planeInUse: a stat is as cheap as a memo, so sqlite always looks.
 func (b *sqliteBackend) planeInUse(ScopeKey) bool { return false }

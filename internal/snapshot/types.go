@@ -72,6 +72,9 @@ type Sections struct {
 	// budgets before a resumed run makes its next call.
 	Users       UsersSection       `json:"users"`
 	TokenLimits TokenLimitsSection `json:"token_limits"`
+	// WalkGroups are the shared limits on team walks (RFC JR), restored before
+	// the queued walks that wait in them.
+	WalkGroups WalkGroupsSection `json:"walk_groups"`
 	// ACL is the RFC EY access control: rule lists, groups, memberships and
 	// bindings. Restored right after the users and before anything a resumed
 	// or re-queued run does, because those runs are re-narrowed by their
@@ -348,6 +351,28 @@ type ACLBindingEntry struct {
 	// ExceptGroups is the binding's exemptions (RFC HT D1); absent in a
 	// snapshot taken before them, which restores as no exemption.
 	ExceptGroups []string `json:"except_groups,omitempty"`
+}
+
+// WalkGroupsSection carries every walk group.
+type WalkGroupsSection struct {
+	Version string           `json:"version"`
+	Entries []WalkGroupEntry `json:"entries"`
+}
+
+// WalkGroupEntry is one walk group.
+type WalkGroupEntry struct {
+	TenantID   string    `json:"tenant_id,omitempty"`
+	Name       string    `json:"name"`
+	MaxRunning int       `json:"max_running"`
+	UpdatedAt  time.Time `json:"updated_at"`
+	UpdatedBy  string    `json:"updated_by,omitempty"`
+}
+
+// WalkPlaceEntry is a queued team walk's place in its group.
+type WalkPlaceEntry struct {
+	Group      string `json:"group"`
+	ChunkScope string `json:"chunk_scope,omitempty"`
+	ChunkID    string `json:"chunk_id,omitempty"`
 }
 
 // TokenLimitsSection carries every per-scope token budget and, optionally, the
@@ -1373,6 +1398,8 @@ type QueuedRunEntry struct {
 	QueuedInput json.RawMessage `json:"queued_input,omitempty"`
 	// SecretsDropped says the capture removed per-run secrets from it.
 	SecretsDropped bool `json:"secrets_dropped,omitempty"`
+	// WalkPlace is set for a team walk waiting in a walk group.
+	WalkPlace *WalkPlaceEntry `json:"walk_place,omitempty"`
 	// TranscriptEvents are the events the run has so far (its `queued`).
 	TranscriptEvents []TranscriptEvent `json:"transcript_events"`
 }

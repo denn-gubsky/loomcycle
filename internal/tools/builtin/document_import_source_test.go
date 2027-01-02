@@ -145,7 +145,7 @@ func TestImportMD_MarkdownCannotForgeProvenanceFields(t *testing.T) {
 	}
 	key := sidecarScope(t, d, ctx)
 	body, err := d.readBody(ctx, store.MemoryScopeUser, key, asStr(out["root_chunk_id"]))
-	if err != nil || !strings.Contains(string(body.Fields), `"keep":"me"`) {
+	if err != nil || !strings.Contains(canonJSON(t, body.Fields), `"keep":"me"`) {
 		t.Errorf("the root's own fields were lost: %s %v", body.Fields, err)
 	}
 }

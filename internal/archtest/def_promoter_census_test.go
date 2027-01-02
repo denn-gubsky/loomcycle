@@ -1,4 +1,4 @@
-package builtin
+package archtest
 
 import (
 	"go/ast"
@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 )
+
+// builtinDir holds the definition tools the census below reads.
+var builtinDir = filepath.Join("..", "tools", "builtin")
 
 // promoterSetActive maps each RFC HP family's pointer write to the least
 // number of production callers it has today, so the census below cannot pass
@@ -74,7 +77,7 @@ func guardedRetireMethods(t *testing.T) []string {
 // storeDefMethods lists the methods of the store interfaces whose name matches.
 func storeDefMethods(t *testing.T, match func(string) bool) []string {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join("..", "..", "store", "*.go"))
+	files, err := filepath.Glob(filepath.Join("..", "store", "*.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +173,7 @@ func TestDefPromoterCensus_EveryRetireOfAGuardedFamilyAsksTheGuard(t *testing.T)
 // tests and the store implementations left out.
 func eachProductionFunc(t *testing.T, visit func(file string, fn *ast.FuncDecl)) {
 	t.Helper()
-	root := filepath.Join("..", "..", "..")
+	root := moduleRoot(t)
 	for _, dir := range []string{"internal", "cmd"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -216,7 +219,7 @@ const promoterArg = 5
 // name "unknown" on a path nobody noticed. Store implementations and tests are
 // out of scope: they are the writers and fixtures, not callers.
 func TestDefPromoterCensus_EverySetActiveCallerPassesTheDerivedPromoter(t *testing.T) {
-	root := filepath.Join("..", "..", "..")
+	root := moduleRoot(t)
 	fset := token.NewFileSet()
 	found := map[string]int{}
 	var bad, unguarded []string
@@ -380,7 +383,7 @@ func isDerivedPromoter(method string, arg ast.Expr) bool {
 // the holder from tools.AuthorDefPromoter; this pins that it still does.
 func TestDefPromoterCensus_TheTeamPromoterReadsTheDerivedHolder(t *testing.T) {
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "teamdef.go", nil, 0)
+	f, err := parser.ParseFile(fset, filepath.Join(builtinDir, "teamdef.go"), nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -450,7 +453,7 @@ var nameFreeingOps = []struct{ file, fn, guard string }{
 // same holder question as a promote, or it launders a colleague's name.
 func TestDefPromoterCensus_EveryNameFreeingOpAsksTheGuard(t *testing.T) {
 	for _, op := range nameFreeingOps {
-		f, err := parser.ParseFile(token.NewFileSet(), op.file, nil, 0)
+		f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(builtinDir, op.file), nil, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

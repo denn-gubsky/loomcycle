@@ -118,7 +118,7 @@ func TestNoTrace_ANoTraceChildsAnswerIsStoredNowhereInItsOrdinaryParent(t *testi
 		for _, noTrace := range []bool{true, false} {
 			prov := &childRouter{parent: script}
 			cfg := noTraceConfig()
-			srv, dbPath := makeServer(t, prov, cfg)
+			srv, dbPath := makeSQLiteServer(t, prov, cfg)
 			if noTrace {
 				markNoTrace(srv, "child")
 			}

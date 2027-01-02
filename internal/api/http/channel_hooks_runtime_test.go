@@ -129,7 +129,7 @@ func TestRuntimeChannel_EachTenantsHooksDecideItsOwnMessages(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	acme, _ := st.ChannelPeek(context.Background(), "acme", "inbox", store.MemoryScopeTenant, "", "", 10)
-	if len(acme) != 1 || string(acme[0].Payload) != `{"by":"acme"}` {
+	if len(acme) != 1 || canonJSON(t, acme[0].Payload) != `{"by":"acme"}` {
 		t.Fatalf("acme's inbox = %+v", acme)
 	}
 	if globex, _ := st.ChannelPeek(context.Background(), "globex", "inbox", store.MemoryScopeTenant, "", "", 10); len(globex) != 0 {

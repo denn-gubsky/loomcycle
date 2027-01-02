@@ -317,6 +317,9 @@ type Server struct {
 	// walks under, so POST /v1/runs/{run_id}/cancel can stop it. Zero value
 	// works (test fixtures build a Server without a constructor).
 	walks walkCancels
+	// walkQueue starts walks that wait in their walk group (RFC JR).
+	walkQueue walkQueue
+
 	// runTrees defers a run tree's ephemeral purge past its top-level run
 	// while a detached walk started inside it still runs.
 	runTrees runTreeHolds
@@ -1712,6 +1715,9 @@ func (s *Server) SetTeamDefTool(t tools.Tool) {
 			// armed breakpoint aborted the walk instead of pausing it.
 			td.WalkRun = s.openTeamWalkRun
 		}
+		if td.WalkQueue == nil {
+			td.WalkQueue = s
+		}
 		if td.RecordDecision == nil {
 			td.RecordDecision = s.recordWalkDecision
 		}
@@ -1814,11 +1820,16 @@ func (s *Server) admitTeamRun(ctx context.Context) (context.Context, error) {
 	}
 	// A walk started directly is a run start. One started by an agent's own
 	// tool is not counted (admitPrincipalRate skips a call from inside a run).
-	if err := s.admitPrincipalRate(ctx); err != nil {
-		return nil, err
-	}
-	if limit := s.maxAgentDepth(); builtin.AgentDepth(ctx) >= limit {
-		return nil, fmt.Errorf("team run exceeds max agent depth %d (nested too deep)", limit)
+	// Nor is the turn of one that waited: it was counted, and its depth held to
+	// the bound, when it was accepted.
+	turn := builtin.IsWalkTurn(ctx)
+	if !turn {
+		if err := s.admitPrincipalRate(ctx); err != nil {
+			return nil, err
+		}
+		if limit := s.maxAgentDepth(); builtin.AgentDepth(ctx) >= limit {
+			return nil, fmt.Errorf("team run exceeds max agent depth %d (nested too deep)", limit)
+		}
 	}
 	id := tools.RunIdentity(ctx)
 	if dec := s.limits.Check(id.TenantID, id.UserID); !dec.Allowed {
@@ -1828,6 +1839,10 @@ func (s *Server) admitTeamRun(ctx context.Context) (context.Context, error) {
 	// path, which never meets a run's start: a deleted, disabled or erased
 	// user starts no walk.
 	if err := s.refuseRemovedOwner(ctx, id.TenantID, id.UserID); err != nil {
+		var refusal *ownerRemovedRefusal
+		if turn && errors.As(err, &refusal) && refusal.reason == reasonOwnerUnchecked {
+			return nil, fmt.Errorf("%w: %w", builtin.ErrWalkNotYet, err)
+		}
 		return nil, err
 	}
 	// The more restrictive of the caller's principal and the run it walks from
@@ -1840,7 +1855,9 @@ func (s *Server) admitTeamRun(ctx context.Context) (context.Context, error) {
 	id.Isolated = tools.AuthorIsolated(ctx)
 	ctx = tools.WithRunIdentity(ctx, id)
 	ctx = providers.WithOperatorKeyAllowed(ctx, !restricted)
-	ctx = builtin.IncrementAgentDepth(ctx)
+	if !turn {
+		ctx = builtin.IncrementAgentDepth(ctx)
+	}
 	return ctx, nil
 }
 
@@ -4057,6 +4074,20 @@ func (s *Server) tenantTelemetryRoutes(mux *http.ServeMux) *http.ServeMux {
 	return mux
 }
 
+// sharedLimitRoutes registers the limits a tenant's callers share: the token
+// budgets (RFC AW) and the walk groups (RFC JR). The handlers confine a
+// substrate:tenant caller to its own tenant and answer 403 to an
+// operator-global or cross-tenant write. Here, beside routes, so the route
+// censuses that read this file see them.
+func (s *Server) sharedLimitRoutes(mux *http.ServeMux) {
+	mux.Handle("GET /v1/_limits", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleLimitsList))))
+	mux.Handle("PUT /v1/_limits", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleLimitPut))))
+	mux.Handle("DELETE /v1/_limits", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleLimitDelete))))
+	mux.Handle("GET /v1/_walk_groups", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleWalkGroupsList))))
+	mux.Handle("PUT /v1/_walk_groups", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleWalkGroupPut))))
+	mux.Handle("DELETE /v1/_walk_groups", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleWalkGroupDelete))))
+}
+
 // modelConfigRoutes registers the model configuration changed while the service
 // runs (model_config.go): an admin for the deployment and any tenant, a tenant
 // operator for its own, never a member. Here, beside routes (whose last act is
@@ -4516,12 +4547,7 @@ func (s *Server) routes() *http.ServeMux {
 	// so a bare POST reports rather than writes. Reachable from the Maintenance page
 	// because the deployments most likely to be affected have no shell.
 	mux.Handle("POST /v1/_memory/repair-tenant", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleMemoryOrphanRepair))))
-	// RFC AW — per-scope token budgets (list / upsert / delete). Tenant-scoped
-	// (the handlers confine a substrate:tenant caller to its own tenant + reject
-	// the operator-global / cross-tenant writes with 403).
-	mux.Handle("GET /v1/_limits", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleLimitsList))))
-	mux.Handle("PUT /v1/_limits", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleLimitPut))))
-	mux.Handle("DELETE /v1/_limits", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleLimitDelete))))
+	s.sharedLimitRoutes(mux)
 	// v0.8.22 substrate admin endpoints. Bearer-authed; accept the
 	// same op-discriminated JSON body as the in-process tool +
 	// dispatch through the Connector with operator-trust ctx.
@@ -8582,7 +8608,9 @@ func (s *Server) singleRunResponse(ctx context.Context, run store.Run, live bool
 		}
 	}
 	if run.Status == store.RunQueued {
-		if q, ok := s.queuePositionOf(run.AgentID); ok {
+		if pos, ok := s.walkQueuePosition(ctx, run); ok {
+			resp.QueuePosition, resp.QueueReason = pos, walkQueueReason
+		} else if q, ok := s.queuePositionOf(run.AgentID); ok {
 			resp.QueuePosition, resp.QueueReason = q.Position, q.Reason
 		}
 	}
@@ -9831,6 +9859,8 @@ type runStateMeta struct {
 	// recaps.
 	SessionID         string
 	RecapSessionOnEnd bool
+	// NeverStarted marks a walk that ended while it waited in its group.
+	NeverStarted bool
 	// ParentContext is the run's opaque tracking lineage, echoed on the
 	// published RunStateEvent (v0.12.x).
 	ParentContext *store.ParentContext
@@ -10484,7 +10514,9 @@ func (s *Server) observeRunEnd(meta runStateMeta, status store.RunStatus, stopRe
 		// be its own id for want of the real one.
 		if run, err := s.store.GetRun(ctx, meta.RunID); err == nil {
 			ident.RootRunID = store.ServedRootRunID(ctx, s.store.GetRun, run)
-			walk = walkInfoOf(run)
+			if walk = walkInfoOf(run); walk != nil {
+				walk.Started = !meta.NeverStarted
+			}
 		}
 	}
 	s.hookDispatcher.Observe(ctx, ident, hooks.PhaseRunEnd,

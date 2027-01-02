@@ -218,6 +218,68 @@ A state's prompts can say which round it is: `${team.iteration}` of
 the state, or, for a state with none, among those into it; it is empty when neither
 has a limit. At 0 the reviewer above can still send work back, and it goes to `ask`.
 
+## Limiting how many walks run at once
+
+Several teams often share something that only carries so much: a repository, a
+test bench, a budget. A **walk group** is one number for all of them. An operator
+makes it:
+
+```bash
+curl -X PUT "$LOOMCYCLE_URL/v1/_walk_groups" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "dev", "max_running": 2}'
+```
+
+and each team names it, at the top level of its definition:
+
+```yaml
+walk_limit: {group: dev}
+```
+
+- Every walk of every team of the tenant that names the group counts, whoever
+  started it: a person, an agent, a schedule, a webhook, a subscription. The
+  promoted version decides the group, so starting an older version by `def_id`
+  does not leave it.
+- A start over the limit is **queued**. The answer has the walk's `run_id` with
+  `status: "queued"` and `queue_position`, and `GET /v1/runs/{run_id}` and
+  `GET /v1/walks?status=queued` show the same with `queue_reason: "walk_limit"`.
+  Walks start in the order they came. `"admission": "reject"` on the call
+  refuses instead (`429 walk_limit`).
+- `concurrency.max_queued_walks_per_group` (default 100) bounds how many wait.
+  Past it a start is `429 walk_queue_full`, with `queue_capacity` and
+  `queued_now`. A schedule tries again on its next tick; a webhook answers 503,
+  so the sender delivers again.
+- Changing `max_running` applies at once. Raised, the next walks start; lowered,
+  nothing is stopped and nothing starts until fewer run.
+- In a group there is one walk per board chunk: a start on a chunk that a walk
+  of the group is on, running or waiting, is answered with that walk and
+  `deduplicated: true`.
+- A subscribed team does not queue. Its message waits on the channel.
+- A walk that another walk of the group waits for runs at once, over the limit
+  if need be. Waiting for it would never end.
+- Cancelling a queued walk takes it out of the queue. Its `run_end` hook fires
+  with `walk.started: false`.
+
+| | |
+|---|---|
+| `GET /v1/_walk_groups` | the tenant's groups, each with `max_running` and its `running` and `queued` walks now; any member reads it |
+| `PUT /v1/_walk_groups` | `{"name", "max_running"}` creates or changes one; an operator's |
+| `DELETE /v1/_walk_groups?name=dev` | removes one; `409` while a team uses it or a walk is in it |
+
+A team that names a group its tenant does not have does not start
+(`409 walk_group_not_found`), and `op=verify` lists it.
+
+**After a restart** the walks that were running are ended as before, and the
+waiting ones start in their order. Two kinds are not kept and end with
+`stop_reason: "queue_lost"`: a walk started inside an agent's run, and one whose
+call carried a credential, which is never written to the database.
+
+**After a crash** the dead server's walks keep their places until its runs are
+found dead, so the queue stands still for that long: about 10 minutes on a single
+server (`LOOMCYCLE_HEARTBEAT_STALE_MS`), and about two and a half in a cluster. To
+go on sooner, cancel those walks. A server that is stopped normally leaves no such
+gap.
+
 ## Watching a team walk live
 
 A team walk is a run, and its **`run_id` is also its walk id** — the correlation
