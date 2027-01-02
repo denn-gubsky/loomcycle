@@ -111,6 +111,12 @@ func resolveWebhookSubstrate(ctx context.Context, s WebhookStore, tenantID, name
 	if err != nil {
 		return config.Webhook{}, false
 	}
+	return webhookFromActiveRow(activeRow)
+}
+
+// webhookFromActiveRow is the webhook an active row stands for; false when it
+// stands for none (the row is retired or does not decode).
+func webhookFromActiveRow(activeRow store.WebhookDefRow) (config.Webhook, bool) {
 	// Retiring the active version takes the webhook out of service: the store
 	// keeps the pointer (the WebhookDef tool forks from it, and boot must not
 	// re-seed a retired name from the yaml), so the refusal lives here. The

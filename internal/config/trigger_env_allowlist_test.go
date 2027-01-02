@@ -59,3 +59,19 @@ func TestCheckRuntimeWebhookSecretEnv_TakesOnlyTheLoomcycleNamespace(t *testing.
 		}
 	}
 }
+
+// The receiver and the boot scan both ask this one, so a name that only the
+// own-secret rule refuses must be refused here too.
+func TestCheckRuntimeWebhookVerifies_RefusesLoomcyclesOwnSecrets(t *testing.T) {
+	if err := CheckRuntimeWebhookVerifies(WebhookAuth{SigningSecretEnv: "LOOMCYCLE_AUTH_TOKEN"}); err == nil || !strings.Contains(err.Error(), "LOOMCYCLE_AUTH_TOKEN") {
+		t.Errorf("own secret: %v, want a refusal naming it", err)
+	}
+	if err := CheckRuntimeWebhookVerifies(WebhookAuth{SigningSecretEnv: "OTHER"}); err == nil {
+		t.Error("a name outside the namespace was accepted")
+	}
+	for _, a := range []WebhookAuth{{SigningSecretEnv: "LOOMCYCLE_S"}, {Secret: "$cred:s", SigningSecretEnv: "OTHER"}, {Kind: "none"}} {
+		if err := CheckRuntimeWebhookVerifies(a); err != nil {
+			t.Errorf("%+v: %v", a, err)
+		}
+	}
+}

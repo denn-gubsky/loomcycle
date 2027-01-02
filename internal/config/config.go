@@ -9002,6 +9002,13 @@ func CheckWebhookKnownUser(w Webhook) error {
 	return nil
 }
 
+// Inert reports whether w must refuse every delivery, as an unknown name is. A
+// def a snapshot restored without its literal credentials is inert whatever its
+// `enabled` says: it must not run without them. The receiver, the /test dry-run
+// and the boot scan of stored webhooks all ask this, so none promises what
+// another refuses.
+func (w Webhook) Inert() bool { return !w.Enabled || w.CaptureDisabled != nil }
+
 // ChecksUser reports whether a delivery's user must be a user of the tenant.
 func (w Webhook) ChecksUser() bool { return w.RequireKnownUser || w.ActAsUser }
 
