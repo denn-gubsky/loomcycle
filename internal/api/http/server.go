@@ -377,6 +377,9 @@ type Server struct {
 	// subBackoff holds off a subscribed team whose walk just failed, so a
 	// poison message cannot drive the same failure every tick.
 	subBackoff subscriptionBackoff
+	// subDrives is which subscribed teams this replica is walking, and how
+	// many at once.
+	subDrives subscriptionDrives
 	// subUncaptured remembers which subscribed teams it has already warned
 	// about running fully confined for lack of a promoter capture.
 	subUncaptured warnOnce
