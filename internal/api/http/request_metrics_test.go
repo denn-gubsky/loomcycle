@@ -55,13 +55,13 @@ func TestMux_CountsEveryAnswerByRouteAndStatus(t *testing.T) {
 // deadline no longer reaches the connection through it.
 func TestMux_CountsAStalledBodyByItsAnswer(t *testing.T) {
 	for _, tc := range []struct {
-		answer int
-		status string
+		answer  int    // what the caller gets
+		counted string // the counter's status label
 	}{
 		{http.StatusInternalServerError, "499"},
 		{http.StatusBadRequest, "400"},
 	} {
-		t.Run(tc.status, func(t *testing.T) {
+		t.Run(fmt.Sprintf("%d counts as %s", tc.answer, tc.counted), func(t *testing.T) {
 			render := installMetrics(t)
 			srv, _ := tokenAuthServer(t, "")
 			srv.bodyReadTimeout = bodyDeadlineShort
@@ -81,9 +81,9 @@ func TestMux_CountsAStalledBodyByItsAnswer(t *testing.T) {
 			t.Cleanup(func() { _ = conn.Close() })
 			// A safety net, not a measurement.
 			_ = conn.SetReadDeadline(time.Now().Add(20 * time.Second))
-			fmt.Fprint(conn, "POST /v1/reads HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1000\r\n\r\n{")
+			fmt.Fprint(conn, "POST /v1/reads HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{")
 			wantStatus(t, bufio.NewReader(conn), tc.answer)
-			want := `loomcycle_http_requests_total{route="api",status="` + tc.status + `"} 1`
+			want := `loomcycle_http_requests_total{route="api",status="` + tc.counted + `"} 1`
 			if out := render(lcotel.PromOptions{}); !strings.Contains(out, want) {
 				t.Errorf("no %s in:\n%s", want, out)
 			}
