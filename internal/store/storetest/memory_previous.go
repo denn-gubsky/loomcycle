@@ -225,12 +225,27 @@ func testMemoryPreviousEndsWithTheKeysExpiry(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	keep := store.WithKeepPrevious(ctx)
 	const sid = "prev-ttl"
-	_ = s.MemorySet(ctx, "", store.MemoryScopeAgent, sid, "k", json.RawMessage(`"short"`), 40*time.Millisecond)
-	_ = s.MemorySet(keep, "", store.MemoryScopeAgent, sid, "k", json.RawMessage(`"long"`), 0)
-	if p := prevValue(t, s, "", store.MemoryScopeAgent, sid, "k"); string(p.Value) != `"short"` {
-		t.Fatalf("previous = %s", p.Value)
+	// The previous value is read before it expires, so a slow runner can read it
+	// too late. Only then, by the clock, try again with a longer expiry.
+	var expired time.Time
+	for ttl := 40 * time.Millisecond; ; ttl *= 10 {
+		start := time.Now()
+		if err := s.MemorySet(ctx, "", store.MemoryScopeAgent, sid, "k", json.RawMessage(`"short"`), ttl); err != nil {
+			t.Fatal(err)
+		}
+		expired = time.Now().Add(ttl)
+		if err := s.MemorySet(keep, "", store.MemoryScopeAgent, sid, "k", json.RawMessage(`"long"`), 0); err != nil {
+			t.Fatal(err)
+		}
+		p, err := s.MemoryPreviousGet(ctx, "", store.MemoryScopeAgent, sid, "k")
+		if err == nil && string(p.Value) == `"short"` {
+			break
+		}
+		if late := time.Since(start) >= ttl; !late || ttl > time.Second {
+			t.Fatalf("previous = %s, %v; want \"short\"", p.Value, err)
+		}
 	}
-	time.Sleep(80 * time.Millisecond)
+	time.Sleep(time.Until(expired) + 20*time.Millisecond)
 	prevNotFound(t, s, "", store.MemoryScopeAgent, sid, "k", "past the key's own expiry")
 	var nf *store.ErrNotFound
 	if _, err := s.MemoryRestorePrevious(ctx, "", store.MemoryScopeAgent, sid, "k"); !errors.As(err, &nf) {
