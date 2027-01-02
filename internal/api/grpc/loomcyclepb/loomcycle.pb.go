@@ -9292,7 +9292,8 @@ type AdmissionInfo struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// On queued: "user_cap" (the run's user already has its cap of runs active),
 	// "tenant_cap" (its tenant has) or "global_cap" (every run slot of the
-	// runtime is taken). On call_queued:
+	// runtime is taken); for a sub-agent "sub_run_cap" (every sub-run slot is).
+	// On call_queued:
 	// "lane" (every slot of the call's lane is taken) or "models_in_flight" (the
 	// provider has its cap of models in flight and this call's model is not
 	// among them).

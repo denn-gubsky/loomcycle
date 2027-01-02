@@ -18,7 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -41,7 +41,7 @@ func newResidentTestServer(t *testing.T) *Server {
 		{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{InputTokens: 1, OutputTokens: 1}},
 	}}
 	sem := concurrency.New(8, 8, 100*time.Millisecond)
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "resident.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "resident.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -498,7 +498,7 @@ func startParentWithResidentChild(t *testing.T) (*Server, string, chan struct{},
 		release: make(chan struct{}),
 		final:   done("lead done"),
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "parent_end.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "parent_end.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -715,7 +715,7 @@ func newGatedResidentServer(t *testing.T) (*Server, chan struct{}) {
 	cfg.Env.AuthToken = ""
 	gate := make(chan struct{}, 4)
 	sem := concurrency.New(8, 8, 100*time.Millisecond)
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "gated.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "gated.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

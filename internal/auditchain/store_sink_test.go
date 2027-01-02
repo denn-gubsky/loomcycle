@@ -12,12 +12,12 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auditchain"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
-func sinkStore(t *testing.T) *sqlite.Store {
+func sinkStore(t *testing.T) teststore.Store {
 	t.Helper()
-	s, err := sqlite.Open(filepath.Join(t.TempDir(), "audit.db"))
+	s, err := teststore.Open(t, filepath.Join(t.TempDir(), "audit.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func sinkStore(t *testing.T) *sqlite.Store {
 // slowAppender serializes appends behind one lock and makes each take a
 // while, as a contended head lock on a busy database does.
 type slowAppender struct {
-	*sqlite.Store
+	teststore.Store
 	mu    sync.Mutex
 	delay time.Duration
 }
@@ -100,7 +100,7 @@ func TestStoreSink_AFloodOfFailedSignInsDoesNotBlockATokenMint(t *testing.T) {
 
 // gatedAppender blocks every append until the gate opens.
 type gatedAppender struct {
-	*sqlite.Store
+	teststore.Store
 	gate chan struct{}
 }
 
@@ -211,7 +211,7 @@ func TestStoreSink_ObservationsLandInOrderPerTenant(t *testing.T) {
 // actionGatedAppender blocks the appends of rows with one action until the
 // gate opens, and lets every other append through.
 type actionGatedAppender struct {
-	*sqlite.Store
+	teststore.Store
 	action string
 	gate   chan struct{}
 }
@@ -354,7 +354,7 @@ func TestStoreSink_OneTenantsFloodDropsNoOtherTenantsObservations(t *testing.T) 
 // failingSummaryAppender refuses every drop-summary row; other appends wait
 // for the gate.
 type failingSummaryAppender struct {
-	*sqlite.Store
+	teststore.Store
 	gate chan struct{}
 }
 

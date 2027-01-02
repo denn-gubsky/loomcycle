@@ -9,7 +9,7 @@ import (
 	lchttp "github.com/denn-gubsky/loomcycle/internal/api/http"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // WHY: a run that names no caller may write a tenant credential only where no
@@ -19,7 +19,7 @@ import (
 func TestWireAuth_TellsCredentialDefWhetherSignInIsConfigured(t *testing.T) {
 	for name, token := range map[string]string{"open mode": "", "a token": "legacy-test-bearer"} {
 		t.Run(name, func(t *testing.T) {
-			st, err := sqlite.Open(filepath.Join(t.TempDir(), "boot.db"))
+			st, err := teststore.Open(t, filepath.Join(t.TempDir(), "boot.db"))
 			if err != nil {
 				t.Fatal(err)
 			}

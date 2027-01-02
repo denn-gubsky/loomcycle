@@ -46,27 +46,28 @@ import (
 // tenant).
 
 // captureDirents reads every tree's entries, every tenant's.
-func captureDirents(ctx context.Context, s store.Store, out *DirentsSection) error {
+func captureDirents(ctx context.Context, s store.Store, m *sizeMeter, out *DirentsSection) error {
 	out.Version = SectionVersion
-	rows, err := s.SnapshotReadDirents(ctx)
+	rows, err := s.SnapshotReadDirents(ctx, metered(m, direntEntry))
 	if err != nil {
 		return fmt.Errorf("snapshot dirents: %w", err)
 	}
-	out.Entries = make([]DirentEntry, 0, len(rows))
-	for _, r := range rows {
-		out.Entries = append(out.Entries, DirentEntry{
-			TenantID:    r.TenantID,
-			Scope:       r.Scope,
-			ScopeID:     r.ScopeID,
-			ParentPath:  r.ParentPath,
-			Name:        r.Name,
-			Kind:        r.Kind,
-			ResourceRef: r.ResourceRef,
-			CreatedAt:   r.CreatedAt.UTC(),
-			UpdatedAt:   r.UpdatedAt.UTC(),
-		})
-	}
+	out.Entries = entriesOf(rows, direntEntry)
 	return nil
+}
+
+func direntEntry(r store.DirentRow) DirentEntry {
+	return DirentEntry{
+		TenantID:    r.TenantID,
+		Scope:       r.Scope,
+		ScopeID:     r.ScopeID,
+		ParentPath:  r.ParentPath,
+		Name:        r.Name,
+		Kind:        r.Kind,
+		ResourceRef: r.ResourceRef,
+		CreatedAt:   r.CreatedAt.UTC(),
+		UpdatedAt:   r.UpdatedAt.UTC(),
+	}
 }
 
 // direntGroup is the unit skipped names are reported in: one tree, one kind.

@@ -10,7 +10,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -20,7 +20,7 @@ import (
 // counting. A provider that caps only a non-chat kind is listed too: before,
 // its saturated embedder or decision lane was invisible here.
 func TestConcurrencyStats_ReportsEveryLaneAndTheModelCap(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "lanestats.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "lanestats.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

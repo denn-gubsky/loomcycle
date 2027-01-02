@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -13,15 +14,16 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 const testPepper = "test-pepper-xyz"
 
-func operatorTokenDefFixture(t *testing.T) (*OperatorTokenDef, context.Context, *sqlite.Store, func()) {
+func operatorTokenDefFixture(t *testing.T) (*OperatorTokenDef, context.Context, teststore.Store, func()) {
 	t.Helper()
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -47,29 +49,38 @@ func mustOp(t *testing.T, tool *OperatorTokenDef, ctx context.Context, in string
 	return out
 }
 
-// Retiring the LAST admin-scoped token with no legacy fallback would flip the
-// server into unauthenticated open mode (authConfigured → false) — a silent
-// fail-open. The guard refuses it. With another admin token, or with a legacy
-// fallback configured, the retire is allowed.
-func TestOperatorTokenDef_RetireLastAdmin_RefusedWhenNoLegacyFallback(t *testing.T) {
-	tool, ctx, _, cleanup := operatorTokenDefFixture(t) // LegacyTokenSet=false
-	defer cleanup()
-
-	mustOp(t, tool, ctx, `{"op":"create","name":"ops","tenant_id":"acme","subject":"ops","scopes":["substrate:admin"]}`)
-
-	// Retiring the only admin token → refused (would open the server).
-	res, err := tool.Execute(ctx, json.RawMessage(`{"op":"retire","name":"ops"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError || !strings.Contains(res.Text, "last admin-scoped token") {
-		t.Fatalf("retiring the last admin token should be refused; got is_error=%v text=%q", res.IsError, res.Text)
-	}
-
-	// A second admin token exists → retiring the first is now allowed.
-	mustOp(t, tool, ctx, `{"op":"create","name":"ops2","tenant_id":"acme","subject":"ops2","scopes":["substrate:admin"]}`)
-	if res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"retire","name":"ops"}`)); res.IsError {
-		t.Fatalf("retiring one of two admin tokens should be allowed; got %s", res.Text)
+// Retiring the last admin-scoped token with no other admin credential would
+// leave nobody able to manage tokens, and with no legacy secret either the
+// server would fall into unauthenticated open mode: a silent fail-open.
+func TestOperatorTokenDef_TheLastAdminTokenIsRetiredOnlyBesideAnotherAdmin(t *testing.T) {
+	yes := func() bool { return true }
+	for _, tc := range []struct {
+		rule    string
+		scope   string
+		beside  func(t *testing.T, tool *OperatorTokenDef, ctx context.Context)
+		refused bool
+	}{
+		{"alone", auth.ScopeAdmin, func(*testing.T, *OperatorTokenDef, context.Context) {}, true},
+		{"beside another admin token", auth.ScopeAdmin, func(t *testing.T, tool *OperatorTokenDef, ctx context.Context) {
+			mustOp(t, tool, ctx, `{"op":"create","name":"ops2","tenant_id":"acme","scopes":["substrate:admin"]}`)
+		}, false},
+		{"beside the legacy secret", auth.ScopeAdmin, func(_ *testing.T, tool *OperatorTokenDef, _ context.Context) { tool.LegacyTokenSet = yes }, false},
+		// RFC ES F2: a config principal holding substrate:admin.
+		{"beside an admin principal", auth.ScopeAdmin, func(_ *testing.T, tool *OperatorTokenDef, _ context.Context) { tool.AdminPrincipalDeclared = yes }, false},
+		{"not an admin token", auth.ScopeRunsCreate, func(*testing.T, *OperatorTokenDef, context.Context) {}, false},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			tool, ctx, _, cleanup := operatorTokenDefFixture(t)
+			defer cleanup()
+			mustOp(t, tool, ctx, `{"op":"create","name":"ops","tenant_id":"acme","scopes":["`+tc.scope+`"]}`)
+			tc.beside(t, tool, ctx)
+			res := execRaw(t, tool, ctx, `{"op":"retire","name":"ops"}`)
+			if tc.refused {
+				wantRefused(t, res, "the retire", "last admin-scoped token")
+			} else if res.IsError {
+				t.Errorf("refused: %s", res.Text)
+			}
+		})
 	}
 }
 
@@ -94,49 +105,6 @@ func TestOperatorTokenDef_RetireLastAdmin_UnusableAdminRowDoesNotCount(t *testin
 	}
 	if !res.IsError || !strings.Contains(res.Text, "last admin-scoped token") {
 		t.Fatalf("retiring the last usable admin token was allowed: is_error=%v text=%q", res.IsError, res.Text)
-	}
-}
-
-// A non-admin token is never the fail-open concern, so it can always be
-// retired even as the only token; and with a legacy fallback the last-admin
-// retire is permitted (it merely re-enables the legacy secret).
-func TestOperatorTokenDef_RetireLastAdmin_AllowedWithLegacyOrNonAdmin(t *testing.T) {
-	// Non-admin, no legacy: retire allowed.
-	tool, ctx, _, cleanup := operatorTokenDefFixture(t)
-	defer cleanup()
-	mustOp(t, tool, ctx, `{"op":"create","name":"narrow","tenant_id":"acme","subject":"narrow","scopes":["runs:create"]}`)
-	if res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"retire","name":"narrow"}`)); res.IsError {
-		t.Fatalf("retiring a non-admin token must always be allowed; got %s", res.Text)
-	}
-
-	// Last admin WITH a legacy fallback: allowed.
-	tool2, ctx2, _, cleanup2 := operatorTokenDefFixture(t)
-	defer cleanup2()
-	tool2.LegacyTokenSet = func() bool { return true }
-	mustOp(t, tool2, ctx2, `{"op":"create","name":"ops","tenant_id":"acme","subject":"ops","scopes":["substrate:admin"]}`)
-	if res, _ := tool2.Execute(ctx2, json.RawMessage(`{"op":"retire","name":"ops"}`)); res.IsError {
-		t.Fatalf("with a legacy fallback, retiring the last admin should be allowed; got %s", res.Text)
-	}
-}
-
-// A config principal holding substrate:admin keeps auth on and keeps an admin
-// credential (RFC ES F2), so the last admin token may be retired. A declared
-// principal WITHOUT admin keeps auth on but would leave nobody able to manage
-// tokens, so that retire is still refused.
-func TestOperatorTokenDef_RetireLastAdmin_AllowedOnlyWithAnAdminPrincipal(t *testing.T) {
-	tool, ctx, _, cleanup := operatorTokenDefFixture(t)
-	defer cleanup()
-	tool.AdminPrincipalDeclared = func() bool { return true }
-	mustOp(t, tool, ctx, `{"op":"create","name":"ops","tenant_id":"acme","subject":"ops","scopes":["substrate:admin"]}`)
-	if res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"retire","name":"ops"}`)); res.IsError {
-		t.Fatalf("with an admin config principal, retiring the last admin token should be allowed; got %s", res.Text)
-	}
-
-	tool2, ctx2, _, cleanup2 := operatorTokenDefFixture(t) // no admin principal
-	defer cleanup2()
-	mustOp(t, tool2, ctx2, `{"op":"create","name":"ops","tenant_id":"acme","subject":"ops","scopes":["substrate:admin"]}`)
-	if res, _ := tool2.Execute(ctx2, json.RawMessage(`{"op":"retire","name":"ops"}`)); !res.IsError {
-		t.Fatal("with no admin config principal and no legacy secret, retiring the last admin token must stay refused")
 	}
 }
 
@@ -277,41 +245,125 @@ func TestOperatorTokenDef_ImportKeepsTheAdminDefault(t *testing.T) {
 	}
 }
 
-func TestOperatorTokenDef_RejectsUnknownScope(t *testing.T) {
+// auth:manage is a website's cross-tenant user management (RFC FA D16),
+// metrics:read a scraper's, workers:attach a workspace worker's. Mixed into a
+// wider token, the file each lives in would carry that token's reach.
+func TestOperatorTokenDef_AMachinesScopeIsMintedAlone(t *testing.T) {
 	tool, ctx, _, cleanup := operatorTokenDefFixture(t)
 	defer cleanup()
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"x","tenant_id":"t","scopes":["runs:create","make-coffee"]}`))
-	if !res.IsError || !strings.Contains(res.Text, "make-coffee") {
-		t.Errorf("unknown scope should be refused naming it; got %s", res.Text)
+	for i, scope := range []string{auth.ScopeAuthManage, auth.ScopeMetricsRead, auth.ScopeWorkersAttach} {
+		call := func(name, scopes string) string {
+			return fmt.Sprintf(`{"op":"create","name":"%s%d","tenant_id":"t","scopes":[%s]}`, name, i, scopes)
+		}
+		wantRefused(t, execRaw(t, tool, ctx, call("mixed", `"`+scope+`","runs:read"`)), scope+" beside runs:read", "only scope")
+		if out := mustOp(t, tool, ctx, call("alone", `"`+scope+`"`)); out["token"] == nil || out["token"] == "" {
+			t.Errorf("%s alone: no token minted: %v", scope, out)
+		}
 	}
 }
 
-// auth:manage is a website's cross-tenant user-management credential; mixed
-// into a wider token it would carry that reach into the other's surfaces, so
-// it is minted alone (RFC FA D16).
-func TestOperatorTokenDef_AuthManageIsMintedOnlyAlone(t *testing.T) {
-	tool, ctx, _, cleanup := operatorTokenDefFixture(t)
+// What an admin's create may not mint. Nothing is stored for any of them.
+func TestOperatorTokenDef_CreateRefusals(t *testing.T) {
+	tool, ctx, st, cleanup := operatorTokenDefFixture(t)
 	defer cleanup()
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"site-mixed","tenant_id":"t","scopes":["auth:manage","runs:create"]}`))
-	if !res.IsError || !strings.Contains(res.Text, "only scope") {
-		t.Fatalf("auth:manage + runs:create should be refused; got %s", res.Text)
+	const run = `"tenant_id":"acme","scopes":["runs:create"]`
+	for _, tc := range []struct{ rule, fields, mentions string }{
+		{"unknown scope", `"tenant_id":"t","scopes":["runs:create","make-coffee"]`, "make-coffee"},
+		// The last admin token running out locks the deployment out on a date.
+		{"an admin token that expires", `"tenant_id":"acme","scopes":["substrate:admin"],"ttl_seconds":600`, "ttl_seconds"},
+		{"no lifetime", run + `,"ttl_seconds":0`, "ttl_seconds"},
+		{"negative lifetime", run + `,"ttl_seconds":-1`, "ttl_seconds"},
+		{"no agents", run + `,"agents":[]`, "agents"},
+		{"malformed agent name", run + `,"agents":["has space"]`, "agents"},
+		{"an admin limited to agents", `"tenant_id":"acme","scopes":["substrate:admin"],"agents":["score"]`, "agents"},
+		{"overrides neither none nor a list", run + `,"overrides":"all"`, "overrides"},
+		{"empty overrides", run + `,"overrides":[]`, "overrides"},
+		{"unknown override", run + `,"overrides":["temperature"]`, "overrides"},
+		{"zero rate", run + `,"rate":{"per_minute":0}`, "rate"},
+		{"misspelled retention", run + `,"retention":"nonee"`, "retention"},
+		{"surfaces without agents", run + `,"surfaces":["speech"]`, "surfaces"},
+		{"tenant_metrics on a tenant token", `"tenant_id":"ops","scopes":["substrate:tenant"],"tenant_metrics":true`, "tenant_metrics"},
+		{"tenant_metrics on a run token", `"tenant_id":"ops","scopes":["runs:create","runs:read"],"tenant_metrics":true`, "tenant_metrics"},
+		{"worker_shared on a tenant token", `"tenant_id":"ops","scopes":["substrate:tenant"],"worker_shared":true`, "worker_shared"},
+		{"worker_shared on a scrape token", `"tenant_id":"ops","scopes":["metrics:read"],"worker_shared":true`, "worker_shared"},
+		{"worker_shared on a run token", `"tenant_id":"ops","scopes":["runs:create","runs:read"],"worker_shared":true`, "worker_shared"},
+		{"a shared worker that is an admin", `"tenant_id":"ops","scopes":["workers:attach","substrate:admin"],"worker_shared":true`, "only scope"},
+		// A tenant named after a reserved volume segment, in any case, would
+		// share the shared tenant's volume tree or the run-scoped one.
+		{"tenant _shared", `"tenant_id":"_shared","scopes":["runs:create"]`, "reserved"},
+		{"tenant _Shared", `"tenant_id":"_Shared","scopes":["runs:create"]`, "reserved"},
+		{"tenant _EPHEMERAL", `"tenant_id":"_EPHEMERAL","scopes":["runs:create"]`, "reserved"},
+		// "_" starts the runtime's own names: a token holding one would be
+		// recorded as the runtime itself.
+		{"subject _system", run + `,"subject":"_system"`, "reserved"},
+		{"any subject starting with _", run + `,"subject":"_x"`, "reserved"},
+		// RFC HL B6: a principal carrying the workspace application's id could
+		// pose as the application.
+		{"the workspace application's subject", run + `,"subject":"` + wsspec.PublisherApp + `"`, "reserved"},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			wantRefused(t, execRaw(t, tool, ctx, `{"op":"create","name":"x",`+tc.fields+`}`), tc.fields, tc.mentions)
+		})
 	}
-	mustOp(t, tool, ctx, `{"op":"create","name":"site","tenant_id":"t","scopes":["auth:manage"]}`)
+	if n := countTokenRows(t, st); n != 0 {
+		t.Errorf("%d rows stored by refused creates", n)
+	}
+	for _, subject := range []string{"alice", "a_b"} {
+		if got := storedRow(t, st, mustOp(t, tool, ctx, `{"op":"create","name":"ok-`+subject+`",`+run+`,"subject":"`+subject+`"}`)).Subject; got != subject {
+			t.Errorf("ordinary subject %q stored as %q", subject, got)
+		}
+	}
 }
 
-// metrics:read is a scraper's credential that reaches GET /metrics alone;
-// mixed into a wider token the scrape file would carry that token's reach, so
-// it is minted alone.
-func TestOperatorTokenDef_MetricsReadIsMintedOnlyAlone(t *testing.T) {
-	tool, ctx, _, cleanup := operatorTokenDefFixture(t)
+// What limits a token is stored with it, shown to its minter, and carried by
+// a rotation: the new secret does no more than the old one.
+func TestOperatorTokenDef_RestrictionsAreStoredAndSurviveRotation(t *testing.T) {
+	tool, ctx, st, cleanup := operatorTokenDefFixture(t)
 	defer cleanup()
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"scrape-mixed","tenant_id":"t","scopes":["metrics:read","runs:read"]}`))
-	if !res.IsError || !strings.Contains(res.Text, "only scope") {
-		t.Fatalf("metrics:read + runs:read should be refused; got %s", res.Text)
-	}
-	out := mustOp(t, tool, ctx, `{"op":"create","name":"scrape","tenant_id":"t","scopes":["metrics:read"]}`)
-	if tok, _ := out["token"].(string); tok == "" {
-		t.Fatalf("no token minted: %v", out)
+	const run = `"scopes":["runs:create"]`
+	one := []string{"effort"}
+	for i, tc := range []struct {
+		fields string
+		want   auth.Restrictions
+	}{
+		{run, auth.Restrictions{}},
+		{run + `,"agents":["score","review"]`, auth.Restrictions{Agents: []string{"score", "review"}}},
+		{run + `,"agents":["chat"],"surfaces":["transcription"]`, auth.Restrictions{Agents: []string{"chat"}, Surfaces: []string{auth.SurfaceTranscription}}},
+		{run + `,"overrides":"none"`, auth.Restrictions{Overrides: &auth.OverridePolicy{}}},
+		{run + `,"overrides":["effort"]`, auth.Restrictions{Overrides: &auth.OverridePolicy{Allow: one}}},
+		{run + `,"rate":{"per_minute":6,"burst":20}`, auth.Restrictions{Rate: &auth.RateLimit{PerMinute: 6, Burst: 20}}},
+		{run + `,"retention":"none"`, auth.Restrictions{Retention: retentionmode.None}},
+		{run + `,"retention":"default"`, auth.Restrictions{}},
+		{`"scopes":["metrics:read"],"tenant_metrics":true`, auth.Restrictions{TenantMetrics: true}},
+		{`"scopes":["workers:attach"],"worker_shared":true`, auth.Restrictions{WorkerShared: true}},
+	} {
+		t.Run(tc.fields, func(t *testing.T) {
+			name := fmt.Sprintf("t%d", i)
+			var defID string
+			for _, op := range []string{"create", "rotate"} {
+				call := `{"op":"create","name":"` + name + `","tenant_id":"acme",` + tc.fields + `}`
+				if op == "rotate" {
+					call = `{"op":"rotate","def_id":"` + defID + `"}`
+				}
+				out := mustOp(t, tool, ctx, call)
+				defID, _ = out["def_id"].(string)
+				stored := storedRow(t, st, out).RestrictionsJSON
+				got, err := auth.ParseRestrictions(stored)
+				if err != nil {
+					t.Fatalf("%s: stored %q: %v", call, stored, err)
+				}
+				// Compared as JSON: "overrides":"none" has an empty list and a nil one.
+				g, _ := json.Marshal(got)
+				w, _ := json.Marshal(tc.want)
+				if string(g) != string(w) {
+					t.Errorf("%s: stored %s, want %s", call, g, w)
+				}
+				none := reflect.DeepEqual(tc.want, auth.Restrictions{})
+				if (stored == "") != none || (out["restrictions"] == nil) != none {
+					t.Errorf("%s: stored %q, answered %v", call, stored, out["restrictions"])
+				}
+			}
+		})
 	}
 }
 
@@ -340,19 +392,6 @@ func TestOperatorTokenMint_RefusesCaseFoldCollisionWithExistingTenant(t *testing
 	// The exact spelling is the same tenant and keeps working.
 	mustOp(t, tool, ctx, `{"op":"create","name":"second","tenant_id":"acme","scopes":["runs:create"]}`)
 	mustOp(t, tool, ctx, `{"op":"create","name":"third","tenant_id":"globex","scopes":["runs:create"]}`)
-}
-
-// A tenant named after a reserved volume segment, in any case, would share the
-// shared tenant's or the run-scoped volume tree.
-func TestOperatorTokenMint_RefusesReservedTenantInAnyCase(t *testing.T) {
-	tool, ctx, _, cleanup := operatorTokenDefFixture(t)
-	defer cleanup()
-	for _, tenant := range []string{"_shared", "_Shared", "_EPHEMERAL"} {
-		res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"r`+tenant+`","tenant_id":"`+tenant+`","scopes":["runs:create"]}`))
-		if !res.IsError || !strings.Contains(res.Text, "reserved") {
-			t.Errorf("mint for tenant %q = %s, want a reserved refusal", tenant, res.Text)
-		}
-	}
 }
 
 // The config side of the same rule, checked at boot against minted tokens: a
@@ -483,47 +522,6 @@ func TestOperatorTokenDef_CreateWithTTLStoresTheExpiry(t *testing.T) {
 	}
 }
 
-// An admin token that expires locks the deployment out on a date: one admin
-// token turns the legacy login off, and when the last one runs out nothing can
-// mint its replacement.
-func TestOperatorTokenDef_TTLRefusedOnAnAdminToken(t *testing.T) {
-	tool, ctx, st, cleanup := operatorTokenDefFixture(t)
-	defer cleanup()
-	for _, in := range []string{
-		`{"op":"create","name":"root","tenant_id":"acme","scopes":["substrate:admin"],"ttl_seconds":600}`,
-		`{"op":"create","name":"z","tenant_id":"acme","scopes":["runs:create"],"ttl_seconds":0}`,
-		`{"op":"create","name":"n","tenant_id":"acme","scopes":["runs:create"],"ttl_seconds":-1}`,
-	} {
-		res, err := tool.Execute(ctx, json.RawMessage(in))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !res.IsError || !strings.Contains(res.Text, "ttl_seconds") {
-			t.Errorf("%s: is_error=%v text=%q, want a refusal naming ttl_seconds", in, res.IsError, res.Text)
-		}
-	}
-	if names, _ := st.OperatorTokenDefListNames(ctx); len(names) != 0 {
-		t.Errorf("%d token(s) written by refused creates", len(names))
-	}
-}
-
-// A rotation replaces the secret. It does not give the token more time.
-func TestOperatorTokenDef_RotateKeepsTheExpiry(t *testing.T) {
-	tool, ctx, st, cleanup := operatorTokenDefFixture(t)
-	defer cleanup()
-	created := mustOp(t, tool, ctx, `{"op":"create","name":"ci","tenant_id":"acme","scopes":["runs:create"],"ttl_seconds":600}`)
-	orig, _ := st.OperatorTokenDefGet(ctx, created["def_id"].(string))
-	time.Sleep(5 * time.Millisecond)
-	rotated := mustOp(t, tool, ctx, `{"op":"rotate","name":"ci"}`)
-	next, err := st.OperatorTokenDefGet(ctx, rotated["def_id"].(string))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !next.ExpiresAt.Equal(orig.ExpiresAt) {
-		t.Errorf("rotated token expires %v, the original %v — a rotation extended its life", next.ExpiresAt, orig.ExpiresAt)
-	}
-}
-
 // RFC EY §8: a rotation replaces the secret, not the authority mode — an
 // inherit token rotated by def_id stays inherit, so it does not freeze the
 // scopes its user held at mint.
@@ -633,172 +631,6 @@ func TestOperatorTokenDef_StaysOutOfThePerUserTokenNamespace(t *testing.T) {
 	}
 }
 
-// agents on create limits the token; a rotation carries the limit over; and
-// the mistakes a mint must not guess at are refused with nothing written.
-func TestOperatorTokenDef_AgentsRestrictionIsStoredAndSurvivesRotation(t *testing.T) {
-	tool, ctx, st, cleanup := operatorTokenDefFixture(t)
-	defer cleanup()
-
-	out := mustOp(t, tool, ctx, `{"op":"create","name":"ci","tenant_id":"acme","scopes":["runs:create"],"agents":["score","review"]}`)
-	row, err := st.OperatorTokenDefGet(ctx, out["def_id"].(string))
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := auth.ParseRestrictions(row.RestrictionsJSON)
-	if err != nil || len(r.Agents) != 2 || !r.AgentAllowed("score") || r.AgentAllowed("judge") {
-		t.Fatalf("stored restrictions = %q → %+v (err %v), want [score review]", row.RestrictionsJSON, r, err)
-	}
-	if out["restrictions"] == nil {
-		t.Errorf("create response does not show the restrictions: %v", out)
-	}
-
-	rotated := mustOp(t, tool, ctx, `{"op":"rotate","name":"ci"}`)
-	next, err := st.OperatorTokenDefGet(ctx, rotated["def_id"].(string))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if nr, err := auth.ParseRestrictions(next.RestrictionsJSON); err != nil || !nr.RunPlaneOnly() || nr.AgentAllowed("judge") {
-		t.Errorf("rotated token restrictions = %q (err %v): a rotation dropped the limit", next.RestrictionsJSON, err)
-	}
-
-	plain := mustOp(t, tool, ctx, `{"op":"create","name":"free","tenant_id":"acme","scopes":["runs:create"]}`)
-	if row, _ := st.OperatorTokenDefGet(ctx, plain["def_id"].(string)); row.RestrictionsJSON != "" {
-		t.Errorf("a create without agents stored %q", row.RestrictionsJSON)
-	}
-
-	before, _ := st.OperatorTokenDefListNames(ctx)
-	for _, in := range []string{
-		`{"op":"create","name":"e","tenant_id":"acme","scopes":["runs:create"],"agents":[]}`,
-		`{"op":"create","name":"b","tenant_id":"acme","scopes":["runs:create"],"agents":["has space"]}`,
-		`{"op":"create","name":"root2","tenant_id":"acme","scopes":["substrate:admin"],"agents":["score"]}`,
-	} {
-		res, err := tool.Execute(ctx, json.RawMessage(in))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !res.IsError || !strings.Contains(res.Text, "agents") {
-			t.Errorf("%s: is_error=%v text=%q, want a refusal naming agents", in, res.IsError, res.Text)
-		}
-	}
-	if after, _ := st.OperatorTokenDefListNames(ctx); len(after) != len(before) {
-		t.Errorf("refused creates wrote %d token name(s)", len(after)-len(before))
-	}
-}
-
-// overrides on create locks the per-run settings, survives a rotation, and is
-// refused when it is not a policy.
-func TestOperatorTokenDef_OverridesLockIsStoredAndSurvivesRotation(t *testing.T) {
-	tool, ctx, st, cleanup := operatorTokenDefFixture(t)
-	defer cleanup()
-	policyOf := func(defID string) *auth.OverridePolicy {
-		row, err := st.OperatorTokenDefGet(ctx, defID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		r, err := auth.ParseRestrictions(row.RestrictionsJSON)
-		if err != nil {
-			t.Fatalf("stored %q: %v", row.RestrictionsJSON, err)
-		}
-		return r.Overrides
-	}
-	none := mustOp(t, tool, ctx, `{"op":"create","name":"locked","tenant_id":"acme","scopes":["runs:create"],"overrides":"none"}`)
-	if p := policyOf(none["def_id"].(string)); p == nil || len(p.Allow) != 0 {
-		t.Errorf(`"none" stored as %+v`, p)
-	}
-	some := mustOp(t, tool, ctx, `{"op":"create","name":"some","tenant_id":"acme","scopes":["runs:create"],"overrides":["effort"]}`)
-	if p := policyOf(some["def_id"].(string)); p == nil || len(p.Allow) != 1 || p.Allow[0] != "effort" {
-		t.Errorf("list stored as %+v", p)
-	}
-	rotated := mustOp(t, tool, ctx, `{"op":"rotate","name":"locked"}`)
-	if p := policyOf(rotated["def_id"].(string)); p == nil {
-		t.Error("a rotation dropped the override lock")
-	}
-	plain := mustOp(t, tool, ctx, `{"op":"create","name":"plain","tenant_id":"acme","scopes":["runs:create"]}`)
-	if p := policyOf(plain["def_id"].(string)); p != nil {
-		t.Errorf("a create without overrides stored a policy: %+v", p)
-	}
-	for _, in := range []string{
-		`{"op":"create","name":"x1","tenant_id":"acme","scopes":["runs:create"],"overrides":"all"}`,
-		`{"op":"create","name":"x2","tenant_id":"acme","scopes":["runs:create"],"overrides":[]}`,
-		`{"op":"create","name":"x3","tenant_id":"acme","scopes":["runs:create"],"overrides":["temperature"]}`,
-	} {
-		res, err := tool.Execute(ctx, json.RawMessage(in))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !res.IsError || !strings.Contains(res.Text, "overrides") {
-			t.Errorf("%s: is_error=%v text=%q, want a refusal naming overrides", in, res.IsError, res.Text)
-		}
-	}
-}
-
-func TestOperatorTokenDef_RateIsStoredAndSurvivesRotation(t *testing.T) {
-	tool, ctx, st, cleanup := operatorTokenDefFixture(t)
-	defer cleanup()
-	rateOf := func(defID string) *auth.RateLimit {
-		row, err := st.OperatorTokenDefGet(ctx, defID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		r, err := auth.ParseRestrictions(row.RestrictionsJSON)
-		if err != nil {
-			t.Fatalf("stored %q: %v", row.RestrictionsJSON, err)
-		}
-		return r.Rate
-	}
-	out := mustOp(t, tool, ctx, `{"op":"create","name":"ci","tenant_id":"acme","scopes":["runs:create"],"rate":{"per_minute":6,"burst":20}}`)
-	if r := rateOf(out["def_id"].(string)); r == nil || r.PerMinute != 6 || r.Burst != 20 {
-		t.Errorf("stored rate = %+v", r)
-	}
-	rotated := mustOp(t, tool, ctx, `{"op":"rotate","name":"ci"}`)
-	if r := rateOf(rotated["def_id"].(string)); r == nil || r.PerMinute != 6 {
-		t.Errorf("a rotation dropped the rate: %+v", r)
-	}
-	res, err := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"bad","tenant_id":"acme","scopes":["runs:create"],"rate":{"per_minute":0}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError || !strings.Contains(res.Text, "rate") {
-		t.Errorf("a zero rate: is_error=%v text=%q, want a refusal naming rate", res.IsError, res.Text)
-	}
-}
-
-func TestOperatorTokenDef_RetentionIsStoredAndSurvivesRotation(t *testing.T) {
-	tool, ctx, st, cleanup := operatorTokenDefFixture(t)
-	defer cleanup()
-	retentionOf := func(defID string) string {
-		t.Helper()
-		row, err := st.OperatorTokenDefGet(ctx, defID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		r, err := auth.ParseRestrictions(row.RestrictionsJSON)
-		if err != nil {
-			t.Fatalf("stored %q: %v", row.RestrictionsJSON, err)
-		}
-		return r.Retention
-	}
-	out := mustOp(t, tool, ctx, `{"op":"create","name":"quiet","tenant_id":"acme","scopes":["runs:create"],"retention":"none"}`)
-	if got := retentionOf(out["def_id"].(string)); got != retentionmode.None {
-		t.Errorf("stored retention = %q, want none", got)
-	}
-	rotated := mustOp(t, tool, ctx, `{"op":"rotate","name":"quiet"}`)
-	if got := retentionOf(rotated["def_id"].(string)); got != retentionmode.None {
-		t.Errorf("a rotation dropped the mode: %q", got)
-	}
-	plain := mustOp(t, tool, ctx, `{"op":"create","name":"plain","tenant_id":"acme","scopes":["runs:create"],"retention":"default"}`)
-	if got := retentionOf(plain["def_id"].(string)); got != "" {
-		t.Errorf("retention default stored as %q, want no setting", got)
-	}
-	res, err := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"bad","tenant_id":"acme","scopes":["runs:create"],"retention":"nonee"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError || !strings.Contains(res.Text, "retention") {
-		t.Errorf("a misspelled retention: is_error=%v text=%q, want a refusal naming retention", res.IsError, res.Text)
-	}
-}
-
 // RFC ES D2: with a derived pepper, both mint paths (create and rotate)
 // store the tagged derived hash the auth lookup computes.
 func TestOperatorTokenDef_MintsUnderTheDerivedPepper(t *testing.T) {
@@ -837,6 +669,7 @@ func TestOperatorTokenDef_RotateCarriesEveryUnchangedField(t *testing.T) {
 	defer cleanup()
 	created := mustOp(t, tool, ctx, `{"op":"create","name":"ci","tenant_id":"acme","scopes":["runs:create"],"ttl_seconds":600}`)
 	orig, _ := st.OperatorTokenDefGet(ctx, created["def_id"].(string))
+	time.Sleep(5 * time.Millisecond) // an expiry counted again from the rotation would differ
 	rotated := mustOp(t, tool, ctx, `{"op":"rotate","name":"ci"}`)
 	next, err := st.OperatorTokenDefGet(ctx, rotated["def_id"].(string))
 	if err != nil {
@@ -848,39 +681,6 @@ func TestOperatorTokenDef_RotateCarriesEveryUnchangedField(t *testing.T) {
 		next.IssuedByGate != orig.IssuedByGate || next.RotatedFrom != orig.DefID || next.TokenHash == orig.TokenHash ||
 		next.DefID == orig.DefID || !next.RetiredAt.IsZero() {
 		t.Fatalf("rotated row %+v does not carry %+v", next, orig)
-	}
-}
-
-// RFC GA: surfaces granted beside agents are stored and survive a rotation;
-// without agents they are refused.
-func TestOperatorTokenDef_SurfacesAreStoredAndSurviveRotation(t *testing.T) {
-	tool, ctx, st, cleanup := operatorTokenDefFixture(t)
-	defer cleanup()
-	surfacesOf := func(defID string) []string {
-		row, err := st.OperatorTokenDefGet(ctx, defID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		r, err := auth.ParseRestrictions(row.RestrictionsJSON)
-		if err != nil {
-			t.Fatalf("stored %q: %v", row.RestrictionsJSON, err)
-		}
-		return r.Surfaces
-	}
-	out := mustOp(t, tool, ctx, `{"op":"create","name":"bridge","tenant_id":"acme","scopes":["runs:create"],"agents":["chat"],"surfaces":["transcription"]}`)
-	if s := surfacesOf(out["def_id"].(string)); len(s) != 1 || s[0] != auth.SurfaceTranscription {
-		t.Errorf("stored surfaces = %v", s)
-	}
-	rotated := mustOp(t, tool, ctx, `{"op":"rotate","name":"bridge"}`)
-	if s := surfacesOf(rotated["def_id"].(string)); len(s) != 1 {
-		t.Errorf("a rotation dropped the surfaces: %v", s)
-	}
-	res, err := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"bad","tenant_id":"acme","scopes":["runs:create"],"surfaces":["speech"]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError || !strings.Contains(res.Text, "surfaces") {
-		t.Errorf("surfaces without agents: is_error=%v text=%q, want a refusal naming surfaces", res.IsError, res.Text)
 	}
 }
 

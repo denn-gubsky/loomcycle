@@ -12,7 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -34,7 +34,7 @@ func pinTierServer(t *testing.T) *Server {
 	r.SetReachable("anthropic", true, []string{"claude-sonnet-4-6"}, "")
 	r.SetReachable("ollama-local", true, []string{"qwen3:32b"}, "")
 	s := minimalServerWithResolver(t, r)
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "pin-tier.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "pin-tier.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

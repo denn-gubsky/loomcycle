@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -451,12 +451,12 @@ func TestGraphSnapshot_PagesByDocumentNeverSplitATree(t *testing.T) {
 // docFixtureWithRowCap is documentFixture with SQL Memory's row cap set.
 func docFixtureWithRowCap(t *testing.T, maxRows int) (*Document, context.Context) {
 	t.Helper()
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), MaxRows: maxRows})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true, MaxRows: maxRows})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,7 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -506,12 +506,12 @@ func TestSubtypeExpansion_WorksWithoutTenantGrants(t *testing.T) {
 // tier, which needs CREATEROLE and can fail.
 func TestSubtypeExpansion_NoOntologyDocumentIsTheCommonCase(t *testing.T) {
 	root := t.TempDir()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	mgr, err := sqlmem.New(sqlmem.Config{Root: root})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: root, NoFlush: true})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}

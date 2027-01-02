@@ -9,7 +9,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -23,7 +23,7 @@ import (
 
 // seedEmptyDossier writes a subject document with an entity root and no facts, in
 // the user scope of `tenant`, through the real Document tool.
-func seedEmptyDossier(t *testing.T, st *sqlite.Store, sm *sqlmem.Manager, tenant, user, subject string) (sqlmem.ScopeKey, string) {
+func seedEmptyDossier(t *testing.T, st teststore.Store, sm *sqlmem.Manager, tenant, user, subject string) (sqlmem.ScopeKey, string) {
 	t.Helper()
 	d := &builtin.Document{Store: st, SqlMem: sm}
 	ctx := tools.WithAgentName(context.Background(), "seed")
@@ -76,7 +76,7 @@ func documentExists(t *testing.T, sm *sqlmem.Manager, key sqlmem.ScopeKey, docID
 // holds. A regression that made this family fire unconfigured would delete entity
 // records on every deployment that upgraded.
 func TestSweeper_EmptyDossierOffByDefault(t *testing.T) {
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestSweeper_EmptyDossierOffByDefault(t *testing.T) {
 // TestSweeper_EmptyDossierPrunesWhenEnabled, and reports the count so
 // GET /v1/_retention can show it.
 func TestSweeper_EmptyDossierPrunesWhenEnabled(t *testing.T) {
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -125,7 +125,7 @@ func TestSweeper_EmptyDossierPrunesWhenEnabled(t *testing.T) {
 
 // TestSweeper_EmptyDossierDryRunDeletesNothing.
 func TestSweeper_EmptyDossierDryRunDeletesNothing(t *testing.T) {
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -152,7 +152,7 @@ func TestSweeper_EmptyDossierDryRunDeletesNothing(t *testing.T) {
 // name out, or the mode preserves nothing worth having.
 func TestSweeper_EmptyDossierExportsTheRecordBeforeRemovingIt(t *testing.T) {
 	dir := t.TempDir()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -178,7 +178,7 @@ func TestSweeper_EmptyDossierExportsTheRecordBeforeRemovingIt(t *testing.T) {
 // convention: never delete something the operator asked to have exported when there
 // is nowhere to export it to.
 func TestSweeper_EmptyDossierExportPlusPruneIsOffWithoutAnExportDir(t *testing.T) {
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -200,7 +200,7 @@ func TestSweeper_EmptyDossierExportPlusPruneIsOffWithoutAnExportDir(t *testing.T
 // in the content prune or the retired-agent reclaim, which is the property every
 // family in this sweeper is documented to have.
 func TestSweeper_EmptyDossierIndependentOfTheOtherFamilies(t *testing.T) {
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}

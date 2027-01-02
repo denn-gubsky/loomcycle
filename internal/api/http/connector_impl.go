@@ -1706,6 +1706,10 @@ func (s *Server) CreateSnapshot(ctx context.Context, req connector.CreateSnapsho
 		opts.SqlMem = s.sqlMem                                                 // RFC AA Phase 3e
 		opts.SqlMemMaxScopeBytes = s.cfg().Storage.SqlMemSnapshotMaxScopeBytes // 3f.2 per-scope cap
 	}
+	if !s.snapshotCreating.TryLock() {
+		return connector.SnapshotDescriptor{}, connector.ErrSnapshotInProgress
+	}
+	defer s.snapshotCreating.Unlock()
 	captured, err := snapshot.CaptureReport(ctx, s.store, opts)
 	if err != nil {
 		var tooLarge *snapshot.ErrSnapshotTooLarge
@@ -1756,7 +1760,7 @@ func (s *Server) GetSnapshot(ctx context.Context, snapshotID string) (connector.
 	if s.store == nil {
 		return connector.SnapshotEnvelope{}, fmt.Errorf("get_snapshot: store not configured")
 	}
-	row, err := s.store.SnapshotGet(ctx, snapshotID)
+	row, err := s.storedSnapshot(ctx, snapshotID)
 	if err != nil {
 		var nf *store.ErrNotFound
 		if errors.As(err, &nf) {
@@ -1786,7 +1790,7 @@ func (s *Server) ExportSnapshot(ctx context.Context, snapshotID string) (connect
 	if s.store == nil {
 		return connector.ExportSnapshotResult{}, fmt.Errorf("export_snapshot: store not configured")
 	}
-	row, err := s.store.SnapshotGet(ctx, snapshotID)
+	row, err := s.storedSnapshot(ctx, snapshotID)
 	if err != nil {
 		var nf *store.ErrNotFound
 		if errors.As(err, &nf) {
@@ -1829,7 +1833,7 @@ func (s *Server) RestoreSnapshot(ctx context.Context, req connector.RestoreSnaps
 	case len(req.RawJSON) > 0:
 		rawBytes = req.RawJSON
 	case req.SnapshotID != "":
-		row, err := s.store.SnapshotGet(ctx, req.SnapshotID)
+		row, err := s.storedSnapshot(ctx, req.SnapshotID)
 		if err != nil {
 			var nf *store.ErrNotFound
 			if errors.As(err, &nf) {

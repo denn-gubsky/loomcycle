@@ -10,7 +10,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/calc"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -289,7 +289,7 @@ func TestCalc_AMemoryReferenceWithNoStoreIsRefused(t *testing.T) {
 // Memory references go through Memory's scope grant and the caller's own
 // identity: another user's or another tenant's key is not reachable.
 func TestCalc_MemoryReferencesStayInTheCallersScope(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

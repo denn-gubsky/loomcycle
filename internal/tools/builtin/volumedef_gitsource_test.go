@@ -21,7 +21,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/credential/credentialtest"
 	"github.com/denn-gubsky/loomcycle/internal/gitsource/gitsourcetest"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -38,7 +38,7 @@ type gitSourceFixture struct {
 	set        *tools.EphemeralVolumeSet
 	repo       *gitsourcetest.Repo
 	engine     *credential.Engine
-	credStore  *sqlite.Store // the engine's store, to put a row in a state create refuses
+	credStore  teststore.Store // the engine's store, to put a row in a state create refuses
 	root       string
 	registered []string // what the redactor was told to mask
 }
@@ -64,7 +64,7 @@ func newGitSourceFixtureFor(t *testing.T, user string) *gitSourceFixture {
 	t.Cleanup(done)
 	f.tool, f.root = tool, root
 
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,6 +148,7 @@ func (f *gitSourceFixture) assertNothingLeft(t *testing.T, name string) {
 }
 
 func TestVolumeDefGitSource_ClonesACommitAndTheTokenStaysOutOfEverything(t *testing.T) {
+	t.Parallel()
 	f := newGitSourceFixture(t, true)
 	ref := f.credential(t, "repo", gitTestToken, &[]string{f.repo.URL})
 
@@ -212,6 +213,7 @@ func TestVolumeDefGitSource_ClonesACommitAndTheTokenStaysOutOfEverything(t *test
 }
 
 func TestVolumeDefGitSource_APublicRepositoryNeedsNoCredential(t *testing.T) {
+	t.Parallel()
 	f := newGitSourceFixture(t, false)
 	out, res := f.create(t, f.ctx, "pub", map[string]any{"url": f.repo.URL, "commit": f.repo.Head}, nil)
 	if res.IsError {
@@ -228,6 +230,7 @@ func TestVolumeDefGitSource_APublicRepositoryNeedsNoCredential(t *testing.T) {
 // Every one of these is refused before any request is made, and leaves
 // nothing behind.
 func TestVolumeDefGitSource_RefusedWithNoNetworkCall(t *testing.T) {
+	t.Parallel()
 	f := newGitSourceFixture(t, true)
 	good := f.credential(t, "repo", gitTestToken, &[]string{f.repo.URL})
 	unrestricted := f.credential(t, "open", gitTestToken, nil)
@@ -290,6 +293,7 @@ func TestVolumeDefGitSource_RefusedWithNoNetworkCall(t *testing.T) {
 // A clone that fails after it has begun leaves nothing: the directory, the
 // object store and the row are gone, and the name can be used again.
 func TestVolumeDefGitSource_AFailedCloneLeavesNothingAndTheNameIsFree(t *testing.T) {
+	t.Parallel()
 	f := newGitSourceFixture(t, true)
 	wrong := f.credential(t, "stale", "ghs_a_revoked_token_999999", &[]string{f.repo.URL})
 	right := f.credential(t, "repo", gitTestToken, &[]string{f.repo.URL})
@@ -360,6 +364,7 @@ func TestVolumeDefGitSource_AFailedCloneUnderASymlinkedRootLeavesNothing(t *test
 // whole directory: the first's volume, recorded or about to be. A directory
 // this call did not make is refused and left alone.
 func TestVolumeDefGitSource_ADirectoryAnotherCreateMadeIsLeftAlone(t *testing.T) {
+	t.Parallel()
 	f := newGitSourceFixture(t, false)
 	theirs := filepath.Join(f.volumeDir("repo"), "theirs.txt")
 	if err := os.MkdirAll(filepath.Dir(theirs), 0o700); err != nil {
@@ -383,6 +388,7 @@ func TestVolumeDefGitSource_ADirectoryAnotherCreateMadeIsLeftAlone(t *testing.T)
 // Two creates of one name at once, with room for both to run: at most one
 // gets the volume, and the one that does keeps it whole.
 func TestVolumeDefGitSource_TwoCreatesOfOneNameAtOnce(t *testing.T) {
+	t.Parallel()
 	f := newGitSourceFixture(t, false)
 	f.tool.Git.Slots = make(chan struct{}, 2)
 	for i := 0; i < 5; i++ {
@@ -468,6 +474,7 @@ func TestVolumeDefGitSource_ARefusalEchoingTheTokenIsLoggedWithoutIt(t *testing.
 
 // A request may lower the operator's byte limit and can never raise it.
 func TestVolumeDefGitSource_MaxBytesOnlyLowers(t *testing.T) {
+	t.Parallel()
 	f := newGitSourceFixture(t, false)
 	f.tool.Git.MaxBytes = 300 // below what the fetch needs
 	huge := map[string]any{"url": f.repo.URL, "commit": f.repo.Head, "max_bytes": 1 << 40}
@@ -642,6 +649,7 @@ func TestHostListed(t *testing.T) {
 // With a diff base the volume also holds the diff, under _meta/, and the
 // answer names the base and the files.
 func TestVolumeDefGitSource_WritesTheDiffAgainstABase(t *testing.T) {
+	t.Parallel()
 	f := newGitSourceFixture(t, false)
 	head := f.repo.Commit(t, "NEW.md", []byte("added after the fixture's head\n"))
 
@@ -682,6 +690,7 @@ func TestVolumeDefGitSource_WritesTheDiffAgainstABase(t *testing.T) {
 }
 
 func TestVolumeDefGitSource_DiffRefusals(t *testing.T) {
+	t.Parallel()
 	f := newGitSourceFixture(t, false)
 	for _, c := range []struct {
 		name string
@@ -726,6 +735,7 @@ func TestValidMetaOutput(t *testing.T) {
 // that wants a particular name accepts the credential that carries it, and
 // refuses the same token sent with the default name.
 func TestVolumeDefGitSource_TheCredentialsUsernameIsSent(t *testing.T) {
+	t.Parallel()
 	f := newGitSourceFixtureFor(t, "bob")
 	allowed, err := credential.NormalizeAllowedURLs(&[]string{f.repo.URL})
 	if err != nil {

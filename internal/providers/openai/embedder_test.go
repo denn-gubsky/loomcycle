@@ -3,6 +3,7 @@ package openai_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -207,8 +208,13 @@ func TestOpenAIEmbedder_HTTPErrorSurfacesStatus(t *testing.T) {
 
 func TestOpenAIEmbedder_TimeoutRespected(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Hold the request past the embedder's timeout.
-		time.Sleep(200 * time.Millisecond)
+		// Answer only if the embedder does not give up.
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(10 * time.Second):
+		}
 		w.WriteHeader(200)
 		_, _ = w.Write(makeEmbeddingResponse([]string{"x"}, 1536))
 	}))
@@ -218,7 +224,7 @@ func TestOpenAIEmbedder_TimeoutRespected(t *testing.T) {
 		APIKey:     "k",
 		BaseURL:    server.URL,
 		Model:      "text-embedding-3-small",
-		Timeout:    50 * time.Millisecond,
+		Timeout:    20 * time.Millisecond,
 		HTTPClient: server.Client(),
 	})
 	_, err := e.Embed(context.Background(), []string{"x"})

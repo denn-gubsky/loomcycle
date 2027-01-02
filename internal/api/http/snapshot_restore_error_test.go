@@ -16,7 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/limits"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // failedRestoreOnEveryCallSite restores an envelope expected to FAIL through
@@ -54,7 +54,7 @@ var failedRestoreOnEveryCallSite = []struct {
 func TestRestore_AFailedRestoreStillBindsTheBudgetItWrote(t *testing.T) {
 	for _, tc := range failedRestoreOnEveryCallSite {
 		t.Run(tc.name, func(t *testing.T) {
-			src, err := storesqlite.Open(filepath.Join(t.TempDir(), "source.db"))
+			src, err := teststore.Open(t, filepath.Join(t.TempDir(), "source.db"))
 			if err != nil {
 				t.Fatal(err)
 			}

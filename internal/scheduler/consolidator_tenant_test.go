@@ -11,7 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // These tests pin WHICH tenants a consolidation fan-out reaches. The rule: an
@@ -295,7 +295,7 @@ func fanoutFixtureOwnedBy(t *testing.T, def scheduleDef, owner string) (*Schedul
 // bootstrapped_from_static flag set as given.
 func fanoutFixtureRow(t *testing.T, def scheduleDef, owner string, bootstrapped bool) (*Scheduler, *fakeRunner, store.Store) {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

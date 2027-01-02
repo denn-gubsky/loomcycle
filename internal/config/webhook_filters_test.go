@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/json"
 	"math/rand"
 	"strings"
 	"testing"
@@ -98,19 +97,10 @@ func TestGlobMatch_AgreesWithTheReferenceMatcher(t *testing.T) {
 	}
 }
 
-func decodeDoc(t *testing.T, body string) any {
-	t.Helper()
-	var doc any
-	if err := json.Unmarshal([]byte(body), &doc); err != nil {
-		t.Fatal(err)
-	}
-	return doc
-}
-
 // Comparison is typed, and a filter that cannot be evaluated — a path that
 // is missing, null, or of another type than the value — misses, ne included.
 func TestWebhookFilters_ComparisonIsTypedAndAMissIsAMiss(t *testing.T) {
-	doc := decodeDoc(t, `{"ref":"refs/heads/main","deleted":false,"forced":null,"size":3,"id_str":"3",
+	doc := decodeBody(t, `{"ref":"refs/heads/main","deleted":false,"forced":null,"size":3,"id_str":"3",
 		"repository":{"full_name":"acme/app","id":42},"commits":[{"id":"c1"}]}`)
 	meta := map[string]any{"repo": "acme/app", "repos": []any{"acme/web", "acme/app"}, "count": 3}
 	for _, tc := range []struct {
@@ -207,10 +197,9 @@ func TestCheckWebhookFilters_RefusesWhatCannotBeEvaluated(t *testing.T) {
 		{"eq an object", []WebhookFilter{{Path: "$.a", Op: "eq", Value: map[string]any{}}}, "not an object"},
 		{"a long string", []WebhookFilter{{Path: "$.a", Op: "eq", Value: strings.Repeat("x", maxWebhookFilterString+1)}}, "at most 1024 bytes"},
 	} {
-		err := CheckWebhookFilters(Webhook{Metadata: meta, Filters: tc.filters})
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: %v, want an error mentioning %q", tc.name, err, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			wantError(t, CheckWebhookFilters(Webhook{Metadata: meta, Filters: tc.filters}), tc.want)
+		})
 	}
 }
 
@@ -219,9 +208,7 @@ func TestCheckWebhookMappingPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := CheckWebhookMappingPaths(map[string]string{"goal": "$.a", "run_metadata.x": "$.items[*].id"})
-	if err == nil || !strings.Contains(err.Error(), `payload_mapping["run_metadata.x"]`) {
-		t.Fatalf("%v, want the unparseable target named", err)
-	}
+	wantError(t, err, `payload_mapping["run_metadata.x"]`)
 }
 
 // The help article's yaml: a yaml load gives ints and []any where a JSON
@@ -245,7 +232,7 @@ filters:
 		t.Fatal(err)
 	}
 	push := `{"ref":"refs/heads/main","deleted":false,"size":2,"repository":{"full_name":"acme/app"}}`
-	if got := w.FirstFailingFilter(decodeDoc(t, push)); got != -1 {
+	if got := w.FirstFailingFilter(decodeBody(t, push)); got != -1 {
 		t.Errorf("a branch push missed filter %d", got)
 	}
 	for body, want := range map[string]int{
@@ -255,7 +242,7 @@ filters:
 		`{"ref":"refs/heads/main","deleted":false,"size":3,"repository":{"full_name":"acme/app"}}`:   3,
 		`{"ref":"refs/heads/main","deleted":false,"size":"2","repository":{"full_name":"acme/app"}}`: 3,
 	} {
-		if got := w.FirstFailingFilter(decodeDoc(t, body)); got != want {
+		if got := w.FirstFailingFilter(decodeBody(t, body)); got != want {
 			t.Errorf("%s: missed %d, want %d", body, got, want)
 		}
 	}

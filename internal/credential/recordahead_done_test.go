@@ -9,7 +9,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/credential/credentialdef"
 	"github.com/denn-gubsky/loomcycle/internal/credential/oauthtest"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // A caller that goes away while the authorization server is asked to revoke
@@ -61,7 +61,7 @@ func (s *brittleStore) CredentialDefGet(ctx context.Context, tenantID, scope, sc
 
 func brittleOAuth(t *testing.T) (*oauthHarness, *brittleStore) {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,7 +8,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -25,7 +25,7 @@ const wideAgentOverlay = `{"tools":["Read"],"volumes":["work"],"memory_scopes":[
 // plane by what substrateAdminCtx stamps. The same ctx inside a run is
 // narrowed, so the posture cannot leak onto one.
 func TestSubstrateAdminCtx_OperatorIsNotNarrowedByTheCapabilityCeiling(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

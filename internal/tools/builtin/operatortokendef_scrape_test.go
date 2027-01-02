@@ -11,9 +11,8 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
-	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // tenantOpCtx is a tenant operator of tenant "tnt" calling the tool, with the
@@ -38,7 +37,7 @@ func execRaw(t *testing.T, tool *OperatorTokenDef, ctx context.Context, in strin
 	return res
 }
 
-func storedRow(t *testing.T, st *sqlite.Store, out map[string]any) store.OperatorTokenDefRow {
+func storedRow(t *testing.T, st teststore.Store, out map[string]any) store.OperatorTokenDefRow {
 	t.Helper()
 	row, err := st.OperatorTokenDefGet(context.Background(), out["def_id"].(string))
 	if err != nil {
@@ -47,7 +46,7 @@ func storedRow(t *testing.T, st *sqlite.Store, out map[string]any) store.Operato
 	return row
 }
 
-func countTokenRows(t *testing.T, st *sqlite.Store) int {
+func countTokenRows(t *testing.T, st teststore.Store) int {
 	t.Helper()
 	names, err := st.OperatorTokenDefListNames(context.Background())
 	if err != nil {
@@ -89,31 +88,39 @@ func TestOperatorTokenDef_ATenantOperatorMintsItsOwnTenantsScrapeToken(t *testin
 }
 
 // Everything but a confined scrape token in its own tenant is refused, and
-// nothing is stored.
+// nothing is stored. A worker serving every tenant is above all an admin's.
 func TestOperatorTokenDef_ATenantOperatorIsRefusedEverythingButItsScrapeToken(t *testing.T) {
 	tool, base, st, cleanup := operatorTokenDefFixture(t)
 	defer cleanup()
 	ctx := tenantOpCtx(t, base, tntOp)
-	for _, in := range []string{
-		`{"op":"create","name":"x"}`,
-		`{"op":"create","name":"x","scopes":["substrate:tenant"]}`,
-		`{"op":"create","name":"x","scopes":["substrate:admin"]}`,
-		`{"op":"create","name":"x","scopes":["runs:create"]}`,
-		`{"op":"create","name":"x","scopes":["metrics:read","runs:read"]}`,
-		`{"op":"create","name":"x","scopes":["auth:manage"]}`,
-		`{"op":"create","name":"x","scopes":["metrics:read"],"tenant_id":"other"}`,
-		`{"op":"create","name":"x","scopes":["metrics:read"],"tenant_metrics":false}`,
-		`{"op":"create","name":"x","scopes":["metrics:read"],"import_token":"0123456789abcdef"}`,
-		`{"op":"create","name":"x","scopes":["metrics:read"],"agents":["chat"]}`,
-		`{"op":"create","name":"x","scopes":["metrics:read"],"retention":"none"}`,
-		`{"op":"create","name":"x","scopes":["metrics:read"],"rate":{"per_minute":5}}`,
-		`{"op":"create","name":"bad name!","scopes":["metrics:read"]}`,
-		`{"op":"purge"}`,
+	const (
+		scrape  = `"scopes":["metrics:read"]`
+		exactly = `scopes must be exactly ["metrics:read"]`
+		extra   = "takes only name, subject, scopes"
+	)
+	for _, tc := range []struct{ fields, mentions string }{
+		{`"scopes":["substrate:tenant"]`, exactly},
+		{`"scopes":["substrate:admin"]`, exactly},
+		{`"scopes":["runs:create"]`, exactly},
+		{`"scopes":["metrics:read","runs:read"]`, exactly},
+		{`"scopes":["auth:manage"]`, exactly},
+		{`"scopes":["workers:attach"]`, exactly},
+		{`"scopes":["workers:attach"],"worker_shared":true`, extra},
+		{`"scopes":["workers:attach"],"worker_shared":false`, extra},
+		{scrape + `,"worker_shared":true`, extra},
+		{scrape + `,"worker_shared":false`, extra},
+		{scrape + `,"tenant_id":"other"`, "is not your tenant"},
+		{scrape + `,"tenant_metrics":false`, "only its own tenant's series"},
+		{scrape + `,"import_token":"0123456789abcdef"`, extra},
+		{scrape + `,"agents":["chat"]`, extra},
+		{scrape + `,"retention":"none"`, extra},
+		{scrape + `,"rate":{"per_minute":5}`, extra},
 	} {
-		if res := execRaw(t, tool, ctx, in); !res.IsError {
-			t.Errorf("%s: accepted: %s", in, res.Text)
-		}
+		wantRefused(t, execRaw(t, tool, ctx, `{"op":"create","name":"x",`+tc.fields+`}`), tc.fields, tc.mentions)
 	}
+	wantRefused(t, execRaw(t, tool, ctx, `{"op":"create","name":"x"}`), "no scopes", exactly)
+	wantRefused(t, execRaw(t, tool, ctx, `{"op":"create","name":"bad name!",`+scrape+`}`), "a malformed name", "invalid")
+	wantRefused(t, execRaw(t, tool, ctx, `{"op":"purge"}`), "an unknown op", "unknown op")
 	if n := countTokenRows(t, st); n != 0 {
 		t.Errorf("%d rows stored by refused creates", n)
 	}
@@ -211,24 +218,6 @@ func TestOperatorTokenDef_ATenantScrapeTokenIsBoundByItsMinter(t *testing.T) {
 	row := storedRow(t, st, mustOp(t, tool, ctx, `{"op":"create","name":"bounded","scopes":["metrics:read"]}`))
 	if !row.ExpiresAt.Equal(ends) && row.ExpiresAt.Sub(ends).Abs() > time.Millisecond {
 		t.Errorf("unasked lifetime ends %v, want the minter's %v", row.ExpiresAt, ends)
-	}
-}
-
-// An admin may confine a scrape token; the marker fits nothing else.
-func TestOperatorTokenDef_TenantMetricsOnlyOnAMetricsReadToken(t *testing.T) {
-	tool, ctx, st, cleanup := operatorTokenDefFixture(t)
-	defer cleanup()
-	row := storedRow(t, st, mustOp(t, tool, ctx, `{"op":"create","name":"p","tenant_id":"ops","scopes":["metrics:read"],"tenant_metrics":true}`))
-	if r, err := auth.ParseRestrictions(row.RestrictionsJSON); err != nil || !r.TenantMetrics {
-		t.Errorf("admin-minted confined scrape token: %q (%v)", row.RestrictionsJSON, err)
-	}
-	for _, in := range []string{
-		`{"op":"create","name":"a","tenant_id":"ops","scopes":["substrate:tenant"],"tenant_metrics":true}`,
-		`{"op":"create","name":"b","tenant_id":"ops","scopes":["runs:create","runs:read"],"tenant_metrics":true}`,
-	} {
-		if res := execRaw(t, tool, ctx, in); !res.IsError || !strings.Contains(res.Text, "tenant_metrics") {
-			t.Errorf("%s: %s, want refused", in, res.Text)
-		}
 	}
 }
 
@@ -467,16 +456,5 @@ func TestOperatorTokenDef_RecordsTheMintingTokenAndNoSyntheticAgent(t *testing.T
 	inRun := tools.WithRunID(base, "run_1")
 	if r := storedRow(t, st, mustOp(t, tool, inRun, `{"op":"create","name":"svc","tenant_id":"tnt","scopes":["runs:read"]}`)); r.CreatedByAgentID != "a_admin" {
 		t.Errorf("in-run create: created_by_agent_id = %q, want the run's agent", r.CreatedByAgentID)
-	}
-}
-
-// No token may be minted for the workspace application's publisher id (RFC
-// HL B6): a principal carrying it could pose as the application.
-func TestOperatorTokenDef_RefusesTheWorkspaceApplicationSubject(t *testing.T) {
-	tool, ctx, _, cleanup := operatorTokenDefFixture(t) // an admin, who may name any subject
-	defer cleanup()
-	res := execRaw(t, tool, ctx, `{"op":"create","name":"app","tenant_id":"acme","scopes":["runs:create"],"subject":"`+wsspec.PublisherApp+`"}`)
-	if !res.IsError || !strings.Contains(res.Text, "reserved") {
-		t.Fatalf("create: %s, want the subject refused as reserved", res.Text)
 	}
 }

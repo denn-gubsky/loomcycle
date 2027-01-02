@@ -509,13 +509,13 @@ func TestOntologySignals_WritesNothingAndProvisionsNothing(t *testing.T) {
 	t.Run("sqlite", func(t *testing.T) {
 		root := t.TempDir()
 		d, ctx, _ := documentFixture(t)
-		mgr, err := sqlmem.New(sqlmem.Config{Root: root})
+		mgr, err := sqlmem.New(sqlmem.Config{Root: root, NoFlush: true})
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = mgr.Close() })
 		d.SqlMem = mgr
-		fresh, err := sqlmem.New(sqlmem.Config{Root: root, ScopeTTLMS: 3600_000})
+		fresh, err := sqlmem.New(sqlmem.Config{Root: root, NoFlush: true, ScopeTTLMS: 3600_000})
 		if err != nil {
 			t.Fatal(err)
 		}

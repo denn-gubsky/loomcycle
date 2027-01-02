@@ -239,15 +239,12 @@ func (b *boot) startTeamSubscriptions() {
 				case <-bgCtx.Done():
 					return
 				case <-t.C:
-					// One sweep that panics costs that sweep, not the ones after it.
-					safego.Run(bgCtx, "team_subscriptions.sweeper", func() {
-						started, err := srv.SweepTeamSubscriptions(bgCtx)
-						if err != nil {
+					// Not waited for: a sweep ends with its last walk, and a
+					// walk may wait hours for a person. Each sweep passes over
+					// the teams an earlier one still drives.
+					safego.Go(bgCtx, "team_subscriptions.sweeper", func() {
+						if _, err := srv.SweepTeamSubscriptions(bgCtx); err != nil {
 							slog.Error("team-subscriptions: sweep failed", "err", err)
-							return
-						}
-						if started > 0 {
-							slog.Info("team-subscriptions: started walks", "walks", started)
 						}
 					})
 				}

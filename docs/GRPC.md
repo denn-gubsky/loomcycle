@@ -251,6 +251,9 @@ frame — `admission.reason` (`user_cap` | `tenant_cap` | `global_cap`) and
 twice: waiting on its user's cap, then for a slot. `RunRequest.admission:
 "reject"` refuses such a run at once with `RESOURCE_EXHAUSTED` instead;
 any value other than `wait`, `reject` or empty is `INVALID_ARGUMENT`.
+A sub-agent that waits for a sub-run slot reports `queued` with reason
+`sub_run_cap` on its own stream, with no position; its status stays
+`running`.
 `GetAgent` / `GetRun` report a queued run's current `queue_position` and
 `queue_reason`.
 
@@ -358,7 +361,7 @@ direct `codes.NotFound` emissions in `GetAgent` / `CancelAgent` /
 | `UNAVAILABLE` | (transport) / (no HTTP equivalent — connection error) | Channel can't reach the server. |
 | `INTERNAL` | (default fallthrough) / HTTP 500 | Unexpected runtime error. |
 | `CANCELED` | (stream send failed) / (client disconnected) | The stream broke mid-run. |
-| `ABORTED` | (client stopped reading) | The client took nothing for the stream's 60 s send deadline. |
+| `ABORTED` | (client stopped reading) / HTTP 409 `snapshot_in_progress` | The client took nothing for the stream's 60 s send deadline, or `CreateSnapshot` was called while the same replica was making another snapshot: call it again once that one is stored. |
 
 ## TLS and production hardening
 

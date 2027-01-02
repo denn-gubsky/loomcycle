@@ -1,11 +1,15 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	storepostgres "github.com/denn-gubsky/loomcycle/internal/store/postgres"
@@ -15,7 +19,8 @@ import (
 //
 //	loomcycle migrate up                  apply pending migrations
 //	loomcycle migrate down                roll all migrations back
-//	loomcycle migrate status              print version + dirty flag
+//	loomcycle migrate status              print version + dirty flag + pending online jobs
+//	loomcycle migrate online              do the work on large tables that up leaves out
 //	loomcycle migrate sqlite-to-postgres  copy data between adapters
 //
 // Returns 0 on success, 2 on user error (missing flags, unknown verb,
@@ -25,7 +30,7 @@ import (
 // migration failed" without parsing stderr.
 func RunMigrate(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "Usage: loomcycle migrate {up|down|status|sqlite-to-postgres} [flags]")
+		fmt.Fprintln(stderr, "Usage: loomcycle migrate {up|down|status|online|sqlite-to-postgres} [flags]")
 		return 2
 	}
 	verb := args[0]
@@ -37,10 +42,12 @@ func RunMigrate(args []string, stdout, stderr io.Writer) int {
 		return runMigrateDown(rest, stdout, stderr)
 	case "status":
 		return runMigrateStatus(rest, stdout, stderr)
+	case "online":
+		return runMigrateOnline(rest, stdout, stderr)
 	case "sqlite-to-postgres":
 		return runMigrateSqliteToPostgres(rest, stdout, stderr)
 	default:
-		return fail(stderr, "unknown migrate verb %q (want up | down | status | sqlite-to-postgres)", verb)
+		return fail(stderr, "unknown migrate verb %q (want up | down | status | online | sqlite-to-postgres)", verb)
 	}
 }
 
@@ -172,6 +179,9 @@ func runMigrateUp(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	fmt.Fprintf(stdout, "migrate up: OK (version=%d dirty=%v)\n", v, dirty)
+	if names, err := storepostgres.PendingOnlineJobs(context.Background(), resolvedDSN); err == nil && len(names) > 0 {
+		fmt.Fprintf(stdout, "online jobs to do: %s (run `loomcycle migrate online`; the server may run meanwhile)\n", strings.Join(names, ", "))
+	}
 	return 0
 }
 
@@ -222,5 +232,40 @@ func runMigrateStatus(args []string, stdout, stderr io.Writer) int {
 	if v == 0 {
 		fmt.Fprintln(stdout, "(no migrations applied — fresh database)")
 	}
+	// Only at this binary's own schema: an older one has no table for the jobs.
+	if !dirty && storepostgres.VerifySchemaCurrent(resolvedDSN) == nil {
+		names, err := storepostgres.PendingOnlineJobs(context.Background(), resolvedDSN)
+		if err != nil {
+			fmt.Fprintf(stderr, "loomcycle: error: migrate status: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "online jobs to do: %s\n", cmp.Or(strings.Join(names, ", "), "none"))
+	}
+	return 0
+}
+
+func runMigrateOnline(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("migrate online", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	cfgPaths := configFlag(fs, "path to a config YAML, as the server is given it (repeatable, layered in the order given; alternative to --dsn)")
+	dsn := fs.String("dsn", "", "Postgres DSN (overrides yaml/env)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	resolvedDSN, err := loadPgDSN(*cfgPaths, *dsn, stderr)
+	if err != nil {
+		return fail(stderr, "%v", err)
+	}
+	if err := storepostgres.VerifySchemaCurrent(resolvedDSN); err != nil {
+		fmt.Fprintf(stderr, "loomcycle: error: migrate online: %v\n", err)
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := storepostgres.RunOnlineJobs(ctx, resolvedDSN, false); err != nil {
+		fmt.Fprintf(stderr, "loomcycle: error: migrate online: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, "migrate online: OK")
 	return 0
 }

@@ -11,7 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cryptoops"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -361,7 +361,7 @@ func TestCrypto_MemoryReferencesUseMemorysOwnChecks(t *testing.T) {
 	c, cd, ctx := cryptoFixture(t, "tenant")
 	_, res := credExec(t, cd, ctx, `{"op":"generate","scope":"tenant","name":"m","key_type":"aes-256-gcm"}`)
 	mustOK(t, "generate", res)
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,7 +17,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
@@ -130,7 +130,7 @@ func (x testExposures) ExposureState(ctx context.Context, tenantID, userID, id s
 
 func newExposureFixture(t *testing.T) *exposureFixture {
 	t.Helper()
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "expose.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "expose.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

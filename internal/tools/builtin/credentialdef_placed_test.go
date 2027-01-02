@@ -14,7 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/netguard"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -49,7 +49,7 @@ func (r *placedAudit) actions() []audit.Event {
 
 type placedFixture struct {
 	tool  *CredentialDef
-	st    *sqlite.Store
+	st    teststore.Store
 	audit *placedAudit
 	// admin: no principal, the operator plane (open mode, the stdio MCP).
 	admin context.Context
@@ -59,7 +59,7 @@ const placedCreate = `{"op":"create","scope":"user","scope_id":"ana","name":"for
 
 func newPlacedFixture(t *testing.T) placedFixture {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

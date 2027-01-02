@@ -18,7 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -73,7 +73,7 @@ func TestInteractiveTerminal_AStatefulChatStaysLiveAndKeepsItsState(t *testing.T
 	}
 	cfg.Env.AuthToken = ""
 	prov := &turnStateProvider{}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "stateful-term.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "stateful-term.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

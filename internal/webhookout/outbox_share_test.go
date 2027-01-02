@@ -11,13 +11,13 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // shareFixture runs an Outbox over a real store, with an endpoint that never
 // answers a tenant listed in hang until release is sent to.
 type shareFixture struct {
-	st      *sqlite.Store
+	st      teststore.Store
 	box     *Outbox
 	release chan struct{} // one receive lets one hanging request end
 
@@ -27,7 +27,7 @@ type shareFixture struct {
 
 func newShareFixture(t *testing.T, tenants ...string) *shareFixture {
 	t.Helper()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "share.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "share.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

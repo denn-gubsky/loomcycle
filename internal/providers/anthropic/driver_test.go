@@ -196,19 +196,22 @@ func TestCancellationDoesNotLeakGoroutine(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	d := New("test-key", srv.URL, streamhttp.Options{}, nil)
-	_, err := d.Call(ctx, providers.Request{Model: "x"})
+	ch, err := d.Call(ctx, providers.Request{Model: "x"})
 	if err != nil {
 		t.Fatalf("Call: %v", err)
 	}
 
-	// Let the producer fill the 16-event buffer and block on the next send.
-	time.Sleep(100 * time.Millisecond)
+	// The producer fills the buffer, then stands in the next send.
+	for deadline := time.Now().Add(10 * time.Second); len(ch) < cap(ch); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the buffer holds %d of %d events", len(ch), cap(ch))
+		}
+	}
 	cancel()
-	// Generous grace window for the goroutine to observe ctx and exit.
-	time.Sleep(300 * time.Millisecond)
-
-	if isStreamEventsRunning(t) {
-		t.Fatal("streamEvents goroutine still alive 300ms after ctx cancel — leaked")
+	for deadline := time.Now().Add(10 * time.Second); isStreamEventsRunning(t); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the streamEvents goroutine outlives its cancelled call")
+		}
 	}
 }
 
@@ -395,52 +398,14 @@ func TestRequestBody_DropsTemperatureWithThinking(t *testing.T) {
 	}
 }
 
-// TestBuildRequestBody_MaxTokensDefault verifies the driver's default
-// max_tokens. 4096 was the historical value but caused mid-output
-// truncation for batch agents (~12k chars output ≈ 4k tokens, hitting
-// the cap before the closing `}` of a verdicts JSON). Bumped to 8192
-// 2026-05-05; haiku-4-5/sonnet-4-6 both support up to 64k output so
-// 8k is still conservative. Revert this constant to fail this test.
-func TestBuildRequestBody_MaxTokensDefault(t *testing.T) {
-	body, err := buildRequestBody(providers.Request{
-		Model:    "claude-haiku-4-5",
-		System:   []providers.ContentBlock{{Type: "text", Text: "you are a test"}},
-		Messages: []providers.Message{{Role: "user", Content: []providers.ContentBlock{{Type: "text", Text: "hi"}}}},
-	})
-	if err != nil {
-		t.Fatalf("buildRequestBody: %v", err)
-	}
-	var parsed struct {
-		MaxTokens int `json:"max_tokens"`
-	}
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if parsed.MaxTokens != 8192 {
-		t.Errorf("default max_tokens: got %d, want 8192 (raised from 4096 to give batch-output agents headroom)", parsed.MaxTokens)
-	}
-}
-
-// TestBuildRequestBody_MaxTokensOverride verifies that req.MaxTokens
-// flows through to the wire request when the caller (loop.RunOptions
-// → HTTP server, populated from agentDef.MaxTokens) sets it.
-func TestBuildRequestBody_MaxTokensOverride(t *testing.T) {
-	body, err := buildRequestBody(providers.Request{
-		Model:     "claude-haiku-4-5",
-		MaxTokens: 16384,
-		System:    []providers.ContentBlock{{Type: "text", Text: "x"}},
-		Messages:  []providers.Message{{Role: "user", Content: []providers.ContentBlock{{Type: "text", Text: "y"}}}},
-	})
-	if err != nil {
-		t.Fatalf("buildRequestBody: %v", err)
-	}
-	var parsed struct {
-		MaxTokens int `json:"max_tokens"`
-	}
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if parsed.MaxTokens != 16384 {
-		t.Errorf("override max_tokens: got %d, want 16384", parsed.MaxTokens)
+// The default was 4096 until 2026-05-05: a batch agent's answer of some 12k
+// characters was cut before the closing brace of its JSON.
+func TestBuildRequestBody_MaxTokens(t *testing.T) {
+	for set, want := range map[int]float64{0: 8192, 16384: 16384} {
+		req := baseReq()
+		req.Model, req.MaxTokens = "claude-haiku-4-5", set
+		if got := bodyOf(t, req)["max_tokens"]; got != want {
+			t.Errorf("max_tokens for a request with %d = %v, want %v", set, got, want)
+		}
 	}
 }

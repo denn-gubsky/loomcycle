@@ -29,7 +29,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/gitsource/gitsourcetest"
 	"github.com/denn-gubsky/loomcycle/internal/providers/codejs"
 	"github.com/denn-gubsky/loomcycle/internal/redact"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -208,7 +208,7 @@ func newCanaryEnv(t *testing.T, restricted bool, scripts func(e *canaryEnv) map[
 	}
 
 	e.dbPath = filepath.Join(t.TempDir(), "canary.db")
-	st, err := storesqlite.Open(e.dbPath)
+	st, err := teststore.Open(t, e.dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}

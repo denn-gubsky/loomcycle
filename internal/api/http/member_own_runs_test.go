@@ -24,7 +24,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
@@ -678,7 +678,7 @@ func TestRunOnce_AMemberCannotContinueAColleaguesSession(t *testing.T) {
 		Agents:      map[string]config.AgentDef{"default": {Model: "stub-model"}},
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "continue.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "continue.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

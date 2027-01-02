@@ -12,7 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -131,7 +131,7 @@ func TestChunkIndexText_UnreadableTreeFallsBackToContent(t *testing.T) {
 	}
 
 	// SQL Memory present, but the chunk row is gone.
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestChunkIndexText_PostgresTier(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set LOOMCYCLE_TEST_SQLMEM_PG_DSN to run the postgres-tier index-text test")
 	}
-	base, err := sqlite.Open(":memory:")
+	base, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

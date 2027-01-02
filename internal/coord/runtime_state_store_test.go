@@ -12,7 +12,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/coord"
 	"github.com/denn-gubsky/loomcycle/internal/pause"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // runtimeStateRow opens the real pause-state row, set to running for the test
@@ -82,7 +82,7 @@ func TestRuntimeStateStore_SwapNeedsTheVersionItSaw(t *testing.T) {
 func TestRuntimeStateStore_AReplicaThatReadsTheRowMovesItsRuns(t *testing.T) {
 	row := runtimeStateRow(t)
 	replica := func() *pause.Manager {
-		s, err := sqlite.Open(":memory:")
+		s, err := teststore.Open(t, ":memory:")
 		if err != nil {
 			t.Fatal(err)
 		}

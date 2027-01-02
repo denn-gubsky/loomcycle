@@ -12,7 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // tokensTestEnv isolates the command from the host's environment and config,
@@ -40,7 +40,7 @@ func tokensTestEnv(t *testing.T, secretKey, explicitPepper string) (store.Store,
 	if err := os.MkdirAll(filepath.Join(dir, "data"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	st, err := storesqlite.Open(filepath.Join(dir, "data", "loomcycle.db"))
+	st, err := teststore.SQLite(t, filepath.Join(dir, "data", "loomcycle.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

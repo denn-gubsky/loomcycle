@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -76,72 +77,56 @@ func resolvedWebhook(t *testing.T, tool *WebhookDef, name string) config.Webhook
 	return w
 }
 
-// V2c: a fork whose own overlay re-supplies every stripped key (one literal,
-// one from env) and sets enabled:true clears the marker and is enabled.
-func TestWebhookDefTool_ForkClearsCaptureDisabledOnFullResupply(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-	plantCaptureDisabledWebhook(t, tool.Store, "restored", []string{"jobs", "slack"})
-	allowEnvCredential(t, tool.Cfg, "LOOMCYCLE_SLACK")
+// Every new version of a marked def follows one rule, whichever op writes it:
+// the marker keeps the keys that version itself did not supply, and the
+// webhook stays disabled while one is left, whatever the overlay says. The
+// answer and the receiver both see it.
+func TestWebhookDefTool_OnlySupplyingEveryStrippedKeyReEnables(t *testing.T) {
+	const (
+		jobs  = `"user_credentials":{"jobs":"j-new"}`
+		slack = `"user_credentials_from_env":{"slack":"LOOMCYCLE_SLACK"}`
+		whole = `"enabled":true,"delivery":"spawn","agent":"intake","auth":{"signing_secret_env":"LOOMCYCLE_WH_SECRET"},`
+	)
+	fork := func(overlay string) string {
+		return `{"op":"fork","name":"restored","overlay":{"enabled":true,` + overlay + `}}`
+	}
+	for _, tc := range []struct {
+		rule     string
+		stripped []string
+		calls    []string
+		missing  []string
+	}{
+		{"fork supplying all", []string{"jobs", "slack"}, []string{fork(jobs + `,` + slack)}, nil},
+		{"fork supplying one of two", []string{"jobs", "slack"}, []string{fork(jobs)}, []string{"slack"}},
+		{"the rest in a second fork", []string{"jobs", "slack"}, []string{fork(jobs), fork(slack)}, nil},
+		// The parent already reads telegram from the environment.
+		{"the parent's own env source is no supply", []string{"telegram"}, []string{fork(`"body_size_limit_bytes":4096`)}, []string{"telegram"}},
+		{"create supplying all", []string{"jobs", "slack"}, []string{createInput("restored", `{`+whole+jobs+`,`+slack+`}`)}, nil},
+		{"create supplying one of two", []string{"jobs", "slack"}, []string{createInput("restored", `{`+whole+jobs+`}`)}, []string{"slack"}},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			tool, ctx, cleanup := webhookDefFixture(t)
+			defer cleanup()
+			plantCaptureDisabledWebhook(t, tool.Store, "restored", tc.stripped)
+			allowEnvCredential(t, tool.Cfg, "LOOMCYCLE_SLACK")
 
-	out, def := webhookForkResult(t, tool, ctx, `{"op":"fork","name":"restored","overlay":{"enabled":true,
-		"user_credentials":{"jobs":"j-new"},"user_credentials_from_env":{"slack":"LOOMCYCLE_SLACK"}}}`)
-	if def.CaptureDisabled != nil {
-		t.Errorf("marker = %+v, want cleared (every stripped key re-supplied)", def.CaptureDisabled)
-	}
-	if !def.Enabled {
-		t.Error("fork is disabled, want the overlay's enabled:true honoured")
-	}
-	if _, ok := out["disabled_until_credentials_supplied"]; ok {
-		t.Errorf("result still lists missing keys: %v", out)
-	}
-	if w := resolvedWebhook(t, tool, "restored"); !w.Enabled || w.CaptureDisabled != nil {
-		t.Errorf("receiver sees enabled=%v marker=%+v, want enabled and unmarked", w.Enabled, w.CaptureDisabled)
-	}
-}
-
-// V2c: a partial re-supply stays disabled whatever the overlay says, and the
-// marker, the result and the stored body list exactly the keys still missing.
-func TestWebhookDefTool_ForkWithPartialResupplyStaysDisabled(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-	plantCaptureDisabledWebhook(t, tool.Store, "restored", []string{"jobs", "slack"})
-	allowEnvCredential(t, tool.Cfg, "LOOMCYCLE_SLACK")
-
-	out, def := webhookForkResult(t, tool, ctx, `{"op":"fork","name":"restored","overlay":{"enabled":true,
-		"user_credentials":{"jobs":"j-new"}}}`)
-	if def.CaptureDisabled == nil || !reflect.DeepEqual(def.CaptureDisabled.StrippedCredentials, []string{"slack"}) {
-		t.Fatalf("marker = %+v, want [slack] still missing", def.CaptureDisabled)
-	}
-	if def.Enabled {
-		t.Error("fork is enabled although a stripped key is still missing")
-	}
-	if got, _ := out["disabled_until_credentials_supplied"].([]any); len(got) != 1 || got[0] != "slack" {
-		t.Errorf("result lists %v, want [slack]", out["disabled_until_credentials_supplied"])
-	}
-
-	// The next fork supplies the last key and clears it.
-	_, def = webhookForkResult(t, tool, ctx, `{"op":"fork","name":"restored","overlay":{"enabled":true,
-		"user_credentials_from_env":{"slack":"LOOMCYCLE_SLACK"}}}`)
-	if def.CaptureDisabled != nil || !def.Enabled {
-		t.Errorf("second fork: marker=%+v enabled=%v, want cleared and enabled", def.CaptureDisabled, def.Enabled)
-	}
-}
-
-// V2c: a key the PARENT already sources does not count as re-supplied — only
-// the fork's own overlay does. And any fork of a marked def (here one that
-// touches nothing credential-related) carries the marker forward.
-func TestWebhookDefTool_ForkParentKeyDoesNotCountAsResupplied(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-	plantCaptureDisabledWebhook(t, tool.Store, "restored", []string{"telegram"})
-
-	_, def := webhookForkResult(t, tool, ctx, `{"op":"fork","name":"restored","overlay":{"enabled":true,"body_size_limit_bytes":4096}}`)
-	if def.CaptureDisabled == nil || !reflect.DeepEqual(def.CaptureDisabled.StrippedCredentials, []string{"telegram"}) {
-		t.Fatalf("marker = %+v, want [telegram] kept (the parent's env source is not a re-supply)", def.CaptureDisabled)
-	}
-	if def.Enabled {
-		t.Error("fork is enabled although the key was never re-supplied")
+			var out map[string]any
+			for _, call := range tc.calls {
+				out = mustDef(t, tool, ctx, call)
+			}
+			listed, present := out["disabled_until_credentials_supplied"]
+			if present != (tc.missing != nil) || present && !reflect.DeepEqual(listed, []any{tc.missing[0]}) {
+				t.Errorf("the answer lists %v, want %v", listed, tc.missing)
+			}
+			w := resolvedWebhook(t, tool, "restored")
+			var missing []string
+			if w.CaptureDisabled != nil {
+				missing = w.CaptureDisabled.StrippedCredentials
+			}
+			if !slices.Equal(missing, tc.missing) || w.Enabled != (tc.missing == nil) {
+				t.Errorf("the receiver sees enabled=%v missing=%v, want %v missing", w.Enabled, missing, tc.missing)
+			}
+		})
 	}
 }
 
@@ -197,9 +182,9 @@ func TestWebhookDef_MarkerSurvivesToReceiverShape(t *testing.T) {
 // receiver reads them through config.Webhook.
 func TestMergedWebhookDef_DriftDetection_CaptureDisabledMarker(t *testing.T) {
 	for name, tags := range map[string]map[string]bool{
-		"builtin.mergedWebhookDef":   a2aBuiltinJSONTagsOf(reflect.TypeOf(mergedWebhookDef{})),
-		"lookup.SubstrateWebhookDef": a2aBuiltinJSONTagsOf(reflect.TypeOf(lookup.SubstrateWebhookDef{})),
-		"config.Webhook":             a2aBuiltinJSONTagsOf(reflect.TypeOf(config.Webhook{})),
+		"builtin.mergedWebhookDef":   jsonTagsOfFields(reflect.TypeOf(mergedWebhookDef{})),
+		"lookup.SubstrateWebhookDef": jsonTagsOfFields(reflect.TypeOf(lookup.SubstrateWebhookDef{})),
+		"config.Webhook":             jsonTagsOfFields(reflect.TypeOf(config.Webhook{})),
 	} {
 		if !tags["capture_disabled"] {
 			t.Errorf("%s has no capture_disabled field; a def restored without its credentials would lose its marker there", name)
@@ -207,51 +192,12 @@ func TestMergedWebhookDef_DriftDetection_CaptureDisabledMarker(t *testing.T) {
 	}
 	want := map[string]bool{"stripped_credentials": true}
 	for name, tags := range map[string]map[string]bool{
-		"builtin.mergedWebhookCaptureDisabled":   a2aBuiltinJSONTagsOf(reflect.TypeOf(mergedWebhookCaptureDisabled{})),
-		"lookup.SubstrateWebhookCaptureDisabled": a2aBuiltinJSONTagsOf(reflect.TypeOf(lookup.SubstrateWebhookCaptureDisabled{})),
-		"config.WebhookCaptureDisabled":          a2aBuiltinJSONTagsOf(reflect.TypeOf(config.WebhookCaptureDisabled{})),
+		"builtin.mergedWebhookCaptureDisabled":   jsonTagsOfFields(reflect.TypeOf(mergedWebhookCaptureDisabled{})),
+		"lookup.SubstrateWebhookCaptureDisabled": jsonTagsOfFields(reflect.TypeOf(lookup.SubstrateWebhookCaptureDisabled{})),
+		"config.WebhookCaptureDisabled":          jsonTagsOfFields(reflect.TypeOf(config.WebhookCaptureDisabled{})),
 	} {
 		if !reflect.DeepEqual(tags, want) {
 			t.Errorf("%s keys = %v, want %v", name, tags, want)
 		}
-	}
-}
-
-// A create on a name whose current def is capture-disabled writes a new
-// version of it, so it follows the fork's rules: a partial supply stays
-// disabled with the rest listed; a full supply clears the marker.
-func TestWebhookDefTool_CreateOverCaptureDisabledPartialStaysDisabled(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-	plantCaptureDisabledWebhook(t, tool.Store, "restored", []string{"jobs", "slack"})
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"restored","overlay":{"enabled":true,"delivery":"spawn",
-		"agent":"intake","auth":{"signing_secret_env":"LOOMCYCLE_WH_SECRET"},"user_credentials":{"jobs":"j-new"}}}`))
-	if res.IsError {
-		t.Fatalf("create: %s", res.Text)
-	}
-	if got, _ := decodeResult(t, res.Text)["disabled_until_credentials_supplied"].([]any); len(got) != 1 || got[0] != "slack" {
-		t.Errorf("result lists %v, want [slack]", got)
-	}
-	w := resolvedWebhook(t, tool, "restored")
-	if w.CaptureDisabled == nil || !reflect.DeepEqual(w.CaptureDisabled.StrippedCredentials, []string{"slack"}) || w.Enabled {
-		t.Errorf("receiver sees marker=%+v enabled=%v; want [slack] still missing and disabled", w.CaptureDisabled, w.Enabled)
-	}
-}
-
-func TestWebhookDefTool_CreateOverCaptureDisabledFullClears(t *testing.T) {
-	tool, ctx, cleanup := webhookDefFixture(t)
-	defer cleanup()
-	plantCaptureDisabledWebhook(t, tool.Store, "restored", []string{"jobs", "slack"})
-	allowEnvCredential(t, tool.Cfg, "LOOMCYCLE_SLACK")
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"restored","overlay":{"enabled":true,"delivery":"spawn",
-		"agent":"intake","auth":{"signing_secret_env":"LOOMCYCLE_WH_SECRET"},
-		"user_credentials":{"jobs":"j-new"},"user_credentials_from_env":{"slack":"LOOMCYCLE_SLACK"}}}`))
-	if res.IsError {
-		t.Fatalf("create: %s", res.Text)
-	}
-	if w := resolvedWebhook(t, tool, "restored"); w.CaptureDisabled != nil || !w.Enabled {
-		t.Errorf("receiver sees marker=%+v enabled=%v; want cleared and enabled", w.CaptureDisabled, w.Enabled)
 	}
 }

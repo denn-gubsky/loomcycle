@@ -23,7 +23,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -39,7 +39,7 @@ type pcHarness struct {
 
 func newPCHarness(t *testing.T) *pcHarness {
 	t.Helper()
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "grpc-parent-context.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "grpc-parent-context.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

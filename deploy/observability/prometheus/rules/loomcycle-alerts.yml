@@ -3,6 +3,9 @@
 # loomcycle serves: a Go test (internal/api/http, TestObservabilityAssets_*)
 # fails when a rule or dashboard names a metric /metrics no longer emits.
 #
+# Each alert's runbook_url names its section of ../../README.md, "Alert
+# runbook"; the same tests check every one exists.
+#
 # Thresholds are starting points; tune them to your traffic.
 groups:
   - name: loomcycle
@@ -19,6 +22,43 @@ groups:
         annotations:
           summary: "Prometheus cannot scrape loomcycle ({{ $labels.instance }})"
           description: "The replica is down or unreachable, or the scrape is refused. A replica that is up but not ready still answers: probe /readyz for that."
+          runbook_url: "https://github.com/denn-gubsky/loomcycle/blob/main/deploy/observability/README.md#loomcyclereplicadown"
+
+      - alert: LoomcycleHTTPErrorRateHigh
+        # The API's own 5xx, by route class. `exposure` is a workspace
+        # program's answers and `health` the probes (a replica that is not
+        # ready answers /readyz with 503), so both are left out. A run that
+        # fails after its stream opened answered 200: the run rule has it.
+        expr: |
+          (
+            sum by (instance, route) (rate(loomcycle_http_requests_total{status=~"5..",route!~"exposure|health"}[10m]))
+              / sum by (instance, route) (rate(loomcycle_http_requests_total{route!~"exposure|health"}[10m]))
+          ) > 0.05
+          and sum by (instance, route) (rate(loomcycle_http_requests_total{status=~"5..",route!~"exposure|health"}[10m])) > 0.01
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "More than 5% of {{ $labels.route }} requests on {{ $labels.instance }} answer 5xx"
+          description: "Look at the log (errors) for that time. 503 alone is most often a paused runtime."
+          runbook_url: "https://github.com/denn-gubsky/loomcycle/blob/main/deploy/observability/README.md#loomcyclehttperrorratehigh"
+
+      - alert: LoomcycleGRPCErrorRateHigh
+        # The codes that are the server's fault; a refused or cancelled call
+        # is not.
+        expr: |
+          (
+            sum by (instance) (rate(loomcycle_grpc_requests_total{code=~"Internal|Unknown|Unavailable|DataLoss"}[10m]))
+              / sum by (instance) (rate(loomcycle_grpc_requests_total[10m]))
+          ) > 0.05
+          and sum by (instance) (rate(loomcycle_grpc_requests_total{code=~"Internal|Unknown|Unavailable|DataLoss"}[10m])) > 0.01
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "More than 5% of gRPC calls on {{ $labels.instance }} fail on the server's side"
+          description: "loomcycle_grpc_requests_total by method and code names the call; then look at the log (errors)."
+          runbook_url: "https://github.com/denn-gubsky/loomcycle/blob/main/deploy/observability/README.md#loomcyclegrpcerrorratehigh"
 
       - alert: LoomcycleRunFailureRateHigh
         # Counted in-process: right under any trace sampling ratio. The
@@ -35,6 +75,7 @@ groups:
         annotations:
           summary: "More than 10% of tenant {{ $labels.tenant }}'s runs fail"
           description: "Look at the failed runs' traces (status ERROR) or the runs list in the Web UI."
+          runbook_url: "https://github.com/denn-gubsky/loomcycle/blob/main/deploy/observability/README.md#loomcyclerunfailureratehigh"
 
       - alert: LoomcycleProviderErrorRateHigh
         # The provider's side: overloaded (529, 503), any other 5xx, timeouts
@@ -54,6 +95,7 @@ groups:
         annotations:
           summary: "More than 20% of requests to {{ $labels.provider }} fail"
           description: "Check the provider's status and the network path to it. A fallback candidate keeps runs going."
+          runbook_url: "https://github.com/denn-gubsky/loomcycle/blob/main/deploy/observability/README.md#loomcycleprovidererrorratehigh"
 
       - alert: LoomcycleProviderRateLimited
         expr: |
@@ -67,6 +109,7 @@ groups:
         annotations:
           summary: "More than 20% of requests to {{ $labels.provider }} are rate limited"
           description: "Runs are waiting on retries. Raise the provider's quota, cap it (providers.<id>.max_concurrent) or add a fallback."
+          runbook_url: "https://github.com/denn-gubsky/loomcycle/blob/main/deploy/observability/README.md#loomcycleproviderratelimited"
 
       - alert: LoomcycleQueueSaturated
         # Runs have waited for a concurrency slot without a break for 5m.
@@ -77,6 +120,7 @@ groups:
         annotations:
           summary: "Runs on {{ $labels.instance }} have queued for a slot for 5 minutes"
           description: "Raise concurrency.max_concurrent_runs or add a replica."
+          runbook_url: "https://github.com/denn-gubsky/loomcycle/blob/main/deploy/observability/README.md#loomcyclequeuesaturated"
 
       - alert: LoomcycleDBPoolWaiting
         expr: sum by (instance, db) (rate(loomcycle_db_pool_wait_total[5m])) > 1
@@ -86,6 +130,7 @@ groups:
         annotations:
           summary: "Requests wait for a {{ $labels.db }} connection on {{ $labels.instance }}"
           description: "The database pool is exhausted more than once a second. Check slow queries or raise the pool size."
+          runbook_url: "https://github.com/denn-gubsky/loomcycle/blob/main/deploy/observability/README.md#loomcycledbpoolwaiting"
 
       - alert: LoomcycleConsolidationLagging
         # The lag is now minus the watermark of the latest pass, which also
@@ -101,6 +146,7 @@ groups:
           severity: warning
         annotations:
           summary: "Memory consolidation ({{ $labels.backend }}) has work waiting and its latest pass is more than 6 hours behind"
+          runbook_url: "https://github.com/denn-gubsky/loomcycle/blob/main/deploy/observability/README.md#loomcycleconsolidationlagging"
 
       - alert: LoomcycleAuditUnrecorded
         # Above 0, not increase(): the series first appears at 1, which
@@ -111,6 +157,7 @@ groups:
         annotations:
           summary: "{{ $labels.instance }} took access away ({{ $labels.action }}) without writing its audit record ahead"
           description: "The audit store failed. Check the database and the log (errors), and that the audit trail holds the change (its record is retried after it)."
+          runbook_url: "https://github.com/denn-gubsky/loomcycle/blob/main/deploy/observability/README.md#loomcycleauditunrecorded"
 
       - alert: LoomcycleSpansDropped
         expr: increase(loomcycle_otel_spans_dropped_total[10m]) > 0
@@ -119,6 +166,7 @@ groups:
         annotations:
           summary: "{{ $labels.instance }} dropped spans in the last 10 minutes"
           description: "The collector is unreachable or slow (export queue full). Traces are incomplete; the metrics are not affected."
+          runbook_url: "https://github.com/denn-gubsky/loomcycle/blob/main/deploy/observability/README.md#loomcyclespansdropped"
 
       - alert: LoomcycleTokenBudgetNearlyUsed
         expr: max by (tenant, period) (loomcycle_token_budget_used_ratio) >= 0.9
@@ -127,3 +175,4 @@ groups:
         annotations:
           summary: "Tenant {{ $labels.tenant }} has used {{ $value | humanizePercentage }} of its token budget"
           description: "At the hard limit new runs are refused (429). Raise it with PUT /v1/_limits."
+          runbook_url: "https://github.com/denn-gubsky/loomcycle/blob/main/deploy/observability/README.md#loomcycletokenbudgetnearlyused"

@@ -13,7 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -43,7 +43,7 @@ func (s *draftReadHookStore) GetRunDraft(ctx context.Context, runID string) (jso
 // succeeds, so the run that starts is running bob's words: it must run
 // without alice's credentials, though the row read at the top said otherwise.
 func TestConfiguredRun_AnEditRacingTheStartStillWithholds(t *testing.T) {
-	st, err := storesqlite.Open(t.TempDir() + "/race.db")
+	st, err := teststore.Open(t, t.TempDir()+"/race.db")
 	if err != nil {
 		t.Fatal(err)
 	}

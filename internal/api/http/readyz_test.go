@@ -14,7 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // pingStore answers Ping with err and counts the calls.
@@ -38,7 +38,7 @@ func (p *pingStore) Ping(context.Context) error {
 
 func readyzServer(t *testing.T) (*Server, *pingStore) {
 	t.Helper()
-	inner, err := sqlite.Open(":memory:")
+	inner, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

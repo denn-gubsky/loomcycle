@@ -11,7 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/credential/credentialtest"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // A webhook header naming a stored credential past its expires_at, through
@@ -25,7 +25,7 @@ func TestWebhook_AnExpiredHeaderCredentialDeniesWithoutCalling(t *testing.T) {
 	}))
 	t.Cleanup(callback.Close)
 
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

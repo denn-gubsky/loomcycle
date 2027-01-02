@@ -12,7 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -59,7 +59,7 @@ func TestCallerCannotLabelItsTextAsRunMetadata(t *testing.T) {
 
 	t.Run("RunOnce", func(t *testing.T) {
 		rec := &recordingProvider{}
-		st, err := storesqlite.Open(filepath.Join(t.TempDir(), "kind.db"))
+		st, err := teststore.Open(t, filepath.Join(t.TempDir(), "kind.db"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,7 +77,7 @@ func TestCallerCannotLabelItsTextAsRunMetadata(t *testing.T) {
 
 	t.Run("POST /v1/runs", func(t *testing.T) {
 		rec := &recordingProvider{}
-		st, err := storesqlite.Open(filepath.Join(t.TempDir(), "kind-http.db"))
+		st, err := teststore.Open(t, filepath.Join(t.TempDir(), "kind-http.db"))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -79,7 +79,7 @@ func docFilterServer(t *testing.T) (*Server, *idFilterStore, *sqlmem.Manager) {
 	s, vs := memorySearchServer(t)
 	fs := &idFilterStore{searchVectorStore: vs}
 	s.store = fs
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}

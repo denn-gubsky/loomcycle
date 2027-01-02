@@ -16,6 +16,7 @@ import (
 
 	loomgrpc "github.com/denn-gubsky/loomcycle/internal/api/grpc"
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
+	"github.com/denn-gubsky/loomcycle/internal/api/reqmetrics"
 	"github.com/denn-gubsky/loomcycle/internal/pause"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/streamwrite"
@@ -95,13 +96,14 @@ func (b *boot) startListeners() {
 			// RFC EI P3: where a queued run waits, from this replica's queue.
 			QueuePosition: srv.QueuePosition,
 		})
-		// The recover interceptors run first, so a panic anywhere below them,
-		// authentication included, ends one call rather than the process.
+		// The recover interceptors run before everything but the counters, so a
+		// panic anywhere below them, authentication included, ends one call
+		// rather than the process, and is counted as the Internal it answers.
 		// grpcsend is outside authentication because a stream's principal
 		// context derives from the one it cancels.
 		grpcSrv = googlegrpc.NewServer(
-			googlegrpc.ChainUnaryInterceptor(loomgrpc.RecoverUnaryInterceptor(), grpcAdapter.UnaryAuthInterceptor()),
-			googlegrpc.ChainStreamInterceptor(loomgrpc.RecoverStreamInterceptor(), grpcsend.StreamInterceptor(streamwrite.Timeout), grpcAdapter.StreamAuthInterceptor()),
+			googlegrpc.ChainUnaryInterceptor(reqmetrics.UnaryInterceptor(), loomgrpc.RecoverUnaryInterceptor(), grpcAdapter.UnaryAuthInterceptor()),
+			googlegrpc.ChainStreamInterceptor(reqmetrics.StreamInterceptor(), loomgrpc.RecoverStreamInterceptor(), grpcsend.StreamInterceptor(streamwrite.Timeout), grpcAdapter.StreamAuthInterceptor()),
 		)
 		loomcyclepb.RegisterLoomcycleServer(grpcSrv, grpcAdapter)
 		// v1.x RFC G — register the A2A gRPC binding on the same server.

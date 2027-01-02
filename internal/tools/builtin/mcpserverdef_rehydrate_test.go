@@ -14,7 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	loommcp "github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 )
@@ -41,7 +41,7 @@ func seedMCPDef(t *testing.T, s store.Store, defID, tenant, name, url string, ac
 }
 
 func TestRehydrateMCPRegistry_LoadsActiveDefsAndSkipsWhatBootSkips(t *testing.T) {
-	s, err := sqlite.Open(filepath.Join(t.TempDir(), "rehydrate.db"))
+	s, err := teststore.Open(t, filepath.Join(t.TempDir(), "rehydrate.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func parkedOnRegistryLock(t *testing.T, fn string, done <-chan struct{}) bool {
 }
 
 func TestRehydrate_ConcurrentRetireIsNotUndone(t *testing.T) {
-	s, err := sqlite.Open(filepath.Join(t.TempDir(), "rehydrate-retire.db"))
+	s, err := teststore.Open(t, filepath.Join(t.TempDir(), "rehydrate-retire.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestRehydrate_ConcurrentRetireIsNotUndone(t *testing.T) {
 }
 
 func TestRehydrate_ConcurrentPromoteKeepsTheNewVersion(t *testing.T) {
-	s, err := sqlite.Open(filepath.Join(t.TempDir(), "rehydrate-promote.db"))
+	s, err := teststore.Open(t, filepath.Join(t.TempDir(), "rehydrate-promote.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

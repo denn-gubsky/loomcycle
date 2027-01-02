@@ -274,7 +274,9 @@ export function formatLine(row: TranscriptEvent, t: RunsT = englishRunsT): Forma
           ? t("runs.terminal.queued.userCap")
           : a?.reason === "tenant_cap"
             ? t("runs.terminal.queued.tenantCap")
-            : t("runs.terminal.queued.slot");
+            : a?.reason === "sub_run_cap"
+              ? t("runs.terminal.queued.subRunCap")
+              : t("runs.terminal.queued.slot");
       return { key, ts, kind, cls: "tl-meta", payload: `${why}${pos}` };
     }
     case "admitted": {
