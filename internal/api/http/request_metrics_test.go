@@ -1,10 +1,17 @@
 package http
 
 import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
 )
@@ -39,5 +46,47 @@ func TestMux_CountsEveryAnswerByRouteAndStatus(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %s in:\n%s", want, out)
 		}
+	}
+}
+
+// A body that stalls is cut off by its deadline, which also ends the request's
+// context: a 5xx the handler then answers counts as 499, any other status as
+// itself. The counter is around the body deadline, so this also fails if the
+// deadline no longer reaches the connection through it.
+func TestMux_CountsAStalledBodyByItsAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		answer int
+		status string
+	}{
+		{http.StatusInternalServerError, "499"},
+		{http.StatusBadRequest, "400"},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			render := installMetrics(t)
+			srv, _ := tokenAuthServer(t, "")
+			srv.bodyReadTimeout = bodyDeadlineShort
+			srv.SetExtraMux(func(mux *http.ServeMux, _ func(http.Handler) http.Handler) {
+				mux.HandleFunc("POST /v1/reads", func(w http.ResponseWriter, r *http.Request) {
+					if _, err := io.Copy(io.Discard, r.Body); errors.Is(err, os.ErrDeadlineExceeded) {
+						w.WriteHeader(tc.answer)
+					}
+				})
+			})
+			ts := httptest.NewServer(srv.Mux())
+			t.Cleanup(ts.Close)
+			conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+			// A safety net, not a measurement.
+			_ = conn.SetReadDeadline(time.Now().Add(20 * time.Second))
+			fmt.Fprint(conn, "POST /v1/reads HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1000\r\n\r\n{")
+			wantStatus(t, bufio.NewReader(conn), tc.answer)
+			want := `loomcycle_http_requests_total{route="api",status="` + tc.status + `"} 1`
+			if out := render(lcotel.PromOptions{}); !strings.Contains(out, want) {
+				t.Errorf("no %s in:\n%s", want, out)
+			}
+		})
 	}
 }
