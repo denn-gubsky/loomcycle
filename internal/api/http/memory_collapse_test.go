@@ -9,6 +9,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem/sqlmemtest"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -22,7 +23,7 @@ import (
 // EXISTS and is merely empty — which is the state these refusals are about.
 func withSqlMem(t *testing.T, srv *Server) {
 	t.Helper()
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
+	mgr, err := sqlmemtest.New(sqlmem.Config{Root: t.TempDir()})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}

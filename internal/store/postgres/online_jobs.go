@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -31,7 +32,7 @@ type onlineJob struct {
 }
 
 // onlineJobs is every job, in the order they run. Never reuse a name.
-var onlineJobs = []onlineJob{}
+var onlineJobs = slices.Concat(sessionActivityJobs)
 
 // onlineJobsLockKey is held by the connection that does the work. When its
 // process dies, Postgres may go on with the statement for a while; the lock

@@ -15,8 +15,8 @@ import (
 // none, so a definition that set it lost it without a word. The other two
 // shapes (the lookup's, the receiver's) are pinned against this one already.
 func TestMergedWebhookDef_DriftDetection_VsConfig(t *testing.T) {
-	configTags := a2aBuiltinJSONTagsOf(reflect.TypeOf(config.Webhook{}))
-	mergedTags := a2aBuiltinJSONTagsOf(reflect.TypeOf(mergedWebhookDef{}))
+	configTags := jsonTagsOfFields(reflect.TypeOf(config.Webhook{}))
+	mergedTags := jsonTagsOfFields(reflect.TypeOf(mergedWebhookDef{}))
 	for tag := range configTags {
 		if !mergedTags[tag] {
 			t.Errorf("config.Webhook has json tag %q but mergedWebhookDef does not: a runtime-authored webhook cannot carry it", tag)

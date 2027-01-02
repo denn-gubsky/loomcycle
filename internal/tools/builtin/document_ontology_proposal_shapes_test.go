@@ -147,7 +147,7 @@ func TestProposeChange_WithoutTheNewFieldsFilesAsBefore(t *testing.T) {
 	}
 	wantFields := `{"change_proposal":{"op":"edit","target":"<id>","target_name":"supervises","section":"relations",` +
 		`"kind":"relation","name":"oversees","sets_directives":true,"directives":[{"name":"functional"}]}}`
-	if got := hexIDRe.ReplaceAllString(string(b.Fields), "<id>"); got != wantFields {
+	if got := hexIDRe.ReplaceAllString(canonJSON(t, b.Fields), "<id>"); got != canonJSON(t, json.RawMessage(wantFields)) {
 		t.Errorf("stored fields:\n got %s\nwant %s", got, wantFields)
 	}
 	if b.Body != "Renamed." {

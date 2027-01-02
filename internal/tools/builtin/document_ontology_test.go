@@ -13,6 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem/sqlmemtest"
 	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -511,7 +512,7 @@ func TestSubtypeExpansion_NoOntologyDocumentIsTheCommonCase(t *testing.T) {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	mgr, err := sqlmem.New(sqlmem.Config{Root: root, NoFlush: true})
+	mgr, err := sqlmemtest.New(sqlmem.Config{Root: root})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}

@@ -26,13 +26,14 @@ func TestAgentDef_MediaBlock(t *testing.T) {
 	if want := (&config.AgentMedia{Profiles: []string{"photo", "draft"}, MaxPicturesPerRun: 3}); !reflect.DeepEqual(got.Media, want) {
 		t.Fatalf("stored media = %+v, want %+v", got.Media, want)
 	}
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"fork","name":"artist","overlay":{"media":{"max_pictures_per_run":2}}}`))
-	if deduped, _ := decodeResult(t, res.Text)["deduped"].(bool); res.IsError || deduped {
-		t.Fatalf("a fork that changes only media did not mint a version: %s", res.Text)
-	}
 	got = storedRouting(t, tool, ctx, `{"op":"fork","name":"artist","overlay":{"media":{"profiles":["draft"]}}}`)
 	if want := (&config.AgentMedia{Profiles: []string{"draft"}}); !reflect.DeepEqual(got.Media, want) {
 		t.Errorf("forked media = %+v, want the overlay's block whole", got.Media)
+	}
+
+	again := mustDef(t, tool, ctx, createInput("artist", `{"tier":"middle","system_prompt":"s","media":{"profiles":["photo"]}}`))
+	if again["deduplicated"] == true {
+		t.Errorf("a create that changes only media came back as the version before it: %v", again)
 	}
 
 	for overlay, want := range map[string]string{

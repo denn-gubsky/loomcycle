@@ -9,6 +9,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/erasure"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem/sqlmemtest"
 	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
@@ -22,7 +23,7 @@ func TestService_ErasureRemovesBothFilesOfASqliteScope(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	root := t.TempDir()
-	mgr, err := sqlmem.New(sqlmem.Config{Root: root, NoFlush: true})
+	mgr, err := sqlmemtest.New(sqlmem.Config{Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}

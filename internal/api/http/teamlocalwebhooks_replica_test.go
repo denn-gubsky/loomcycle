@@ -216,7 +216,7 @@ func TestTeamLocalWebhook_OneMessagePerDeliveryAcrossReplicas(t *testing.T) {
 	}
 	by := map[string]string{}
 	for _, m := range got {
-		by[string(m.Payload)] = m.PublishedByUserID
+		by[canonJSON(t, m.Payload)] = m.PublishedByUserID
 	}
 	want := map[string]string{`{"n":"d-1"}`: "alice", `{"n":"d-2"}`: "bob", `{"n":"d-3"}`: "alice"}
 	for body, user := range want {

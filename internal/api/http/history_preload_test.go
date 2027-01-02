@@ -91,6 +91,11 @@ func (p *historyProvider) recapCount() int {
 // history, "plain" does not. hp overrides chat's block.
 func historyFixture(t *testing.T, hp *config.HistoryPreload) (*Server, *historyProvider, string) {
 	t.Helper()
+	return historyFixtureOn(t, hp, makeServer)
+}
+
+func historyFixtureOn(t *testing.T, hp *config.HistoryPreload, makeServer func(*testing.T, providers.Provider, *config.Config) (*Server, string)) (*Server, *historyProvider, string) {
+	t.Helper()
 	if hp == nil {
 		hp = &config.HistoryPreload{}
 	}
@@ -226,7 +231,8 @@ func TestHistoryPreload_ChatWithoutSummaryIsListedByTitle(t *testing.T) {
 }
 
 func TestHistoryPreload_ChatOutsideTheWindowIsLeftOut(t *testing.T) {
-	srv, prov, dbPath := historyFixture(t, &config.HistoryPreload{Within: "7d"})
+	// SQLite: the test ages a chat with SQL on the database file.
+	srv, prov, dbPath := historyFixtureOn(t, &config.HistoryPreload{Within: "7d"}, makeSQLiteServer)
 	old := seedPreloadChat(t, srv, "", "alice", "chat", "Ancient chat", "Long ago.", "q", "a")
 	seedPreloadChat(t, srv, "", "alice", "chat", "Recent chat", "Yesterday.", "q", "a")
 

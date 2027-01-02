@@ -2,7 +2,6 @@ package builtin
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -10,76 +9,58 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
-// RFC IC 3.1: a document source declares its kind: a peer loomcycle, a git
-// repository, a Skybits doc or a Google Doc. Any other kind is refused when the
-// source is authored, so a tenant never holds a source no sync can serve.
-func TestDocumentSourceDef_UnknownKindIsRefused(t *testing.T) {
-	tool, run, cleanup := documentSourceDefFixture(t)
+// RFC IC: a document source declares its kind: a peer loomcycle, a git
+// repository, a Skybits doc or a Google Doc. What a kind cannot hold is
+// refused when the source is authored, so a tenant never holds a source no
+// sync can serve.
+func TestDocumentSourceDef_EachKindTakesOnlyItsOwnFields(t *testing.T) {
+	tool, op, cleanup := documentSourceDefFixture(t)
 	defer cleanup()
-	exec := func(body string) (bool, string) {
-		t.Helper()
-		res, err := tool.Execute(run, json.RawMessage(body))
-		if err != nil {
-			t.Fatalf("%s: %v", body, err)
+	run := tools.WithCallerTier(op, tools.TierRun)
+
+	wantCreatesRefused(t, tool, run, []badOverlay{
+		{"unknown kind", `{"kind":"ftp","config":{"base_url":"https://local.example.com"}}`, "must be loomcycle"},
+		{"peer with a default branch", `{"kind":"loomcycle","config":{"base_url":"https://local.example.com","allow_default_branch":true}}`, "for a git source"},
+		{"peer with an MCP server", `{"kind":"loomcycle","config":{"base_url":"https://local.example.com","mcp_server":"remote"}}`, "for a skybits or google_docs source"},
+		{"git over http", `{"kind":"git","config":{"base_url":"http://git.example.org/acme/docs.git"}}`, "https URL"},
+		{"git without a path", `{"kind":"git","config":{"base_url":"https://git.example.org"}}`, "https URL"},
+		{"git with a credential from the environment", `{"kind":"git","config":{"base_url":"https://git.example.org/acme/docs.git","api_key_env":"LOOMCYCLE_DOCS_KEY"}}`, "$cred:<name>"},
+		{"git with tenancy", `{"kind":"git","config":{"base_url":"https://git.example.org/acme/docs.git"},"tenancy_strategy":{"kind":"key_per_tenant"}}`, "tenancy_strategy is not used"},
+	})
+	// Skybits and Google Docs sync through a mounted MCP server. Such a source
+	// dials nothing and sends nothing itself.
+	for _, kind := range []string{"skybits", "google_docs"} {
+		with := func(config string) string { return `{"kind":"` + kind + `","config":{` + config + `}}` }
+		wantCreatesRefused(t, tool, run, []badOverlay{
+			{kind + " without a server", with(``), "config.mcp_server"},
+			{kind + " with a base_url", with(`"mcp_server":"remote","base_url":"https://local.example.com"`), "config.base_url is not used"},
+			{kind + " with a credential", with(`"mcp_server":"remote","api_key_env":"$cred:sb"`), "config.api_key_env is not used"},
+			{kind + " with a malformed server name", with(`"mcp_server":"a__b"`), "config.mcp_server"},
+		})
+	}
+
+	for _, ok := range []struct{ overlay, path, want string }{
+		{`{"kind":"loomcycle","config":{"base_url":"https://local.example.com"}}`, "kind", "loomcycle"},
+		// The git host lists judge the host at each sync, so one the HTTP
+		// peer allowlist does not name is taken here.
+		{`{"kind":"git","config":{"base_url":"https://git.unlisted.example.org/acme/docs.git","api_key_env":"$cred:forge"}}`, "config.api_key_env", "$cred:forge"},
+		{`{"kind":"skybits","config":{"mcp_server":"remote"}}`, "config.mcp_server", "remote"},
+		{`{"kind":"google_docs","config":{"mcp_server":"remote"}}`, "config.mcp_server", "remote"},
+	} {
+		if got := atPath(mustDef(t, tool, run, createInput("src", ok.overlay))["definition"], ok.path); got != ok.want {
+			t.Errorf("%s stored %s = %v, want %s", ok.overlay, ok.path, got, ok.want)
 		}
-		return !res.IsError, res.Text
-	}
-	ok, text := exec(`{"op":"create","name":"src-ftp","overlay":{"kind":"ftp","config":{"base_url":"https://local.example.com"}}}`)
-	if ok || !strings.Contains(text, "must be loomcycle") {
-		t.Errorf("kind ftp was accepted or refused without naming the kinds: ok=%v %s", ok, text)
-	}
-	ok, text = exec(`{"op":"create","name":"peer","overlay":{"kind":"loomcycle","config":{"base_url":"https://local.example.com"}}}`)
-	if !ok {
-		t.Fatalf("kind loomcycle was refused: %s", text)
-	}
-	def, _ := json.Marshal(decodeResult(t, text)["definition"])
-	if !strings.Contains(string(def), `"kind":"loomcycle"`) {
-		t.Errorf("definition = %s, want kind loomcycle kept", def)
 	}
 }
 
-// RFC IC 3.5: a git source is a repository's https URL with a $cred: or
-// $ghapp: credential. Its host is the git host lists' to allow at each sync, so
-// a host the HTTP peer allowlist does not name is taken; what a git source
-// cannot hold is refused when it is authored.
-func TestDocumentSourceDef_GitKindTakesARepositoryAndAGitCredential(t *testing.T) {
-	tool, run, cleanup := documentSourceDefFixture(t)
+// RFC IC Q3: only the operator may let a source's bindings push to the
+// repository's default branch.
+func TestDocumentSourceDef_OnlyTheOperatorPlaneAllowsTheDefaultBranch(t *testing.T) {
+	tool, op, cleanup := documentSourceDefFixture(t)
 	defer cleanup()
-	run = tools.WithCallerTier(run, tools.TierRun)
-	exec := func(body string) (bool, string) {
-		t.Helper()
-		res, err := tool.Execute(run, json.RawMessage(body))
-		if err != nil {
-			t.Fatalf("%s: %v", body, err)
-		}
-		return !res.IsError, res.Text
-	}
-	ok, text := exec(`{"op":"create","name":"repo","overlay":{"kind":"git","config":{"base_url":"https://git.unlisted.example.org/acme/docs.git","api_key_env":"$cred:forge"}}}`)
-	if !ok {
-		t.Fatalf("a git source was refused: %s", text)
-	}
-	for name, overlay := range map[string]string{
-		"http":         `{"kind":"git","config":{"base_url":"http://git.example.org/acme/docs.git"}}`,
-		"no path":      `{"kind":"git","config":{"base_url":"https://git.example.org"}}`,
-		"env var cred": `{"kind":"git","config":{"base_url":"https://git.example.org/acme/docs.git","api_key_env":"LOOMCYCLE_DOCS_KEY"}}`,
-		"tenancy":      `{"kind":"git","config":{"base_url":"https://git.example.org/acme/docs.git"},"tenancy_strategy":{"kind":"key_per_tenant"}}`,
-		"peer default": `{"kind":"loomcycle","config":{"base_url":"https://local.example.com","allow_default_branch":true}}`,
-	} {
-		if ok, text := exec(`{"op":"create","name":"bad","overlay":` + overlay + `}`); ok {
-			t.Errorf("%s: accepted: %s", name, text)
-		}
-	}
-	// Q3: only the operator may let a source's bindings push to the default
-	// branch. A run may not.
-	ok, text = exec(`{"op":"create","name":"repo-main","overlay":{"kind":"git","config":{"base_url":"https://git.example.org/acme/docs.git","allow_default_branch":true}}}`)
-	if ok || !strings.Contains(text, "allow_default_branch") {
-		t.Errorf("a run declared allow_default_branch: ok=%v %s", ok, text)
-	}
-	op := tools.WithCallerTier(run, tools.TierOperatorPlane)
-	res, err := tool.Execute(op, json.RawMessage(`{"op":"create","name":"repo-main","overlay":{"kind":"git","config":{"base_url":"https://git.example.org/acme/docs.git","allow_default_branch":true}}}`))
-	if err != nil || res.IsError {
-		t.Fatalf("the operator plane could not declare allow_default_branch: %v %s", err, res.Text)
-	}
+	create := createInput("repo-main", `{"kind":"git","config":{"base_url":"https://git.example.org/acme/docs.git","allow_default_branch":true}}`)
+	wantRefused(t, execDef(t, tool, tools.WithCallerTier(op, tools.TierRun), create), "a run", "allow_default_branch")
+	mustDef(t, tool, op, create)
 }
 
 // The new field crosses every mirror of a document source: the yaml shape, the
@@ -104,49 +85,5 @@ func TestDocumentSource_AllowDefaultBranchSurvivesEveryMirror(t *testing.T) {
 	over.applyOverlay(merged)
 	if !over.Config.AllowDefaultBranch {
 		t.Error("an overlay setting allow_default_branch was not applied")
-	}
-}
-
-// RFC IC 3.6: a skybits source names the mounted MCP server it syncs through.
-// It dials nothing and sends nothing itself, so a base_url or a credential on
-// it is refused, and mcp_server is refused on any other kind.
-func TestDocumentSourceDef_SkybitsKindNamesAnMCPServerOnly(t *testing.T) {
-	testMCPKindNamesAnMCPServerOnly(t, "skybits")
-}
-
-// RFC IC P5: a google_docs source is the same shape as a skybits one.
-func TestDocumentSourceDef_GoogleDocsKindNamesAnMCPServerOnly(t *testing.T) {
-	testMCPKindNamesAnMCPServerOnly(t, "google_docs")
-}
-
-func testMCPKindNamesAnMCPServerOnly(t *testing.T, kind string) {
-	tool, run, cleanup := documentSourceDefFixture(t)
-	defer cleanup()
-	exec := func(body string) (bool, string) {
-		t.Helper()
-		res, err := tool.Execute(run, json.RawMessage(body))
-		if err != nil {
-			t.Fatalf("%s: %v", body, err)
-		}
-		return !res.IsError, res.Text
-	}
-	ok, text := exec(`{"op":"create","name":"src","overlay":{"kind":"` + kind + `","config":{"mcp_server":"remote"}}}`)
-	if !ok {
-		t.Fatalf("a %s source was refused: %s", kind, text)
-	}
-	def, _ := json.Marshal(decodeResult(t, text)["definition"])
-	if !strings.Contains(string(def), `"mcp_server":"remote"`) {
-		t.Fatalf("definition = %s, want mcp_server kept", def)
-	}
-	for name, overlay := range map[string]string{
-		"no server":   `{"kind":"` + kind + `"}`,
-		"a base_url":  `{"kind":"` + kind + `","config":{"mcp_server":"remote","base_url":"https://local.example.com"}}`,
-		"credential":  `{"kind":"` + kind + `","config":{"mcp_server":"remote","api_key_env":"$cred:sb"}}`,
-		"on a peer":   `{"kind":"loomcycle","config":{"base_url":"https://local.example.com","mcp_server":"remote"}}`,
-		"server name": `{"kind":"` + kind + `","config":{"mcp_server":"a__b"}}`,
-	} {
-		if ok, text := exec(`{"op":"create","name":"bad-sb","overlay":` + overlay + `}`); ok {
-			t.Errorf("%s: accepted: %s", name, text)
-		}
 	}
 }
