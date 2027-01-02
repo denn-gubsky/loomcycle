@@ -462,6 +462,8 @@ var tableCoverageMap = map[string]tableCoverage{
 		Reason: "operational metrics of the source process"},
 	"cluster_leases": {Kind: coverOmitted, Backends: onPostgres,
 		Reason: "locks held by the source cluster's live replicas"},
+	"online_jobs": {Kind: coverOmitted, Backends: onPostgres,
+		Reason: "which index builds this database has had; the target runs its own"},
 	"replicas": {Kind: coverOmitted, Backends: onPostgres,
 		Reason: "the source cluster's replica membership"},
 	"runtime_state": {Kind: coverOmitted, Backends: onPostgres,
