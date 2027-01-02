@@ -29,6 +29,7 @@ func TestDecisionEvents_EveryTransportCarriesEveryField(t *testing.T) {
 	}{
 		{"HookDecision", providers.HookDecisionInfo{}, 9, "hd = HookDecision(", "h"},
 		{"TeamDecision", providers.TeamDecisionInfo{}, 5, "td = TeamDecision(", "d"},
+		{"TeamStep", providers.TeamStepInfo{}, 12, "ts = TeamStep(", "s"},
 	} {
 		var fields []string
 		rt := reflect.TypeOf(ev.payload)
