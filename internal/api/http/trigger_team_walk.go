@@ -91,6 +91,15 @@ func (s *Server) StartTeamWalk(ctx context.Context, in runner.TeamWalkInput) (st
 		if errors.Is(start.openErr, store.ErrDuplicateIdempotencyKey) {
 			return "", start.openErr
 		}
+		// A walk over its group's limit waits, as a detached one does. What is
+		// left to refuse is a full queue, which the next tick or delivery may
+		// find room in, and a team whose group is missing.
+		switch builtin.WalkRefusalCode(res.Text) {
+		case builtin.WalkQueueFullCode, builtin.WalkLimitCode:
+			return "", fmt.Errorf("%w: %s", runner.ErrBackpressure, res.Text)
+		case builtin.WalkGroupNotFoundCode:
+			return "", fmt.Errorf("%w: %s", runner.ErrTeamNotStartable, res.Text)
+		}
 		return "", fmt.Errorf("start team walk %q: %s", in.Team, res.Text)
 	}
 	var out struct {

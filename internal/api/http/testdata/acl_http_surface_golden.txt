@@ -18,6 +18,7 @@ DELETE /v1/_groups/g/members/x/y	substrate:tenant	false	read principal:group:*
 DELETE /v1/_groups/x	substrate:tenant	false	read principal:group:*
 DELETE /v1/_groups/x/members/x/x	substrate:tenant	false	read principal:group:*
 DELETE /v1/_limits	substrate:tenant	false	manage runtime:limits
+DELETE /v1/_walk_groups	substrate:tenant	false	manage runtime:limits
 DELETE /v1/_mcp	substrate:tenant	true	use transport:mcp
 DELETE /v1/_me/app-sign-ins/f	any	false	-
 DELETE /v1/_me/app-sign-ins/x	any	false	-
@@ -124,6 +125,7 @@ GET /v1/_library/agents	substrate:tenant	false	read agent:*
 GET /v1/_library/mcp-servers	substrate:tenant	false	read def:mcpserver/*
 GET /v1/_library/skills	substrate:tenant	false	read skill:*
 GET /v1/_limits	substrate:tenant	false	read runtime:limits
+GET /v1/_walk_groups	substrate:tenant	false	read runtime:limits
 GET /v1/_mcpserverdef/names	substrate:tenant	false	read def:mcpserver/*
 GET /v1/_me	any	true	-
 GET /v1/_me/app-sign-ins	any	false	-
@@ -340,6 +342,7 @@ HEAD /v1/_library/agents	substrate:tenant	false	read agent:*
 HEAD /v1/_library/mcp-servers	substrate:tenant	false	read def:mcpserver/*
 HEAD /v1/_library/skills	substrate:tenant	false	read skill:*
 HEAD /v1/_limits	substrate:tenant	false	read runtime:limits
+HEAD /v1/_walk_groups	substrate:tenant	false	read runtime:limits
 HEAD /v1/_mcpserverdef/names	substrate:tenant	false	read def:mcpserver/*
 HEAD /v1/_me	any	true	-
 HEAD /v1/_me/app-sign-ins	any	false	-
@@ -746,6 +749,7 @@ PUT /scim/v2/Users/x	scim:provision	false	manage principal:scim:users
 PUT /v1/_auth/tenant-policies/x	substrate:admin	false	manage runtime:tenants
 PUT /v1/_authgate/x/users/x/groups/x	substrate:tenant	false	manage principal:user:*
 PUT /v1/_limits	substrate:tenant	false	manage runtime:limits
+PUT /v1/_walk_groups	substrate:tenant	false	manage runtime:limits
 PUT /v1/_memory/scopes/user/u/keys/k	substrate:tenant	false	write memory:*
 PUT /v1/_memory/scopes/user/u/keys/k/x	substrate:tenant	false	write memory:*
 PUT /v1/_memory/scopes/user/u/keys/k/x/y	substrate:tenant	false	write memory:*
