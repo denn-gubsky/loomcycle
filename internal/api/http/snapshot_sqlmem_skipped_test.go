@@ -12,6 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem/sqlmemtest"
 )
 
 // Both restore call sites answer with the SQL Memory scopes they left as they
@@ -19,7 +20,7 @@ import (
 func TestRestoreSnapshot_BothCallSitesNameTheSkippedSqlMemScopes(t *testing.T) {
 	ctx := context.Background()
 	srv, _ := makeServer(t, completingProvider(), makeBaseConfig())
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
+	mgr, err := sqlmemtest.New(sqlmem.Config{Root: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +92,7 @@ func TestRestoreSnapshot_BothCallSitesNameTheSkippedSqlMemScopes(t *testing.T) {
 // the log.
 func TestRestoreSnapshot_GoesOnWhenTheCallerIsGone(t *testing.T) {
 	ctx := context.Background()
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
+	mgr, err := sqlmemtest.New(sqlmem.Config{Root: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +121,7 @@ func TestRestoreSnapshot_GoesOnWhenTheCallerIsGone(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv, _ := makeServer(t, completingProvider(), makeBaseConfig())
-			dst, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
+			dst, err := sqlmemtest.New(sqlmem.Config{Root: t.TempDir()})
 			if err != nil {
 				t.Fatal(err)
 			}
