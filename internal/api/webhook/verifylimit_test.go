@@ -126,6 +126,53 @@ func TestReceiver_ARightDeliveryFromAPausedAddressIsTakenUnlessTheSecretIsShort(
 	}
 }
 
+// Failures at one tenant's webhook cost the same sender nothing at another
+// tenant's webhook of the same name, whatever the secret.
+func TestReceiver_FailuresAtOneTenantsWebhookRefuseNothingRightAtAnothers(t *testing.T) {
+	st := openScopeStore(t)
+	rec := newScopeReceiver(st, &storeRunner{st: st}, nil)
+	rec.getenv = mapGetenv(map[string]string{"LOOMCYCLE_WH_SECRET": "short"})
+	hooks := map[string]runner.TeamWebhook{"acme/triage/github": ghHook(), "beta/triage/github": ghHook()}
+	rec.teamHooks = &fakeTeamHooks{hooks: hooks}
+	body := []byte(`{"goal":"a"}`)
+	for _, tenant := range []string{"acme", "beta"} {
+		putWebhookDef(t, st, tenant, "gh", signedSpawnDef(tenant))
+	}
+	for _, path := range []string{"/v1/_webhooks/%s/gh", "/v1/_teams/%s/triage/webhooks/github"} {
+		for range authguard.FailureLimit + 1 {
+			postFrom(rec, failingAddr, fmt.Sprintf(path, "acme"), body, with("not-the-secret", body))
+			postFrom(rec, failingAddr, fmt.Sprintf(path, "nobody"), body, with("not-the-secret", body))
+		}
+		wantPaused(t, postFrom(rec, failingAddr, fmt.Sprintf(path, "acme"), body, with("short", body)))
+		if w := postFrom(rec, failingAddr, fmt.Sprintf(path, "beta"), body, with("short", body)); w.Code != http.StatusAccepted {
+			t.Errorf("%s: beta's sender got %d %s, want 202", path, w.Code, w.Body)
+		}
+	}
+}
+
+// A shared webhook has one limit, whichever tenant prefixes reach it.
+func TestReceiver_TenantPrefixesDoNotMultiplyAWebhooksLimit(t *testing.T) {
+	rec, _ := limitReceiver(t, "short")
+	body := []byte(`{"a":1}`)
+	for i := range authguard.FailureLimit {
+		postFrom(rec, failingAddr, fmt.Sprintf("/v1/_webhooks/t%d/gh", i), body, with("not-the-secret", body))
+	}
+	wantPaused(t, postFrom(rec, failingAddr, "/v1/_webhooks/gh", body, with("short", body)))
+}
+
+// Past the cap nothing of the address is checked, however long the secret.
+func TestReceiver_AnAddressPastTheCapIsNotCheckedAtAll(t *testing.T) {
+	rec, _ := limitReceiver(t, limitSecret)
+	body := []byte(`{"a":1}`)
+	for range authguard.DeliveryCap {
+		postFrom(rec, failingAddr, "/v1/_webhooks/gh", body, with("not-the-secret", body))
+	}
+	wantPaused(t, postFrom(rec, failingAddr, "/v1/_webhooks/gh", body, with(limitSecret, body)))
+	if w := postFrom(rec, otherAddr, "/v1/_webhooks/gh", body, with(limitSecret, body)); w.Code != http.StatusAccepted {
+		t.Errorf("another address got %d, want 202", w.Code)
+	}
+}
+
 // The dry-run says whether a secret is right, so its failures count with the
 // deliveries'.
 func TestHandleTest_CountsAndHonoursTheLimitOnFailures(t *testing.T) {
@@ -167,5 +214,12 @@ func TestReceiver_ReportsWrongBearersToTheAuthGuard(t *testing.T) {
 	want := authguard.Sighting{Surface: authguard.SurfaceWebhook, Target: "webhook:static::tok", Source: failingAddr, Credential: "guess", Result: authguard.Wrong}
 	if len(saw) != 1 || saw[0] != want {
 		t.Errorf("saw %+v, want only %+v", saw, want)
+	}
+	// A paused address is reported on.
+	for range authguard.FailureLimit {
+		postFrom(rec, failingAddr, "/v1/_webhooks/tok", body, with("guess", body))
+	}
+	if len(saw) != authguard.FailureLimit+1 {
+		t.Errorf("saw %d, want all %d", len(saw), authguard.FailureLimit+1)
 	}
 }

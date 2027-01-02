@@ -20,19 +20,22 @@ import (
 // gets 429 in place of 404.
 //
 // A right delivery still gets through, because the address may be one that many
-// senders share. The exception is a webhook with a short secret
-// (minPausedSecret), where the limit has to hold for every delivery.
+// senders share, up to authguard.DeliveryCap failures. A webhook with a short
+// secret (minPausedSecret) checks nothing from an address paused at it. Only
+// failures at the same webhook count for this, never those at a webhook of the
+// same name in another tenant.
 //
-// A sender must not learn from the limit which names exist. So every refusal
-// that is answered 404 counts, by the name in the URL alone; a pause does not
-// shorten a refusal's work; and nothing about the definition ends it.
+// A sender must not learn from the limit which names exist. So the answer goes
+// by failures at the name in the URL alone; every refusal that is answered 404
+// counts; a pause does not shorten a refusal's work; and nothing about the
+// definition ends it.
 
 // minPausedSecret is the length in bytes from which a secret is checked for a
-// paused address too: 16 bytes, even of hex (64 bits), need no limit on tries.
+// paused address too. Length is no proof of a good secret, hence DeliveryCap.
 const minPausedSecret = 16
 
 // verdictRejectedPaused is a delivery refused unchecked: its address is paused
-// at a webhook with a short secret.
+// at a webhook with a short secret, or has DeliveryCap failures there.
 const verdictRejectedPaused = "rejected_paused"
 
 // errPausedUnchecked is verify's answer for such a delivery.
@@ -64,12 +67,14 @@ func pausedSecrets(secrets []string) []string {
 }
 
 // refuseUnread counts and answers a delivery that readDelivery did not keep: to
-// a name that takes none, or with a body over the limit.
+// a name that takes none, or with a body over the limit. It presented no secret
+// that was looked at, so it counts at the name only.
 func (rec *Receiver) refuseUnread(ctx context.Context, w http.ResponseWriter, span trace.Span, whKey, verdict string, from authguard.Delivery) {
+	from.Webhook = ""
 	var paused time.Duration
 	if check := rec.failures.Begin(ctx, from); check != nil {
 		paused = check.Paused
-		rec.noteFailure(check.Failed(), from)
+		check.Failed()
 	}
 	rec.finish(span, whKey, "", verdict, "")
 	writeRefused(w, paused)
@@ -91,8 +96,8 @@ func (rec *Receiver) noteFailure(f authguard.Failure, from authguard.Delivery) {
 	if !f.Notable() {
 		return
 	}
-	rec.logger.Warn("webhook: many deliveries fail verification; an address that keeps failing gets 429 for its failed ones, and for all when the secret is shorter than 16 bytes. Check the secret on both sides",
-		"webhook", from.Webhook, "source", from.Source, "failures", f.Total, "window", authguard.FailureWindow.String(), "paused_for", f.Paused.String())
+	rec.logger.Warn("webhook: many deliveries fail verification; an address that keeps failing is paused. Check the secret on both sides",
+		"webhook", from.Webhook, "source", from.Source, "failures", f.Total, "window", authguard.FailureWindow.String(), "paused", f.Paused)
 }
 
 // sawWrongBearer tells the server's search for guessing spread over many

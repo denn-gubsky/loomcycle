@@ -678,7 +678,7 @@ func (rec *Receiver) authenticate(w http.ResponseWriter, r *http.Request, span t
 
 // verify resolves auth's secrets and checks the request against them. It
 // returns how many MAC passes over the body the check made, and how long the
-// address was already paused for its failures. Every check of a presented secret
+// address was already paused at the name, for the answer. Every check of a presented secret
 // goes through here, so that each is under the limit on failures.
 func (rec *Receiver) verify(ctx context.Context, a config.WebhookAuth, static bool, tenant string, body []byte, headerGet func(string) string, from authguard.Delivery) (passes int, paused time.Duration, err error) {
 	check := rec.failures.Begin(ctx, from)
@@ -690,17 +690,16 @@ func (rec *Receiver) verify(ctx context.Context, a config.WebhookAuth, static bo
 	if err != nil {
 		return 0, check.Paused, err
 	}
-	if check.Paused > 0 {
-		if secrets = pausedSecrets(secrets); len(secrets) == 0 {
+	if check.Limited {
+		if secrets = pausedSecrets(secrets); check.Capped || len(secrets) == 0 {
+			check.Failed()
 			return 0, check.Paused, errPausedUnchecked
 		}
 	}
 	passes, err = verifySignatureCounted(a, secrets, body, headerGet, rec.now)
 	if errors.Is(err, errSignatureMismatch) {
 		rec.noteFailure(check.Failed(), from)
-		if check.Paused == 0 { // a paused address is known already
-			rec.sawWrongBearer(a, headerGet, from)
-		}
+		rec.sawWrongBearer(a, headerGet, from)
 	}
 	return passes, check.Paused, err
 }

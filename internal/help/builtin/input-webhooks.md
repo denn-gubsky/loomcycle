@@ -960,14 +960,21 @@ instead of `404`.
 
 - **A right delivery is still accepted** from a paused address, because several
   senders can share one (a forge's servers, a NAT, a proxy). This needs a secret
-  (`hmac` or `bearer`) of at least **16 bytes**. With a shorter one a paused
-  address gets `429` for everything until the pause ends. Use a longer secret.
+  (`hmac` or `bearer`) of at least **16 bytes**. With a shorter one an address
+  that failed 20 times at this webhook has every delivery to it refused until the
+  pause ends. Use a long random secret.
+- After **1000** failures of one address at one webhook within 15 minutes, every
+  delivery of that address to it is refused until the pause ends, whatever the
+  secret.
+- Only failures at the webhook itself lead to these two refusals, never failures
+  at a webhook of the same name in another tenant.
 - Every `404` above counts as a failure: a wrong, missing or stale signature, a
   wrong bearer, a body over the limit, an unknown or disabled name, a team's own
   webhook while no walk of the team runs. A delivery that verified never counts,
   nor does a `503`. What an address sends while paused does not prolong the pause.
-- The count is per address **and** the name in the URL, whatever the tenant in it
-  and whether or not the name takes deliveries. Other addresses are not affected.
+- Whether a failed delivery gets `404` or `429` goes by the address **and** the
+  name in the URL, whatever the tenant in it and whether or not the name takes
+  deliveries. Other addresses are not affected.
   An IPv6 address counts by its /64.
 - Once a name has had **100** failures in 15 minutes from all addresses together,
   an address is paused at **3** instead of 20.
@@ -976,15 +983,15 @@ instead of `404`.
   `rate_limit`.
 - The server log warns when an address is paused, and when a webhook reaches the
   100, with the webhook, the address and the number of failures. The delivery log
-  lists a delivery refused for a short secret as `rejected_paused`; any other
+  lists a delivery refused unchecked as `rejected_paused`; any other
   keeps its own verdict (`rejected_sig`, `rejected_body`). Different wrong bearers
   also count for the auth guard, which raises its alarm for the target
   `webhook:<webhook>`.
 
 Behind a reverse proxy, set `auth.trusted_proxies`. Without it the address is the
 proxy's for every sender, so one sender with a wrong secret pauses it for all: with
-a secret of 16 bytes or more only failed deliveries notice, with a shorter one every
-sender gets `429`.
+a secret of 16 bytes or more only failed deliveries notice, up to the 1000; with a
+shorter one every sender to that webhook is refused.
 
 What an unauthenticated sender can still tell: a `503 unavailable` comes only
 from a definition that exists but whose secret does not resolve (or that asks

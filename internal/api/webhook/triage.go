@@ -202,6 +202,8 @@ func (rec *Receiver) handleTest(w http.ResponseWriter, r *http.Request) {
 		} else if paused > 0 {
 			writeRefused(w, paused)
 			return
+		} else if errors.Is(verr, errPausedUnchecked) {
+			verdict = verdictRejectedPaused
 		}
 		// A bad signature short-circuits: no projection preview (the body is
 		// unauthenticated). would_accept=false, empty preview.

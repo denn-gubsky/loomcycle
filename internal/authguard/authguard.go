@@ -312,6 +312,16 @@ func (g *Guard) addFailure(key string, now time.Time, limit int) int {
 	return t.n
 }
 
+// failures is key's failures in the window that runs.
+func (g *Guard) failures(key string, now time.Time) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if t := g.failed[key]; t.end.After(now) {
+		return t.n
+	}
+	return 0
+}
+
 // dropTalliesLocked makes room: every ended tally, or, with none ended, one
 // other. The store still has a bearer's count that is dropped. Ended ones are
 // looked for once a minute at most, so that a flood of new keys does not read the
