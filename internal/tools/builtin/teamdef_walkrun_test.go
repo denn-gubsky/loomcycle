@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -169,33 +168,28 @@ func TestTeamDefTool_Run_DetachReleasesBreakpointsWhenTheWALKEnds(t *testing.T) 
 	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return released == 1 })
 }
 
-// TestTeamDefTool_Run_DetachRefusedWithoutRunTracking: a caller that asked for
-// a handle and silently got a completed walk instead has no way to notice.
-func TestTeamDefTool_Run_DetachRefusedWithoutRunTracking(t *testing.T) {
-	tool, ctx, _, spawned, done := breakFixture(t)
-	defer done()
-	tool.WalkRun = nil
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"run","name":"triage","input":"x","mode":"detach"}`))
-	if !res.IsError || !strings.Contains(res.Text, "run tracking") {
-		t.Fatalf("want a refusal naming the missing wiring, got IsError=%v: %s", res.IsError, res.Text)
-	}
-	if *spawned != 0 {
-		t.Errorf("a refused detach ran the walk anyway: spawned=%d", *spawned)
-	}
-}
-
-func TestTeamDefTool_Run_UnknownModeIsRefused(t *testing.T) {
-	tool, ctx, _, spawned, done := breakFixture(t)
-	defer done()
-	tool.WalkRun = (&walkRunRecorder{}).open
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"run","name":"triage","input":"x","mode":"bogus"}`))
-	if !res.IsError || !strings.Contains(res.Text, "unknown mode") {
-		t.Fatalf("want a refusal, got IsError=%v: %s", res.IsError, res.Text)
-	}
-	if *spawned != 0 {
-		t.Errorf("a refused mode ran the walk anyway: spawned=%d", *spawned)
+func TestTeamDefTool_Run_ARefusedModeRunsNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, mentions string
+		tracked              bool
+	}{
+		// A caller that asked for a handle and silently got a completed walk
+		// has no way to notice.
+		{"detach without run tracking", "detach", "run tracking", false},
+		{"unknown mode", "bogus", "unknown mode", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool, ctx, _, spawned, done := breakFixture(t)
+			defer done()
+			tool.WalkRun = nil
+			if tc.tracked {
+				tool.WalkRun = (&walkRunRecorder{}).open
+			}
+			wantRefused(t, execDef(t, tool, ctx, `{"op":"run","name":"triage","input":"x","mode":"`+tc.mode+`"}`), tc.mode, tc.mentions)
+			if *spawned != 0 {
+				t.Errorf("the refused run spawned %d agents", *spawned)
+			}
+		})
 	}
 }
 
