@@ -129,7 +129,8 @@ func readLeases(logs []string, from, to time.Time) (leaseReport, error) {
 	var out leaseReport
 	var errs []error
 	for _, path := range logs {
-		f, err := os.Open(path) //nolint:gosec // the operator names the file
+		// #nosec G304 -- a load-test tool run by a developer; the path is its own flag
+		f, err := os.Open(path)
 		if err != nil {
 			errs = append(errs, err)
 			continue

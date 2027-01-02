@@ -136,7 +136,8 @@ func processSeconds(ctx context.Context, pid int) (float64, error) {
 		}
 		return (user + system) / 100, nil
 	}
-	b, err := exec.CommandContext(ctx, "ps", "-o", "time=", "-p", strconv.Itoa(pid)).Output() //nolint:gosec // a number
+	// #nosec G204 -- the one argument that varies is a number, and no shell reads it
+	b, err := exec.CommandContext(ctx, "ps", "-o", "time=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil {
 		return 0, err
 	}
