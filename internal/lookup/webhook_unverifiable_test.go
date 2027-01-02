@@ -159,7 +159,7 @@ func TestUnverifiableWebhooks_AnUnreadableRowHidesNoOther(t *testing.T) {
 }
 
 // expires ends the scan's context at the row named last, and fails to read the
-// others.
+// others. after counts the rows read once the context has ended.
 type expires struct {
 	rowsUnreadable
 	cancel context.CancelFunc
@@ -178,6 +178,9 @@ func (s expires) WebhookDefGetActive(ctx context.Context, tenant, name string) (
 }
 
 func (s expires) TeamDefGet(ctx context.Context, id string) (store.TeamDefRow, error) {
+	if ctx.Err() != nil {
+		*s.after++
+	}
 	if strings.Contains(id, "last") {
 		s.cancel()
 		return store.TeamDefRow{}, ctx.Err()
@@ -202,6 +205,7 @@ func TestUnverifiableWebhooks_TheEndOfTheContextEndsTheScan(t *testing.T) {
 			putWebhook(t, s, "acme", "later", unlistedHMAC, false)
 		} else {
 			putTeam(t, s, "acme", "last", `{}`, false)
+			putTeam(t, s, "acme", "later", `{}`, false)
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		after := 0
@@ -217,7 +221,7 @@ func TestUnverifiableWebhooks_TheEndOfTheContextEndsTheScan(t *testing.T) {
 // replaces the webhooks it sends and promotes only when told to.
 func TestUnverifiableWebhook_RemedySaysWhatToSetAndWithWhoseToken(t *testing.T) {
 	const credential, yaml, retire = "$cred:", "the yaml's webhooks:", "retire the stored version"
-	shared := []string{"no tenant", `LOOMCYCLE_AUTH_TOKEN has tenant "default"`, "minted token", retire}
+	shared := []string{"has no tenant", "open mode", "stdio loomcycle mcp", `LOOMCYCLE_AUTH_TOKEN has tenant "default"`, "minted token", retire}
 	for _, c := range []struct {
 		name      string
 		u         lookup.UnverifiableWebhook
@@ -230,7 +234,7 @@ func TestUnverifiableWebhook_RemedySaysWhatToSetAndWithWhoseToken(t *testing.T) 
 		{"shared", lookup.UnverifiableWebhook{}, append([]string{yaml, credential}, shared...), []string{"operator's"}},
 		{"shared, act_as_user", lookup.UnverifiableWebhook{ActAsUser: true}, append([]string{yaml}, shared...), []string{credential}},
 		{"a tenant's team", lookup.UnverifiableWebhook{TenantID: "acme", Team: "triage"},
-			[]string{`fork team "triage"`, `of tenant "acme"`, "promote: true", "all of the team's local.webhooks", "local.webhooks.h.auth.signing_secret_env", credential}, []string{yaml, retire}},
+			[]string{`fork team "triage"`, `of tenant "acme"`, "promote: true", "all of the team's local.webhooks", "once the walks running the old version have ended", "local.webhooks.h.auth.signing_secret_env", credential}, []string{yaml, retire}},
 		{"a shared team", lookup.UnverifiableWebhook{Team: "triage"},
 			append([]string{`fork team "triage"`, "promote: true"}, shared...), []string{yaml}},
 	} {

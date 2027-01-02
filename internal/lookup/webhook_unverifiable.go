@@ -47,19 +47,20 @@ func (u UnverifiableWebhook) Remedy() string {
 	if u.TenantID != "" {
 		who += fmt.Sprintf(", of tenant %q", u.TenantID)
 	} else {
-		who = fmt.Sprintf("an admin credential that has no tenant (a yaml principals: entry with no tenant; LOOMCYCLE_AUTH_TOKEN has tenant %q and a minted token always has one)", config.LegacyTenant)
+		who = fmt.Sprintf("admin access that has no tenant (open mode, stdio loomcycle mcp, or a principals: admin without a tenant; LOOMCYCLE_AUTH_TOKEN has tenant %q and a minted token always has one)", config.LegacyTenant)
 		instead = "; or retire the stored version with any admin's token"
 		if u.Team == "" {
 			// lookup.ResolveWebhook asks the yaml before the shared tier.
-			instead = "; or declare the webhook in the yaml's webhooks:, which answers before the stored one" + instead
+			instead = "; or declare the webhook in the yaml's webhooks: and restart, since the yaml answers before the stored one" + instead
 		}
 		instead += "."
 	}
 	value := "a LOOMCYCLE_* variable that is not one of loomcycle's own secrets"
 	if u.Team != "" {
 		// A TeamDef fork does not promote unless told to, and the webhooks it
-		// sends replace the parent's.
-		return fmt.Sprintf("fork team %q with %s, with promote: true and all of the team's local.webhooks (the list replaces the old one), in which local.webhooks.%s.auth.%s is %s, or auth.secret is a stored credential, \"$cred:<name>\", in its place%s",
+		// sends replace the parent's. A delivery goes to the earliest walk that
+		// listens, with the version that walk started with.
+		return fmt.Sprintf("fork team %q with %s, with promote: true and all of the team's local.webhooks (the list replaces the old one), in which local.webhooks.%s.auth.%s is %s, or auth.secret is a stored credential, \"$cred:<name>\", in its place; it takes effect once the walks running the old version have ended%s",
 			u.Team, who, u.Name, u.Field, value, instead)
 	}
 	fix := fmt.Sprintf("fork it with %s, and set auth.%s to %s", who, u.Field, value)
