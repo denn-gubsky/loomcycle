@@ -156,6 +156,9 @@ func (s *Store) now() time.Time {
 	return time.Now()
 }
 
+// DefaultMaxOpenConns is the pool size when Config.MaxOpenConns is unset.
+const DefaultMaxOpenConns int32 = 32
+
 // Open dials Postgres, applies migrations (or verifies schema currency
 // when AutoMigrate is false), and returns a ready Store. Caller must
 // defer Close().
@@ -172,7 +175,7 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 		return nil, errors.New("postgres: DSN must be URL form (postgres://user:pass@host:port/db?...) — keyword=value DSNs are not supported by the embedded migrations driver")
 	}
 	if cfg.MaxOpenConns <= 0 {
-		cfg.MaxOpenConns = store.DefaultPgMaxOpenConns
+		cfg.MaxOpenConns = DefaultMaxOpenConns
 	}
 	if cfg.MinIdleConns < 0 {
 		cfg.MinIdleConns = 0
