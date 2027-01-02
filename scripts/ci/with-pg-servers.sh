@@ -10,6 +10,7 @@
 #   LOOMCYCLE_TEST_PG_DSN         a superuser on an empty database with pgvector
 #   LOOMCYCLE_TEST_STORE_PG_DSN   the same; every store a test opens is on it
 #   LOOMCYCLE_TEST_SQLMEM_PG_DSN  the SQL Memory database, as its admin role
+# The file also has LOOMCYCLE_TEST_PG_CONTAINER_ADDR, for with-pgbouncer.sh.
 set -euo pipefail
 usage="usage: with-pg-servers.sh N VAR[,VAR...] CMD..."
 n="${1:?$usage}"
@@ -50,6 +51,7 @@ provision() {
     -c 'GRANT USAGE ON SCHEMA sqlmem_ext TO PUBLIC'
   port=$(docker port "$c" 5432/tcp | head -1 | sed 's/.*://')
   base="127.0.0.1:$port"
+  echo "LOOMCYCLE_TEST_PG_CONTAINER_ADDR=$(docker inspect -f '{{.NetworkSettings.Networks.bridge.IPAddress}}' "$c"):5432" >"$tmp/$1"
   for v in ${vars//,/ }; do
     case "$v" in
       LOOMCYCLE_TEST_PG_DSN | LOOMCYCLE_TEST_STORE_PG_DSN)
@@ -58,7 +60,7 @@ provision() {
         echo "$v='postgres://sqlmem_admin:auxpw@$base/sqlmem_aux?sslmode=disable'" ;;
       *) echo "with-pg-servers.sh: unknown variable $v" >&2; return 1 ;;
     esac
-  done >"$tmp/$1"
+  done >>"$tmp/$1"
 }
 pids=()
 for ((p = 0; p < n; p++)); do

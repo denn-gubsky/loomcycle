@@ -47,6 +47,7 @@ if [ ! -x "$tmp/pkg.test" ]; then
   echo "$pkg has no tests"
   exit 0
 fi
+echo "built $pkg in ${SECONDS}s"
 cd "$dir" # where go test runs a package's tests
 "$tmp/pkg.test" -test.list "${TEST_RUN:-.*}" >"$tmp/names"
 
