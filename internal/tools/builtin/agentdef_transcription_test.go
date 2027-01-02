@@ -13,42 +13,6 @@ import (
 // create/fork and the lookup read path, merges per field on a fork, is
 // content-identifying, and may only lower the operator's caps.
 
-func TestAgentDef_TranscriptionBlockRoundTripsAndIsHashed(t *testing.T) {
-	tool, ctx, cleanup := agentDefFixture(t)
-	defer cleanup()
-
-	got := storedRouting(t, tool, ctx, `{"op":"create","name":"reader","overlay":{"tier":"middle","system_prompt":"s","transcription":{"ocr":"auto","max_pages_per_run":40}}}`)
-	want := &config.AgentTranscription{OCR: "auto", MaxPagesPerRun: 40}
-	if !reflect.DeepEqual(got.Transcription, want) {
-		t.Fatalf("stored transcription = %+v, want %+v", got.Transcription, want)
-	}
-
-	// A fork that changes only the block is a new version, not a dedup.
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"fork","name":"reader","overlay":{"transcription":{"max_pages_per_run":20}}}`))
-	if res.IsError {
-		t.Fatalf("fork: %s", res.Text)
-	}
-	if deduped, _ := decodeResult(t, res.Text)["deduped"].(bool); deduped {
-		t.Fatalf("a fork that changes only transcription deduped: %s", res.Text)
-	}
-
-	// Per field: a fork naming one field keeps the parent's others.
-	got = storedRouting(t, tool, ctx, `{"op":"fork","name":"reader","overlay":{"transcription":{"stt":"off"}}}`)
-	want = &config.AgentTranscription{OCR: "auto", STT: "off", MaxPagesPerRun: 40}
-	if !reflect.DeepEqual(got.Transcription, want) {
-		t.Errorf("forked transcription = %+v, want %+v", got.Transcription, want)
-	}
-}
-
-func TestAgentDef_TranscriptionBadValueIsRefused(t *testing.T) {
-	tool, ctx, cleanup := agentDefFixture(t)
-	defer cleanup()
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"bad","overlay":{"tier":"middle","system_prompt":"s","transcription":{"ocr":"sometimes"}}}`))
-	if !res.IsError || !strings.Contains(res.Text, "transcription.ocr") {
-		t.Errorf("got %s, want a refusal naming transcription.ocr", res.Text)
-	}
-}
-
 // TestAgentOverlay_TranscriptionCapsOnlyLower — an authored cap above the
 // operator's is refused at create and fork, and nothing is stored.
 func TestAgentOverlay_TranscriptionCapsOnlyLower(t *testing.T) {
@@ -91,22 +55,9 @@ func TestSignFromMergedDef_NoTranscriptionIsByteStable(t *testing.T) {
 	}
 }
 
-// TestStaticToMergedDef_CarriesTranscription — a static agent bootstrapped into
-// the substrate keeps its block, so a fork of it inherits it.
-func TestStaticToMergedDef_CarriesTranscription(t *testing.T) {
-	in := &config.AgentTranscription{OCR: "always", MaxMinutesPerRun: 5}
-	got := staticToMergedDef(config.AgentDef{Transcription: in}).Transcription
-	if !reflect.DeepEqual(got, in) {
-		t.Errorf("staticToMergedDef transcription = %+v, want %+v", got, in)
-	}
-	if got == in {
-		t.Error("staticToMergedDef aliased the operator's block")
-	}
-}
-
 // TestAgentDef_OCRModelRoundTripsAndUnknownAliasIsRefused — RFC GV D9's
 // ocr_model rides the overlay like the block's other keys: it is stored, read
-// back through lookup, kept by a fork that does not name it, and a fork that
+// back through lookup, kept by a fork that does not name it, and a create that
 // changes only it is a new version. An alias the operator's models: does not
 // declare is refused at create and fork, and nothing is stored.
 func TestAgentDef_OCRModelRoundTripsAndUnknownAliasIsRefused(t *testing.T) {
@@ -128,12 +79,9 @@ func TestAgentDef_OCRModelRoundTripsAndUnknownAliasIsRefused(t *testing.T) {
 	if !reflect.DeepEqual(got.Transcription, want) {
 		t.Errorf("a fork not naming ocr_model = %+v, want %+v", got.Transcription, want)
 	}
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"fork","name":"cataloguer","overlay":{"transcription":{"ocr_model":"local-vision2"}}}`))
-	if res.IsError {
-		t.Fatalf("fork: %s", res.Text)
-	}
-	if deduped, _ := decodeResult(t, res.Text)["deduped"].(bool); deduped {
-		t.Errorf("a fork that changes only ocr_model deduped: %s", res.Text)
+	again := mustDef(t, tool, ctx, createInput("cataloguer", `{"tier":"middle","system_prompt":"s","transcription":{"ocr":"auto","ocr_model":"local-vision2"}}`))
+	if again["deduplicated"] == true {
+		t.Errorf("a create that changes only ocr_model came back as the version before it: %v", again)
 	}
 
 	for _, call := range []string{

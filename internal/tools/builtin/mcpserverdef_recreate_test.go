@@ -43,6 +43,7 @@ func stdioOverlayOf(t *testing.T, command, arg, who string) string {
 // identical re-create restarts nothing, and no other tenant's server of the
 // name is touched.
 func TestMCPServerDefCreate_AChangedStdioCommandReplacesTheRunningServer(t *testing.T) {
+	t.Parallel()
 	first := stdioOverlayOf(t, "sh", "one", "a")
 	for name, c := range map[string]struct{ overlay, command, tool string }{
 		"command": {stdioOverlayOf(t, "/bin/sh", "one", "a"), "/bin/sh", "one_a"},
@@ -50,6 +51,7 @@ func TestMCPServerDefCreate_AChangedStdioCommandReplacesTheRunningServer(t *test
 		"env":     {stdioOverlayOf(t, "sh", "one", "b"), "sh", "one_b"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			tool, done := mcpEnvRuleFixture(t)
 			t.Cleanup(done)
 			var spawned []string // the commands started, in order; every Get here is sequential
