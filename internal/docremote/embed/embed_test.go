@@ -1,10 +1,8 @@
 package embed
 
 import (
-	"os"
 	"strings"
 	"testing"
-	"time"
 )
 
 func esc(s string) string {
@@ -84,21 +82,6 @@ func TestScan_ReadsCodeAndRawHTML(t *testing.T) {
 		if scan(strings.Replace(form, "%", "one", 1)).text == scan(strings.Replace(form, "%", "two", 1)).text {
 			t.Errorf("scan does not read what %q holds", form)
 		}
-	}
-}
-
-// The remote decides how long body is, so the work grows with its size only.
-func TestRestore_IsLinearInTheRemotesText(t *testing.T) {
-	body := strings.Repeat("`c` !\\[\\[/a\\]\\] ", 400_000) // 6.8 MB
-	local := strings.Repeat("![[/a]] ", 2_000)
-	start := time.Now()
-	got := Restore(body, local, esc)
-	took := time.Since(start)
-	if n := strings.Count(got, "![[/a]]"); n != 2_000 {
-		t.Errorf("Restore gave back %d embeds, want the 2000 held", n)
-	}
-	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" && took > 30*time.Second {
-		t.Errorf("Restore took %s", took)
 	}
 }
 

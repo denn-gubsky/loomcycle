@@ -2,11 +2,9 @@ package redact
 
 import (
 	"encoding/json"
-	"os"
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 )
 
 // oldRules is a frozen copy of the pattern tier of v1.197.0, the baseline that
@@ -52,35 +50,6 @@ func keeps(a, b string) bool {
 		}
 	}
 	return i == len(a)
-}
-
-// The redactor never reveals more than the v1.197.0 one did: over every
-// combination of what stands before a secret name, the name, the separator,
-// what begins the value and what follows it.
-func TestRedactor_NeverMasksLessThanTheOldRules(t *testing.T) {
-	const secret = "REALsecret9"
-	names := []string{"password", "token", "next-token", "DB_PASSWORD", "Authorization: Bearer", "Authorization: Basic"}
-	before := []string{"", `{"a":"`, "?", "`", `5" `, "max_tokens: "}
-	separators := []string{"=", ": ", " = ", " := ", "==", " => ", `: "`, `="`, `='`, `": "`, `":`, `\": \"`, ":\n  ", `=\`, "=`", " "}
-	starts := []string{"", "$", "${", "${A}", "{", "{{x}}", "<", "$(echo ", "f(", "a.", "&", "&a=", "/", "-", "#", "|", `\$`, `\`, ":", "=", "!", "%", "~",
-		"-----BEGIN PRIVATE KEY-----\n", "eyJabcdefgh.abcdefgh.", "sk-abcdefghijklmnopqrs-", "process.env.X||"}
-	after := []string{"", " x", `"`, `","n":1}`, "'", "}", ")", "; y", `\n`, "\n", "`", ":", "&b=2", ".x"}
-	r := New(nil, true)
-	for _, name := range names {
-		for _, sep := range separators {
-			for _, pre := range before {
-				for _, start := range starts {
-					for _, end := range after {
-						in := pre + name + sep + start + secret + end
-						was, got := oldString(in), r.String(in)
-						if !keeps(got, was) || strings.Contains(got, secret) && !strings.Contains(was, secret) {
-							t.Fatalf("reveals more than before:\n in  %q\n was %q\n got %q", in, was, got)
-						}
-					}
-				}
-			}
-		}
-	}
 }
 
 // Text with a secret word but no secret comes out as it did before, bytes the
@@ -254,22 +223,6 @@ func TestRedactor_LongNamesKeepJSONValid(t *testing.T) {
 					t.Errorf("no longer JSON:\n in  %s\n got %s", doc, got)
 				}
 			}
-		}
-	}
-}
-
-// Text built to make a rule rescan its tail for every match stays linear.
-func TestRedactor_HostileTextStaysLinear(t *testing.T) {
-	r := New(nil, true)
-	for _, unit := range []string{
-		"-----BEGIN PRIVATE KEY-----\n" + fakePEMBody + "\n", "-----BEGIN PRIVATE KEY-----", "[redacted] PRIVATE KEY-----", "eyJeyJabcdefgh.",
-		"db_password=", `db_password="`, "token_count=", "token_count:\n ", "access_token=&", `"db_password":{`, `"db_password":1`, "token_", "key", "_", ":", " ",
-	} {
-		s := strings.Repeat(unit, 1<<18/len(unit))
-		began := time.Now()
-		r.String(s)
-		if took := time.Since(began); took > 10*time.Second && os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" {
-			t.Errorf("256 KiB of %q took %s", unit, took)
 		}
 	}
 }

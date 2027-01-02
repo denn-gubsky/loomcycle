@@ -1,3 +1,8 @@
+//go:build !race
+
+// Not under the race detector: each is one goroutine reading the source of the
+// whole repository. CI runs them plain (scripts/ci/race-excluded-tests.sh).
+
 package archtest
 
 import (

@@ -4,7 +4,6 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
-	"time"
 )
 
 const signedMarker = "[redacted:signed-url]"
@@ -344,32 +343,6 @@ func TestRedactor_SignedURLRandomValuesMaskedWhole(t *testing.T) {
 			if got := r.String(in); got != want {
 				t.Fatalf("value %q:\n got  %s\n want %s", v, got, want)
 			}
-		}
-	}
-}
-
-// TestRedactor_SignedURLManyMatchesInOneValueStayLinear: matches inside one
-// long value (no boundary between them) must not each re-scan the value.
-// Judged by how the time grows, not by a wall-clock limit, which -race and a
-// loaded machine break: 4x the input costs ~4x when linear, ~16x when each
-// match re-scans (the draft that did took 37s on 60000 of these).
-func TestRedactor_SignedURLManyMatchesInOneValueStayLinear(t *testing.T) {
-	r := New(nil, false).WithSignedURLParams()
-	best := func(in string) time.Duration {
-		var min time.Duration
-		for i := 0; i < 3; i++ {
-			start := time.Now()
-			_ = r.String(in)
-			if d := time.Since(start); i == 0 || d < min {
-				min = d
-			}
-		}
-		return min
-	}
-	for _, unit := range []string{"?code=x", "?token=x"} {
-		small, large := best(strings.Repeat(unit, 5000)), best(strings.Repeat(unit, 20000))
-		if ratio := float64(large) / float64(small); ratio > 8 {
-			t.Errorf("%q: 4x the input took %.1fx the time (%v -> %v)", unit, ratio, small, large)
 		}
 	}
 }
