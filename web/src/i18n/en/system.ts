@@ -619,6 +619,7 @@ export const system = {
   "system.attacks.kind.attack_started": "Attack started",
   "system.attacks.kind.attack_ended": "Attack ended",
   "system.attacks.kind.caught_source_real_credential": "A right secret from a caught address",
+  "system.attacks.kind.team_walk_stopped": "A team’s message was stopped after three walks of 24 hours",
   "system.attacks.col.time": "time",
   "system.attacks.col.what": "what",
   "system.attacks.col.target": "target",

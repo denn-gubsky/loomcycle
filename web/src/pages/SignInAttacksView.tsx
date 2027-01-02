@@ -23,6 +23,7 @@ const KIND = {
   attack_started: "system.attacks.kind.attack_started",
   attack_ended: "system.attacks.kind.attack_ended",
   caught_source_real_credential: "system.attacks.kind.caught_source_real_credential",
+  team_walk_stopped: "system.attacks.kind.team_walk_stopped",
 } as const;
 
 const EMAIL_STATE = {
