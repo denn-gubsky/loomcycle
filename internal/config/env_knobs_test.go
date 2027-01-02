@@ -279,3 +279,28 @@ func TestWebUIBundleURL_EnvValidation(t *testing.T) {
 		})
 	}
 }
+
+// Ollama's window is set in both planes and the environment wins. When the two
+// differ the load says so: the yaml's value used to win.
+func TestEnv_OllamaWindowAdvisesWhenTheYAMLDiffers(t *testing.T) {
+	for _, c := range []struct {
+		options, env string
+		advised      bool
+	}{
+		{"num_ctx: 65536", "32768", true},
+		{"num_ctx: 65536", "65536", false},
+		{"num_ctx: 65536", "", false},
+		{"num_gpu: 99", "32768", false},
+		// A yaml zero used to mean the model's own window. It and a value that is
+		// no number do not say what the variable now pins.
+		{"num_ctx: 0", "32768", true},
+		{`num_ctx: "32768"`, "32768", true},
+		{"num_ctx: -1", "32768", true},
+	} {
+		t.Setenv("LOOMCYCLE_OLLAMA_LOCAL_NUM_CTX", c.env)
+		cfg := mustLoadYAML(t, yamlDefaults+"providers: { ollama-local: { driver: ollama, options: { "+c.options+" } } }\n")
+		if got := warned(cfg, "LOOMCYCLE_OLLAMA_LOCAL_NUM_CTX", "providers.ollama-local.options.num_ctx"); got != c.advised {
+			t.Errorf("options %s, env %q: advised = %v, want %v; warnings = %q", c.options, c.env, got, c.advised, cfg.Warnings)
+		}
+	}
+}

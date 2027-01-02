@@ -168,3 +168,23 @@ func TestHumanDurationKeys_ListsEveryDurationOfTheConfig(t *testing.T) {
 		}
 	}
 }
+
+// A family's mode configures what the sweeper deletes and never starts it:
+// that is said, or an operator would believe the data is being pruned.
+func TestRetention_WarnsAboutAFamilyThatPrunesWithTheSweeperOff(t *testing.T) {
+	for _, family := range []string{"defs", "chats", "mem", "mem_content", "empty_dossier"} {
+		for _, c := range []struct {
+			enabled, mode string
+			warns         bool
+		}{
+			{"false", "prune", true},
+			{"false", "off", false},
+			{"true", "prune", false},
+		} {
+			cfg := mustLoadYAML(t, yamlDefaults+"retention: { enabled: "+c.enabled+", "+family+": { mode: "+c.mode+", max_age: 30d } }\n")
+			if got := warned(cfg, "retention."+family+".mode", "nothing is deleted"); got != c.warns {
+				t.Errorf("%s: %+v: warned = %v; warnings = %q", family, c, got, cfg.Warnings)
+			}
+		}
+	}
+}
