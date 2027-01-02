@@ -2429,6 +2429,10 @@ message Event {
   // team_step carries the payload on type=team_step frames, on a team walk's
   // own run: how one step ended. Nil on every other event type.
   TeamStep team_step = 35;
+
+  // review_verdict carries the payload on type=review_verdict frames: how a
+  // hold for review ended. Nil on every other event type.
+  ReviewVerdict review_verdict = 36;
 }
 
 // FallbackInfo is the type=provider_fallback payload. Mirrors
@@ -2633,6 +2637,14 @@ message TeamStep {
   string error = 10;         // why a failed step failed
   string started_at = 11;    // RFC 3339 UTC
   string ended_at = 12;      // RFC 3339 UTC
+}
+
+// ReviewVerdict is the type=review_verdict payload. Mirrors
+// providers.ReviewVerdictInfo. Who ruled is not in it.
+message ReviewVerdict {
+  string verdict = 1;  // approved | sent_back | rejected | expired | released (review was turned off while the run was held)
+  int32 round = 2;     // the round of the answer ruled on, as on awaiting_review
+  string at = 3;       // RFC 3339 UTC
 }
 
 // TeamDecision is the type=team_decision payload. Mirrors

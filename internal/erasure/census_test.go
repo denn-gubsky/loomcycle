@@ -175,6 +175,7 @@ var storeCensus = map[string]decision{
 	"user_identities.landed_by":              kind,
 
 	"retention_overrides.set_by":           author,
+	"run_verdicts.ruled_by":                {cleared, store.SubjectTraceReviewVerdicts, map[string]any{"ruled_by_tenant": "acme"}},
 	"runs.user_id":                         {erased, "chats", nil},
 	"runs.user_tier":                       kind,
 	"runs.credential_scope_id":             {erased, "chats", nil},
@@ -573,6 +574,15 @@ func TestCensus_TheErasureDoesWhatTheCensusSays(t *testing.T) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	// A verdict is cleared on a run of the tenant that is not the subject's.
+	sess, err := st.CreateSession(context.Background(), "acme", "chat", "carol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewed, err := st.CreateRun(context.Background(), sess.ID, store.RunIdentity{AgentID: "a_reviewed", UserID: "carol", TenantID: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	var mine, others, elsewhere []censusRow
 	hasTenant := func(table string) bool {
 		return slices.ContainsFunc(tables[table], func(c column) bool { return c.name == "tenant_id" })
@@ -586,6 +596,9 @@ func TestCensus_TheErasureDoesWhatTheCensusSays(t *testing.T) {
 		with := map[string]any{}
 		for k, v := range d.seed {
 			with[k] = v
+		}
+		if table == "run_verdicts" {
+			with["run_id"] = reviewed.ID
 		}
 		mine = append(mine, censusRow{table, col, d, seedCensusRow(t, db, tables[table], table, col, "alice", with, 3*i+3)})
 		if table == "client_defs" {

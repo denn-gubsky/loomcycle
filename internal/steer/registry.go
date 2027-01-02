@@ -52,6 +52,11 @@ const (
 	KindReject  = "reject"
 )
 
+// SourceRetune is the Source of a verdict the server sends because review was
+// turned off while the run was held: it releases the hold, and nobody approved
+// the answer.
+const SourceRetune = "retune"
+
 // IsVerdict reports whether m is a review verdict rather than a turn or a
 // compaction.
 func (m Message) IsVerdict() bool { return m.Kind == KindApprove || m.Kind == KindReject }
@@ -133,6 +138,10 @@ type Message struct {
 	Text       string
 	Source     string // "api" | "webui" — resolved at the auth boundary, never the wire
 	EnqueuedAt time.Time
+	// SentBy is the subject of the person who sent it, of the tenant
+	// SentByTenant, resolved from their sign-in and never from the wire. Empty
+	// for the runtime, an agent and a caller with no sign-in.
+	SentBy, SentByTenant string
 	// Kind discriminates the message. "" = an operator turn (append Text as a
 	// user message). KindCompact = replace the conversation with a summary
 	// built from Text. New kinds extend this without changing the queue plumbing.

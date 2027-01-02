@@ -213,6 +213,21 @@ class TeamStep:
 
 
 @dataclass(frozen=True)
+class ReviewVerdict:
+    """Structured payload on ``review_verdict`` events: how a hold for review
+    ended. ``verdict`` is ``approved``, ``sent_back`` (rejected with feedback,
+    which is the user turn that follows), ``rejected``, ``expired`` or
+    ``released`` (review was turned off while the run was held, so nobody
+    approved the answer). ``round`` is the one of ``awaiting_review``, and
+    ``at`` is RFC 3339, UTC. Who ruled is not in it. Mirrors
+    ``providers.ReviewVerdictInfo``."""
+
+    verdict: str
+    round: int
+    at: str
+
+
+@dataclass(frozen=True)
 class TeamDecision:
     """Structured payload on ``team_decision`` events: one visit of a team
     walk to a decision state, recorded on the walk's own run. ``visit`` is the
@@ -696,6 +711,7 @@ class AgentEvent:
     team_decision: Optional[TeamDecision] = None
     team_progress: Optional[TeamProgress] = None
     team_step: Optional[TeamStep] = None
+    review_verdict: Optional[ReviewVerdict] = None
     user_input: Optional[UserInput] = None
     limit: Optional[LimitInfo] = None
     file: Optional[FileCapturedInfo] = None
@@ -819,6 +835,10 @@ class AgentEvent:
                 started_at=s.started_at,
                 ended_at=s.ended_at,
             )
+        rv: Optional[ReviewVerdict] = None
+        if ev.HasField("review_verdict"):
+            v = ev.review_verdict
+            rv = ReviewVerdict(verdict=v.verdict, round=v.round, at=v.at)
         ar: Optional[AwaitingReview] = None
         if ev.HasField("awaiting_review"):
             ar = AwaitingReview(
@@ -1046,6 +1066,7 @@ class AgentEvent:
             team_decision=td,
             team_progress=_team_progress(ev.team_progress) if ev.HasField("team_progress") else None,
             team_step=ts,
+            review_verdict=rv,
             user_input=ui,
             limit=li,
             file=fc,

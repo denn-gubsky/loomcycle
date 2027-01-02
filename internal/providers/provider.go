@@ -1151,6 +1151,12 @@ const (
 	// member's run, so removing the run removes it.
 	EventTeamStep EventType = "team_step"
 
+	// EventReviewVerdict says how a hold for review ended, written to the held
+	// run when it acts on the verdict. Who ruled is not in it: that is kept
+	// apart (store.RunVerdict), where an erasure can clear it and a reader who
+	// may not know it is not told.
+	EventReviewVerdict EventType = "review_verdict"
+
 	// EventPromptSuggestion carries the message the runtime predicts the
 	// operator will type next (RFC IS), made while an interactive run is
 	// parked. It follows the awaiting_input it belongs to; a client shows it
@@ -1263,6 +1269,10 @@ type Event struct {
 
 	// TeamStep carries the structured payload on EventTeamStep. Nil otherwise.
 	TeamStep *TeamStepInfo `json:"team_step,omitempty"`
+
+	// ReviewVerdict carries the structured payload on EventReviewVerdict. Nil
+	// otherwise.
+	ReviewVerdict *ReviewVerdictInfo `json:"review_verdict,omitempty"`
 
 	// TurnCancelled carries the structured payload on EventTurnCancelled (an
 	// operator turn-cancel, RFC BH). Nil on all other event types.
@@ -2054,6 +2064,31 @@ type TeamStepInfo struct {
 	Error     string    `json:"error,omitempty"`
 	StartedAt time.Time `json:"started_at"`
 	EndedAt   time.Time `json:"ended_at"`
+}
+
+// How a hold for review ended (ReviewVerdictInfo.Verdict).
+const (
+	VerdictApproved = "approved"
+	// VerdictSentBack: rejected with feedback, which is the user turn after it.
+	VerdictSentBack = "sent_back"
+	VerdictRejected = "rejected"
+	VerdictExpired  = "expired"
+	// VerdictReleased: review was turned off while the run was held. It goes on
+	// as after an approval, but nobody approved the answer.
+	VerdictReleased = "released"
+)
+
+// ReviewVerdictInfo is the payload on EventReviewVerdict.
+type ReviewVerdictInfo struct {
+	Verdict string `json:"verdict"`
+	// Round is the round of the answer ruled on, as on awaiting_review.
+	Round int       `json:"round"`
+	At    time.Time `json:"at"`
+	// RuledBy is the person, of the tenant RuledByTenant. They go from the loop
+	// to the server's table of verdicts and must never be in the event as it is
+	// stored or sent.
+	RuledBy       string `json:"-"`
+	RuledByTenant string `json:"-"`
 }
 
 // TeamDecisionInfo is the payload on EventTeamDecision.

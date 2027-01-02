@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/awaited"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -112,6 +113,28 @@ func (s *Server) ReviewRun(ctx context.Context, runID, decision, feedback string
 	})
 }
 
+// sentBy stamps m with the person on ctx, whom a verdict is recorded under.
+// A no-trace caller is not recorded.
+func sentBy(ctx context.Context, m steer.Message) steer.Message {
+	if p, ok := auth.PrincipalFromContext(ctx); ok && p.Subject != "" && !principalIsNoTrace(ctx) {
+		m.SentBy, m.SentByTenant = p.Subject, p.TenantID
+	}
+	return m
+}
+
+// recordVerdict stores a verdict with who gave it, and returns the event's
+// payload without them. A no-trace run has only the event.
+func (s *Server) recordVerdict(ctx context.Context, runID string, v providers.ReviewVerdictInfo) *providers.ReviewVerdictInfo {
+	if !s.runIsNoTrace(ctx, runID) {
+		if err := s.store.RunVerdictPut(ctx, store.RunVerdict{RunID: runID, Round: v.Round, Verdict: v.Verdict, At: v.At,
+			RuledBy: v.RuledBy, RuledByTenant: v.RuledByTenant}); err != nil {
+			slog.Error("review: storing a verdict failed", "run_id", runID, "round", v.Round, "err", err)
+		}
+	}
+	v.RuledBy, v.RuledByTenant = "", ""
+	return &v
+}
+
 // heldReviewFrom is the hold a run was in when its events stop — the same rule
 // as heldForReview, read from events already in hand — or nil when its latest
 // hold-ending event is not a hold.
@@ -172,14 +195,14 @@ func (s *Server) releaseHeldRun(ctx context.Context, runID string) {
 		return
 	}
 	if _, err := s.pushVerdict(ctx, runID, steer.Message{
-		Kind: steer.KindApprove, Source: "retune", EnqueuedAt: time.Now(),
+		Kind: steer.KindApprove, Source: steer.SourceRetune, EnqueuedAt: time.Now(),
 	}); err != nil {
 		slog.Warn("review: releasing a held run after its review was disarmed failed", "run_id", runID, "err", err)
 	}
 }
 
 func (s *Server) pushVerdict(ctx context.Context, runID string, m steer.Message) (bool, error) {
-	delivered, err := s.steerReg.Push(ctx, runID, m)
+	delivered, err := s.steerReg.Push(ctx, runID, sentBy(ctx, m))
 	switch {
 	case errors.Is(err, steer.ErrQueueFull):
 		return false, connector.ErrSteerQueueFull

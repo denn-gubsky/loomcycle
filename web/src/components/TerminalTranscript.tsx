@@ -453,6 +453,11 @@ export function formatLine(row: TranscriptEvent, t: RunsT = englishRunsT): Forma
         ].join(" · "),
       };
     }
+    case "review_verdict": {
+      const v = ev.review_verdict;
+      if (!v) return { key, ts, kind, cls: "tl-other", payload: oneLine(JSON.stringify(ev)) };
+      return { key, ts, kind, cls: "tl-meta", payload: t("runs.terminal.reviewVerdict", { verdict: t(`runs.terminal.reviewVerdict.${v.verdict}`), round: v.round }) };
+    }
     case "started":
       return { key, ts, kind, cls: "tl-meta", payload: "" };
     case "session":

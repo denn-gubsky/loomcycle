@@ -135,7 +135,9 @@ research, …).
 - **What happened at each step.** `GET /v1/walks/{walk_id}/steps` lists a walk's
   steps in the order they ended, while it runs and after: the state, its
   `outcome` (`done`, `failed`, `cancelled`, `skipped`), the transition taken,
-  where it led, and the runs it started with their answers. Each step is also a
+  where it led, and the runs it started with their answers and, for one held
+  for review, each ruling (`verdicts`: `approved`, `sent_back` with its
+  feedback, `rejected`, `expired`, `released` when review was turned off). Each step is also a
   `team_step` event on the walk's run, without answers. `recorded: "none"` is a
   walk from a server that kept no steps.
 - **What a walk cost.** `"parent_context": {"function_key": "app:project:alpha"}`

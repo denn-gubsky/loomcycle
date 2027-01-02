@@ -91,6 +91,9 @@ func (f *runSetFixture) run(sess store.Session, parentRunID string, finish bool)
 	}); err != nil {
 		f.t.Fatalf("InterruptCreate: %v", err)
 	}
+	if err := f.s.RunVerdictPut(ctx, store.RunVerdict{RunID: r.ID, Round: 1, Verdict: "approved", At: time.Now().UTC(), RuledBy: "bob"}); err != nil {
+		f.t.Fatalf("RunVerdictPut: %v", err)
+	}
 	f.eval(r.ID, "")
 	f.pending(sess.ID, r.ID)
 	if err := f.s.RecordCallUsage(ctx, store.TokenUsageRow{
@@ -301,7 +304,7 @@ func testDeleteRunSetRemovesExactlyTheSetsRows(t *testing.T, s store.Store) {
 	sort.Strings(wantRemoved)
 	want := store.RunSetDeletion{
 		Runs: 4, Events: 8, Sessions: 3, SessionEmbeddings: 3,
-		Interrupts: 4, Evaluations: 4, MemoryPending: 5, RemovedSessionIDs: wantRemoved,
+		Interrupts: 4, Evaluations: 4, MemoryPending: 5, ReviewVerdicts: 4, RemovedSessionIDs: wantRemoved,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("DeleteRunSet = %+v\nwant %+v", got, want)
@@ -326,6 +329,10 @@ func testDeleteRunSetRemovesExactlyTheSetsRows(t *testing.T, s store.Store) {
 	if len(after["runs"]) != 3 || len(after["events"]) != 6 || len(after["evaluations"]) != 4 || len(after["memory_pending"]) != 4 {
 		t.Errorf("left %d runs, %d events, %d evaluations, %d queue rows; want 3, 6, 4, 4",
 			len(after["runs"]), len(after["events"]), len(after["evaluations"]), len(after["memory_pending"]))
+	}
+
+	if left, err := s.RunVerdictsOf(ctx, f.runs); err != nil || len(left) != 3 {
+		t.Errorf("verdicts left = %v, %v, want those of the 3 kept runs", left, err)
 	}
 
 	// The surviving session still reads back, with only its other run's events.

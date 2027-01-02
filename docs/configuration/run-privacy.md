@@ -39,7 +39,7 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8787/v1/runs/r
   "run_id": "r_4f2a",
   "deleted_runs": 3,
   "counts": {"runs": 3, "events": 41, "sessions": 3, "session_embeddings": 0,
-             "interrupts": 0, "evaluations": 1, "memory_pending": 0, "trace_index": 2},
+             "interrupts": 0, "evaluations": 1, "memory_pending": 0, "review_verdicts": 0, "trace_index": 2},
   "kept": {"usage_ledger": "kept by design: ..."},
   "not_reached": [
     {"name": "snapshots", "count": 0, "reason": "..."},
