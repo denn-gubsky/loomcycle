@@ -464,6 +464,10 @@ type Message struct {
 	// zeroed alongside Reasoning on a cross-provider fallback (a signature is
 	// only valid for the model that produced it).
 	ReasoningSignature string `json:"reasoning_signature,omitempty"`
+
+	// ReasoningFrom is the "provider/model" that wrote Reasoning, on a turn
+	// rebuilt from a stored transcript. Never sent.
+	ReasoningFrom string `json:"-"`
 }
 
 // ContentBlock is one piece of message content. Type discriminates the union.
@@ -874,6 +878,13 @@ const (
 	// replayTranscript ignores it (no case), so it never enters a conversation.
 	EventPromptSnapshot EventType = "prompt_snapshot"
 
+	// EventTurnReasoning records which model wrote an accepted turn's reasoning,
+	// and the seal it came with (RFC JL M3). The text itself is the turn's
+	// EventThinking rows; this row is what lets a continued or resumed run send
+	// it back, and only to the model that wrote it. Store-only like the prompt
+	// snapshot.
+	EventTurnReasoning EventType = "turn_reasoning"
+
 	// EventContextCompaction marks where an interactive run's conversation was
 	// compacted: everything before it is replaced by a summary. The loop emits
 	// it (persisted + forwarded) when it applies a steer.KindCompact control at
@@ -1259,6 +1270,10 @@ type Event struct {
 	// PromptSnapshot carries the structured payload on EventPromptSnapshot.
 	// Nil otherwise.
 	PromptSnapshot *PromptSnapshotInfo `json:"prompt_snapshot,omitempty"`
+
+	// TurnReasoning carries the structured payload on EventTurnReasoning.
+	// Nil otherwise.
+	TurnReasoning *TurnReasoningInfo `json:"turn_reasoning,omitempty"`
 
 	// ContextCompaction carries the structured payload on EventContextCompaction
 	// (the conversation summary that replaces prior history). Nil otherwise.
@@ -1660,6 +1675,21 @@ type TurnCancelledEventInfo struct {
 	Reason string `json:"reason,omitempty"`
 	// SinceTurn is the iteration index the turn was cancelled at. Informational.
 	SinceTurn int `json:"since_turn"`
+}
+
+// TurnReasoningInfo is the structured payload on EventTurnReasoning.
+type TurnReasoningInfo struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	// Signature is the seal of an Anthropic thinking block; "" for a provider
+	// that has none.
+	Signature string `json:"signature,omitempty"`
+	// Bytes is the length of the reasoning the model wrote. Stored thinking of
+	// another length lost some of it and must not be sent back.
+	Bytes int `json:"bytes"`
+	// Masked: the stored thinking had a secret masked out, so it is no longer
+	// what the model wrote. The signature is left out with it.
+	Masked bool `json:"masked,omitempty"`
 }
 
 // SpawnChildEventInfo is the structured payload on EventSpawnChildStarted /

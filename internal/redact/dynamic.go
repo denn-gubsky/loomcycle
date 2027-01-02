@@ -90,6 +90,7 @@ type dynamicSet struct {
 	liveness func() func(run string) bool
 
 	repl         *strings.Replacer // nil when the set is empty
+	multiline    []string          // the values that span lines; built with repl, never changed
 	dirty        bool              // the set changed since repl was built
 	lastWarn     time.Time
 	rebuildCount int // for tests
@@ -245,8 +246,12 @@ func (d *dynamicSet) replacer() *strings.Replacer {
 	defer d.mu.Unlock()
 	if d.dirty {
 		vals := make([]string, 0, len(d.entries))
+		d.multiline = nil
 		for v := range d.entries {
 			vals = append(vals, v)
+			if spansLines(v) {
+				d.multiline = append(d.multiline, v)
+			}
 		}
 		d.repl = nil
 		if len(vals) > 0 {
@@ -256,6 +261,14 @@ func (d *dynamicSet) replacer() *strings.Replacer {
 		d.rebuildCount++
 	}
 	return d.repl
+}
+
+// multilineValues returns the set's values that span lines.
+func (d *dynamicSet) multilineValues() []string {
+	d.replacer() // brings multiline up to date
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.multiline
 }
 
 // held reports whether the set holds any value.
