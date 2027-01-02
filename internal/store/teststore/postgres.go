@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/store/postgres"
 )
 
@@ -100,9 +101,9 @@ func (p *pgServer) drop(path, db string) {
 	p.mu.Unlock()
 	// Dropping takes about 0.1 s and nothing waits for it. What is left when the
 	// process ends goes away with the throwaway server.
-	go func() {
+	safego.Go(context.Background(), "teststore drop", func() {
 		_, _ = p.admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{db}.Sanitize()+" WITH (FORCE)")
-	}()
+	})
 }
 
 func openPostgres(t testing.TB, path string) (Store, error) {
