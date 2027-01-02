@@ -155,6 +155,18 @@ dealt round-robin, so every test lands in exactly one half and a new test needs
 no list. To split another package, add its parts to the `go-race` matrix in
 `.github/workflows/ci.yml` and its path to the `rest` shard's `without`.
 
+## `ci/test-procs.sh` — one package's tests in several processes at once
+
+The tests of a package run one after another and mostly wait, so one process
+leaves most of a machine idle. This builds the package's test binary once and
+deals its tests among several processes. CI uses it for every shard that splits
+a package; use it locally for the big ones:
+
+```sh
+scripts/ci/test-procs.sh 6 ./internal/tools/builtin 1/1          # all of it, 6 processes
+scripts/ci/test-procs.sh 3 ./internal/api/http 1/3 -race         # a third of it, 3 processes
+```
+
 ## `ci/changes.sh` — which CI jobs a pull request needs
 
 The `changes` job runs this first and every other job is skipped when its part
