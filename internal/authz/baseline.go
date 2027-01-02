@@ -99,6 +99,8 @@ var memberMCPTools = []string{
 	"memory", "channel", "channeldef", "path", "document", "history", "decision",
 	"evaluation", "context", "interruption_resolve", "publish_channel", "subscribe_channel",
 	"peek_channel", "ack_channel", "stream_user_run_states", "identity", "file", "calc",
+	// walk_group: a member lists its tenant's; writing needs substrate:tenant.
+	"walk_group",
 	// review: reaching the tool is not ruling; each statement asks the
 	// member's `review` grant, which no member baseline holds.
 	"review",

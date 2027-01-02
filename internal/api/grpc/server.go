@@ -401,6 +401,7 @@ func (s *Server) singleRunProto(ctx context.Context, run store.Run, live bool) *
 	out.RootRunId = store.ServedRootRunID(ctx, s.store.GetRun, run)
 	s.fillAwaitedState(ctx, out)
 	s.fillQueuePosition(out)
+	s.fillWalkQueuePositions(ctx, out)
 	if s.teamProgress != nil {
 		out.TeamProgress = teamProgressToProto(s.teamProgress(ctx, run))
 	}
@@ -779,6 +780,7 @@ func (s *Server) ListWalks(ctx context.Context, req *loomcyclepb.ListWalksReques
 		}
 		out.Walks = append(out.Walks, a)
 	}
+	s.fillWalkQueuePositions(ctx, out.Walks...)
 	return out, nil
 }
 
@@ -1001,6 +1003,32 @@ func (s *Server) fillQueuePosition(a *loomcyclepb.Agent) {
 	}
 	if pos, reason, ok := s.queuePosition(a.GetAgentId()); ok {
 		a.QueuePosition, a.QueueReason = int32(pos), reason
+	}
+}
+
+// fillWalkQueuePositions sets where each waiting team walk of rows stands in its
+// walk group's queue, as HTTP's run read and walk listing do. Another order than
+// fillQueuePosition's: it is in the store, over every replica. A read that
+// fails leaves the position out; the row still says queued.
+func (s *Server) fillWalkQueuePositions(ctx context.Context, rows ...*loomcyclepb.Agent) {
+	var ids []string
+	for _, a := range rows {
+		if a.GetStatus() == string(store.RunQueued) && store.WalkTeam(a.GetAgentId()) != "" {
+			ids = append(ids, a.GetRunId())
+		}
+	}
+	if s.store == nil || len(ids) == 0 {
+		return
+	}
+	pos, err := s.store.WalkQueuePositions(ctx, ids)
+	if err != nil {
+		slog.WarnContext(ctx, "walk queue: reading positions failed", "err", err)
+		return
+	}
+	for _, a := range rows {
+		if p := pos[a.GetRunId()]; p > 0 {
+			a.QueuePosition, a.QueueReason = int32(p), connector.QueueReasonWalkLimit
+		}
 	}
 }
 

@@ -1186,6 +1186,14 @@ const res = await client.runTeam(target);
 console.log(res.run_id);
 ```
 
+**Walk groups.** A team whose definition has `walk_limit: { group }` shares one number with every team that names the group. A start over it is answered with `status: "queued"` and `queue_position`, and starts by itself; `runTeam` without `mode: "detach"` waits through that too. `admission: "reject"` refuses instead: a `BackpressureError` with `code: "walk_limit"`. A full queue is the same class with `"walk_queue_full"`, and a team whose group does not exist a 409 with `"walk_group_not_found"`. Waiting walks: `listWalks({ status: "queued" })`, each with `queue_position` and `queue_reason: "walk_limit"`.
+
+| Method | Returns | Notes |
+|---|---|---|
+| `listWalkGroups({ tenant? })` | `Promise<{ groups: WalkGroup[] }>` | `max_running`, and how many walks run and wait now. Every member reads it. |
+| `setWalkGroup({ name, max_running, tenant? })` | `Promise<WalkGroup>` | Create one or change its number, 1 to 1000, at once. Operators only. |
+| `deleteWalkGroup(name, { tenant? })` | `Promise<void>` | Operators only. `walk_group_in_use` while walks of it run or wait. |
+
 ### Workspace pages (RFC HI)
 
 A page an agent showed with `Workspace op=expose`, known by the `exposure_id` of its `surface` event (`SurfaceInfo`). Every call answers the page's own user only: an unknown id, another user's page and a closed page raise the same 404 (`getExposure` reads a closed page too). The lease and frame calls need the bearer in the `Authorization` header, which this client sends.

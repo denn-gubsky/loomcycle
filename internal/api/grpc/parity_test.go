@@ -560,6 +560,10 @@ func (m *parityMock) TenantTelemetry(context.Context, connector.TenantTelemetryR
 	return connector.TenantTelemetryResult{}, nil
 }
 
+func (m *parityMock) WalkGroup(context.Context, connector.WalkGroupRequest) (connector.WalkGroupResult, error) {
+	return connector.WalkGroupResult{}, nil
+}
+
 func (m *parityMock) RetentionOverride(context.Context, connector.RetentionOverrideRequest) (connector.RetentionOverrideResult, error) {
 	return connector.RetentionOverrideResult{}, nil
 }

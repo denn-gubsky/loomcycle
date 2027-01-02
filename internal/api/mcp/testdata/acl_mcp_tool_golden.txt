@@ -76,4 +76,5 @@ telemetry	substrate:tenant	false
 unregister_agent	-	false
 volumedef	-	false
 webhookdef	-	false
+walk_group	-	false
 workspace	runs:create	false

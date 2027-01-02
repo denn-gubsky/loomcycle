@@ -688,7 +688,7 @@ func (s *Server) singleRunToConnector(ctx context.Context, r store.Run) connecto
 	}
 	if r.Status == store.RunQueued {
 		if pos, ok := s.walkQueuePosition(ctx, r); ok {
-			out.QueuePosition, out.QueueReason = pos, walkQueueReason
+			out.QueuePosition, out.QueueReason = pos, connector.QueueReasonWalkLimit
 		} else if q, ok := s.queuePositionOf(r.AgentID); ok {
 			out.QueuePosition, out.QueueReason = q.Position, q.Reason
 		}

@@ -38,6 +38,9 @@ type mockConnector struct {
 	listWalksFilter atomic.Value // connector.WalkFilter
 	listWalksResult connector.WalkRuns
 	listWalksErr    error
+	walkGroupReq    connector.WalkGroupRequest
+	walkGroupRes    connector.WalkGroupResult
+	walkGroupErr    error
 	retentionReq    connector.RetentionOverrideRequest
 	retentionRes    connector.RetentionOverrideResult
 	retentionErr    error
@@ -663,8 +666,8 @@ func TestServer_ToolsList_ReturnsFullCatalogue(t *testing.T) {
 	if err := json.Unmarshal(resps[0].Result, &result); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if len(result.Tools) != 78 {
-		t.Errorf("got %d tools, want 78 (+stream_walks; +list_walks; +modelconfig; +fontdef; +designsystemdef; +outboundwebhookdef; +egressroutedef; +workspace; +calc; +telemetry; +review; +ontology; +clientdef; +file; +groupdef, +acldef, +aclbinding, +authz; +crypto, +retention_override, +delete_run_tree, +list_team_channels, +peek_team_channel, +release_team_channel; register_hook, list_hooks and delete_hook removed; +hookdef, +review_run, +configured_run, +decision on top of retune_run and the identity (was directory)/erasure/history/teamdef/credentialdef/path/document/volumedef/documentsourcedef list)", len(result.Tools))
+	if len(result.Tools) != 79 {
+		t.Errorf("got %d tools, want 79 (+walk_group; +stream_walks; +list_walks; +modelconfig; +fontdef; +designsystemdef; +outboundwebhookdef; +egressroutedef; +workspace; +calc; +telemetry; +review; +ontology; +clientdef; +file; +groupdef, +acldef, +aclbinding, +authz; +crypto, +retention_override, +delete_run_tree, +list_team_channels, +peek_team_channel, +release_team_channel; register_hook, list_hooks and delete_hook removed; +hookdef, +review_run, +configured_run, +decision on top of retune_run and the identity (was directory)/erasure/history/teamdef/credentialdef/path/document/volumedef/documentsourcedef list)", len(result.Tools))
 	}
 	names := map[string]bool{}
 	for _, td := range result.Tools {
@@ -2062,6 +2065,13 @@ func (m *mockConnector) ModelConfig(_ context.Context, req connector.ModelConfig
 func (m *mockConnector) TenantTelemetry(_ context.Context, req connector.TenantTelemetryRequest) (connector.TenantTelemetryResult, error) {
 	m.telemetryReq = req
 	return m.telemetryRes, m.telemetryErr
+}
+
+// WalkGroup records the request and answers with the configured result
+// (connector.Connector).
+func (m *mockConnector) WalkGroup(_ context.Context, req connector.WalkGroupRequest) (connector.WalkGroupResult, error) {
+	m.walkGroupReq = req
+	return m.walkGroupRes, m.walkGroupErr
 }
 
 // RetentionOverride records the request and answers with the configured

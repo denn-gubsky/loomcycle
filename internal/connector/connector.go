@@ -182,6 +182,15 @@ type Connector interface {
 	// retention_override tool.
 	RetentionOverride(ctx context.Context, req RetentionOverrideRequest) (RetentionOverrideResult, error)
 
+	// WalkGroup lists, sets or deletes a tenant's walk groups (req.Op "list" |
+	// "set" | "delete"): how many team walks of one group run at once. Every
+	// member lists its tenant's; writing is an admin's for any tenant and a
+	// tenant operator's for its own, checked here as well as at each
+	// transport's gate. A new number takes effect at once. Errors wrap the
+	// ErrWalkGroup* sentinels. Reachable via /v1/_walk_groups, the gRPC
+	// WalkGroup RPC and the MCP walk_group tool.
+	WalkGroup(ctx context.Context, req WalkGroupRequest) (WalkGroupResult, error)
+
 	// TenantTelemetry reads, sets, deletes or tests a tenant's own telemetry
 	// export (req.Op "get" | "set" | "delete" | "test"): an OTLP endpoint of
 	// the tenant's that receives the tenant's own traces, beside the

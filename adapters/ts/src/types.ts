@@ -829,11 +829,11 @@ export interface AdmissionInfo {
   /** On `queued`: why the run waits — `"user_cap"` (its user already has its
    *  cap of runs active), `"tenant_cap"` (its tenant has) or `"global_cap"`
    *  (every run slot is taken); for a sub-agent `"sub_run_cap"` (every sub-run
-   *  slot is). On
+   *  slot is); for a team walk `"walk_limit"` (its walk group is full). On
    *  `call_queued`: why the call waits — `"lane"` (every slot of its call lane
    *  is taken) or `"models_in_flight"` (the provider has its cap of models in
    *  flight and this call's model is not among them). */
-  reason?: "user_cap" | "tenant_cap" | "global_cap" | "sub_run_cap" | "lane" | "models_in_flight";
+  reason?: "user_cap" | "tenant_cap" | "global_cap" | "sub_run_cap" | "walk_limit" | "lane" | "models_in_flight";
   /** On `queued`: the run's place when it was queued, 1 being the next to
    *  start. For `user_cap` it counts only the same user's waiting runs, for
    *  `tenant_cap` the same tenant's. It
@@ -2379,12 +2379,15 @@ export interface Agent {
    *  `queue_reason: "user_cap"` it counts only the same user's waiting runs,
    *  for `"tenant_cap"` the same tenant's.
    *  {@link LoomcycleClient.getAgent} / getRun only, from the replica that
-   *  holds the run's wait; absent on every other run. */
+   *  holds the run's wait; absent on every other run. A team walk that waits
+   *  for its walk group (`"walk_limit"`) has its place in that group's queue,
+   *  from every replica and in {@link LoomcycleClient.listWalks} too. */
   queue_position?: number;
   /** Why a `queued` run waits: its user already has its cap of runs active
    *  (`user_cap`), its tenant has (`tenant_cap`), or every run slot is taken
-   *  (`global_cap`). */
-  queue_reason?: "user_cap" | "tenant_cap" | "global_cap";
+   *  (`global_cap`). `walk_limit`: a team walk whose walk group runs as many
+   *  walks as it may ({@link LoomcycleClient.listWalkGroups}). */
+  queue_reason?: "user_cap" | "tenant_cap" | "global_cap" | "walk_limit";
   /** The replica owning the run's live cancel handle. Absent in a
    *  single-replica deployment. */
   replica_id?: string;
@@ -4816,6 +4819,23 @@ export interface WhoamiEffective {
 
 export type RuntimeStateStatus = "running" | "pausing" | "paused";
 
+/** How many team walks of one group run at once
+ *  ({@link LoomcycleClient.listWalkGroups}). A team counts its walks in it by
+ *  naming it in its definition: `walk_limit: { group: "dev" }`. */
+export interface WalkGroup {
+  tenant: string;
+  name: string;
+  /** 1 to 1000. */
+  max_running: number;
+  /** Walks of the group running, and waiting for a place, now. They include
+   *  walks the caller may not open. */
+  running: number;
+  queued: number;
+  /** RFC 3339. Absent when unknown. */
+  updated_at?: string;
+  updated_by?: string;
+}
+
 /** A timed override of an agent's no-trace mode: until `until`, runs of
  *  `agent` in `tenant` are stored like any other. It lifts a mode that came
  *  from the agent's definition or the run request, never one a token
@@ -6377,6 +6397,11 @@ export interface TeamRunTarget {
   /** Loop limits for this walk in place of the definition's, higher or lower.
    *  A state or transition the team does not have is refused. */
   limits?: TeamRunLimits;
+  /** When the team counts its walks in a walk group (`walk_limit`) that already
+   *  runs as many as it may: `"wait"` (the default) queues the walk, `"reject"`
+   *  refuses it with a `BackpressureError` whose `code` is `"walk_limit"`. A
+   *  full queue refuses either way (`"walk_queue_full"`). */
+  admission?: "wait" | "reject";
   /** Names to find this walk by later with {@link LoomcycleClient.listWalks},
    *  name to value: at most 8, a name of lower-case letters, digits, `_`, `.`
    *  and `-` starting with a letter, a value of 1 to 128 bytes. Fixed once the
@@ -6404,10 +6429,15 @@ export interface TeamRunDetached {
   /** Address every other run surface with this. */
   run_id: string;
   /** "running" for a walk this call started. For a retry answered from an
-   *  `idempotencyKey`, the walk's status now, which may be an ended one. */
+   *  `idempotencyKey`, the walk's status now, which may be an ended one.
+   *  "queued" when the team's walk group runs as many walks as it may: the
+   *  walk starts by itself when one ends. */
   status: string;
-  /** Set (true) when the request's `idempotencyKey` was already held: nothing
-   *  was started, and this is the walk that holds it. */
+  /** On `status: "queued"`: its place in the group's queue, 1 being next. */
+  queue_position?: number;
+  /** Set (true) when the request's `idempotencyKey` was already held, or a walk
+   *  of the same walk group is already on `boardChunkId`: nothing was started,
+   *  and this is that walk. */
   deduplicated?: boolean;
   [extra: string]: unknown;
 }

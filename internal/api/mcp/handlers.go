@@ -61,6 +61,8 @@ var handlersByName = map[string]toolHandler{
 	"erasure":        handleErasure,
 	// The timed override of an agent's no-trace mode (retention_override.go).
 	"retention_override": handleRetentionOverride,
+	// How many team walks of a group run at once (walk_group.go).
+	"walk_group": handleWalkGroup,
 	// A tenant's own trace export (telemetry.go).
 	"telemetry": handleTelemetry,
 	// The model configuration (modelconfig.go).

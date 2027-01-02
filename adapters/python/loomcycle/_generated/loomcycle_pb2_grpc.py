@@ -233,6 +233,11 @@ class LoomcycleStub:
                 request_serializer=loomcycle__pb2.RetentionOverrideRequest.SerializeToString,
                 response_deserializer=loomcycle__pb2.RetentionOverrideResponse.FromString,
                 _registered_method=True)
+        self.WalkGroup = channel.unary_unary(
+                '/loomcycle.v1.Loomcycle/WalkGroup',
+                request_serializer=loomcycle__pb2.WalkGroupRequest.SerializeToString,
+                response_deserializer=loomcycle__pb2.WalkGroupResponse.FromString,
+                _registered_method=True)
         self.TenantTelemetry = channel.unary_unary(
                 '/loomcycle.v1.Loomcycle/TenantTelemetry',
                 request_serializer=loomcycle__pb2.TenantTelemetryRequest.SerializeToString,
@@ -1087,6 +1092,18 @@ class LoomcycleServicer:
         audit record cannot be written is not set (UNAVAILABLE).
 
         Mirrors GET/PUT/DELETE /v1/_retention/overrides.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def WalkGroup(self, request, context):
+        """WalkGroup lists, sets or deletes a tenant's walk groups (RFC JR): how many
+        team walks of one group run at once. One op-based RPC (op ∈
+        list|set|delete). Every member lists its tenant's; writing is an admin's
+        for any tenant and a tenant operator's for its own.
+
+        Mirrors GET/PUT/DELETE /v1/_walk_groups.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -2413,6 +2430,11 @@ def add_LoomcycleServicer_to_server(servicer, server):
                     servicer.RetentionOverride,
                     request_deserializer=loomcycle__pb2.RetentionOverrideRequest.FromString,
                     response_serializer=loomcycle__pb2.RetentionOverrideResponse.SerializeToString,
+            ),
+            'WalkGroup': grpc.unary_unary_rpc_method_handler(
+                    servicer.WalkGroup,
+                    request_deserializer=loomcycle__pb2.WalkGroupRequest.FromString,
+                    response_serializer=loomcycle__pb2.WalkGroupResponse.SerializeToString,
             ),
             'TenantTelemetry': grpc.unary_unary_rpc_method_handler(
                     servicer.TenantTelemetry,
@@ -3857,6 +3879,33 @@ class Loomcycle:
             '/loomcycle.v1.Loomcycle/RetentionOverride',
             loomcycle__pb2.RetentionOverrideRequest.SerializeToString,
             loomcycle__pb2.RetentionOverrideResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def WalkGroup(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/loomcycle.v1.Loomcycle/WalkGroup',
+            loomcycle__pb2.WalkGroupRequest.SerializeToString,
+            loomcycle__pb2.WalkGroupResponse.FromString,
             options,
             channel_credentials,
             insecure,
