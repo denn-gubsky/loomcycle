@@ -163,7 +163,7 @@ func buildRunInput(name string, w config.Webhook, proj projectResult, envAllowli
 		}
 		if !envAllowlist[envName] {
 			if logger != nil {
-				logger.Warn("webhook: env var for credential key not in allowlist — skipping", "webhook", name, "def_id", w.DefID, "env_var", envName, "credential_key", k)
+				logger.Warn("webhook: env var for credential key is not in the allowlist, or verifies a yaml webhook's deliveries — skipping", "webhook", name, "def_id", w.DefID, "env_var", envName, "credential_key", k)
 			}
 			continue
 		}

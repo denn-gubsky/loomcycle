@@ -216,6 +216,10 @@ func buildTeamWalkInput(def scheduleDef) runner.TeamWalkInput {
 func buildRunInput(def scheduleDef, envAllowlist map[string]bool, logger *slog.Logger) runner.RunInput {
 	creds := make(map[string]string)
 	for k, envName := range def.UserCredentialsFromEnv {
+		// A ScheduleDef fork drops a key by storing an empty name for it.
+		if envName == "" {
+			continue
+		}
 		// loomcycle's own secrets are never handed to a run, whatever a list says.
 		if config.IsInfraSecretEnv(envName) {
 			if logger != nil {
@@ -225,7 +229,7 @@ func buildRunInput(def scheduleDef, envAllowlist map[string]bool, logger *slog.L
 		}
 		if !envAllowlist[envName] {
 			if logger != nil {
-				logger.Warn("scheduler: env var for credential key not in allowlist — skipping", "schedule", def.rowName, "def_id", def.rowDefID, "env_var", envName, "credential_key", k)
+				logger.Warn("scheduler: env var for credential key is not in the allowlist, or verifies a yaml webhook's deliveries — skipping", "schedule", def.rowName, "def_id", def.rowDefID, "env_var", envName, "credential_key", k)
 			}
 			continue
 		}

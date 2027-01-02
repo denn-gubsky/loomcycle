@@ -164,6 +164,8 @@ type Receiver struct {
 	// credentialEnvList is the operator's two lists: the env vars a runtime
 	// definition may hand its run. envAllowlist verifies deliveries only.
 	credentialEnvList map[string]bool
+	// verificationEnvs is never handed to a run, a yaml webhook's included.
+	verificationEnvs map[string]bool
 
 	// allowUnauthenticated honors auth.kind="none" (skip verification). When
 	// false (default) a none-auth webhook 503s rather than silently accepting
@@ -288,6 +290,7 @@ func New(d Deps) *Receiver {
 		runStateBus:          d.RunStateBus,
 		envAllowlist:         d.EnvAllowlist,
 		credentialEnvList:    d.Cfg.WebhookCredentialEnvAllowlist(),
+		verificationEnvs:     d.Cfg.WebhookVerificationEnvs(),
 		creds:                creds,
 		secrets:              secrets,
 		allowUnauthenticated: d.AllowUnauthenticated,
@@ -776,7 +779,7 @@ func (rec *Receiver) deliverSpawn(ctx context.Context, w http.ResponseWriter, sp
 		writeError(w, http.StatusServiceUnavailable, "runtime_unavailable", "")
 		return
 	}
-	in := buildRunInput(name, wd, proj, credentialEnv(wd, static, rec.credentialEnvList), rec.getenv, rec.logger)
+	in := buildRunInput(name, wd, proj, credentialEnv(wd, static, rec.credentialEnvList, rec.verificationEnvs), rec.getenv, rec.logger)
 	// The delivery as the receiver saw it, beside the definition's own metadata
 	// (a webhook that lists events only).
 	in.Metadata = withWebhookMetadata(in.Metadata, wd, event, did)

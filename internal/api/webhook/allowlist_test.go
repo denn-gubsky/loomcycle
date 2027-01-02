@@ -137,6 +137,8 @@ func TestUnresolvableStaticSecrets_Warnings(t *testing.T) {
 			// it always has; every delivery answers 400 bad_mapping.
 			"badmapping": {Enabled: true, Auth: config.WebhookAuth{Kind: "hmac", SigningSecretEnv: "LOOMCYCLE_OK"},
 				PayloadMapping: map[string]string{"goal": "$.commits[*].message"}},
+			"ownsecret": {Enabled: true, Auth: config.WebhookAuth{Kind: "hmac", SigningSecretEnv: "LOOMCYCLE_OK"},
+				UserCredentialsFromEnv: map[string]string{"own": "LOOMCYCLE_SECRET_KEY"}},
 		},
 	}
 	allow := BuildEnvAllowlist(cfg) // seeds GITEA_SECRET (static) — so it must NOT warn for "notallowed"
@@ -145,7 +147,7 @@ func TestUnresolvableStaticSecrets_Warnings(t *testing.T) {
 	warns := UnresolvableStaticSecrets(cfg, allow, env)
 	joined := strings.Join(warns, "\n")
 
-	mustContain := []string{"disabled", "unset", "nosecret", "badmapping"}
+	mustContain := []string{"disabled", "unset", "nosecret", "badmapping", "ownsecret"}
 	for _, name := range mustContain {
 		if !strings.Contains(joined, "\""+name+"\"") {
 			t.Errorf("expected a warning naming %q; warnings:\n%s", name, joined)

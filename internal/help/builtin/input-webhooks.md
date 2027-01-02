@@ -68,11 +68,21 @@ reach the run:
 - a **runtime** definition (written with the `webhookdef` tool, a fork of a yaml
   webhook included) may use **only** the names on the two operator lists. A name
   a yaml webhook declares is that webhook's own;
-- loomcycle's own secrets are never handed to a run, whatever a list says.
+- loomcycle's own secrets are never handed to a run, whatever a list says;
+- a variable any yaml webhook names as its `signing_secret_env` or
+  `bearer_token_env` only verifies deliveries. It is never handed to a run, not
+  even to that webhook's own. A run that needs the same value takes it from a
+  stored credential (`$cred:<name>` in `user_credentials`).
+
+A name on either operator list is usable as a run credential by **any** definition
+author in **any** tenant. List only variables meant to be shared that way. For a
+tenant's own secret use a stored credential instead: `user_credentials` with
+`"$cred:<name>"`.
 
 `create` and `fork` refuse an overlay that names any other variable. A fork
-keeps a name it only carries over from its parent, unless it is one of
-loomcycle's own secrets: drop that one with an empty value. For a key a
+keeps a name it only carries over from its parent (left out of the overlay, or
+repeated there for the same key), unless it is one of
+loomcycle's own secrets or verifies a yaml webhook: drop that one with an empty value. For a key a
 `capture_disabled` definition still waits for, the answer says why the variable
 did not count instead of refusing. A stored definition
 that names a variable it may not use still accepts deliveries: its run starts
@@ -602,9 +612,12 @@ constant-time MAC/bearer compare and never reaches the agent.
 **An env var.** `signing_secret_env` (HMAC) / `bearer_token_env` (bearer) name
 an env var the receiver authorizes via the rules under **Enabling** above: a
 `LOOMCYCLE_*` (or known third-party) name is auto-allowed; a static webhook's
-declared name is auto-trusted; otherwise list it in
-`LOOMCYCLE_WEBHOOKS_ENV_ALLOWLIST` (or the scheduler's shared
-`LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST`). loomcycle's own secrets are refused, when
+declared name is auto-trusted, and only verifies: it is never handed to a run,
+listed or not. For a definition written at runtime, prefer a `LOOMCYCLE_*` name,
+which needs no list entry, or a stored credential (below). Any other name needs
+an entry in `LOOMCYCLE_WEBHOOKS_ENV_ALLOWLIST` (or the scheduler's shared
+`LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST`), which also makes it usable as a run
+credential unless a yaml webhook verifies with it. loomcycle's own secrets are refused, when
 the definition is written and when a delivery arrives. Rotate by changing the
 env var and restarting.
 

@@ -252,7 +252,7 @@ func (s *WebhookDef) execCreate(ctx context.Context, policy tools.WebhookDefPoli
 	if err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
-	if err := webhookEnvGate(s.Cfg).checkNames(def.UserCredentialsFromEnv, in.Overlay, resupply.Missing); err != nil {
+	if err := webhookEnvGate(s.Cfg).checkNames(def.UserCredentialsFromEnv, nil, in.Overlay, resupply.Missing); err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
 	if len(resupply.Missing) > 0 {
@@ -496,7 +496,7 @@ func (s *WebhookDef) execFork(ctx context.Context, policy tools.WebhookDefPolicy
 	if err := validateWebhookDef(def); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
-	if err := webhookEnvGate(s.Cfg).checkNames(def.UserCredentialsFromEnv, in.Overlay, resupply.Missing); err != nil {
+	if err := webhookEnvGate(s.Cfg).checkNames(def.UserCredentialsFromEnv, parentBody, in.Overlay, resupply.Missing); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
 	if r := triggerSyncWriteRefusal(ctx, "WebhookDef", def.Delivery, def.DocumentSync, ""); r != nil {
@@ -1391,6 +1391,7 @@ func resolveWebhookCaptureDisabled(def *mergedWebhookDef, overlay json.RawMessag
 func webhookEnvGate(cfg *config.Config) credentialEnvGate {
 	return credentialEnvGate{
 		allowlist: cfg.WebhookCredentialEnvAllowlist(),
+		verifies:  cfg.WebhookVerificationEnvs(),
 		knobs:     "LOOMCYCLE_WEBHOOKS_ENV_ALLOWLIST or LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST",
 	}
 }

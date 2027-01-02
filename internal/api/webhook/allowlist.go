@@ -20,8 +20,10 @@ func BuildEnvAllowlist(cfg *config.Config) map[string]bool {
 // operatorList is config.(*Config).WebhookCredentialEnvAllowlist, which is all
 // a runtime definition gets. static says w is the yaml's own entry
 // (lookup.WebhookOwner.Static, never a stored row, whatever it was copied
-// from): the operator wrote the names it declares, so it may read those too.
-func credentialEnv(w config.Webhook, static bool, operatorList map[string]bool) map[string]bool {
+// from): the operator wrote the names it declares, so it may read those too,
+// except verifies (config.(*Config).WebhookVerificationEnvs), which operatorList
+// already leaves out.
+func credentialEnv(w config.Webhook, static bool, operatorList, verifies map[string]bool) map[string]bool {
 	if !static || len(w.UserCredentialsFromEnv) == 0 {
 		return operatorList
 	}
@@ -30,7 +32,9 @@ func credentialEnv(w config.Webhook, static bool, operatorList map[string]bool) 
 		allow = make(map[string]bool, len(w.UserCredentialsFromEnv))
 	}
 	for _, envName := range w.UserCredentialsFromEnv {
-		allow[envName] = true
+		if !verifies[envName] {
+			allow[envName] = true
+		}
 	}
 	return allow
 }
@@ -45,7 +49,10 @@ func credentialEnv(w config.Webhook, static bool, operatorList map[string]bool) 
 //   - a metadata key "webhook" on a webhook that lists events (the receiver
 //     replaces it with the delivery's provider, event and id);
 //   - a payload_mapping path that does not parse (the yaml load accepts it,
-//     as it always has; the WebhookDef tool refuses it).
+//     as it always has; the WebhookDef tool refuses it);
+//   - a user_credentials_from_env variable that is one of loomcycle's own
+//     secrets, or verifies a yaml webhook (deliveries work; their runs start
+//     without it).
 //
 // Logged once at boot so an operator seeing "env_allowlist=N names" also sees
 // exactly which webhook will 503 and why — the discoverability gap that made
@@ -56,6 +63,7 @@ func UnresolvableStaticSecrets(cfg *config.Config, allow map[string]bool, getenv
 	if cfg == nil {
 		return warns
 	}
+	verifies := cfg.WebhookVerificationEnvs()
 	for name, w := range cfg.Webhooks {
 		w = w.WithProviderDefaults() // as a delivery sees it
 		if !w.Enabled {
@@ -67,6 +75,13 @@ func UnresolvableStaticSecrets(cfg *config.Config, allow map[string]bool, getenv
 		}
 		if err := config.CheckWebhookMetadataKey(w); err != nil {
 			warns = append(warns, fmt.Sprintf("webhook %q: %v — a run gets the receiver's value, not this one", name, err))
+		}
+		for k, envName := range w.UserCredentialsFromEnv {
+			if config.IsInfraSecretEnv(envName) {
+				warns = append(warns, fmt.Sprintf("webhook %q: user_credentials_from_env %q names %s, one of loomcycle's own secrets — its runs start without that credential", name, k, envName))
+			} else if verifies[envName] {
+				warns = append(warns, fmt.Sprintf("webhook %q: user_credentials_from_env %q names %s, which verifies a yaml webhook's deliveries — its runs start without that credential (store the value as a credential and use $cred: in user_credentials)", name, k, envName))
+			}
 		}
 		kind := strings.ToLower(strings.TrimSpace(w.Auth.Kind))
 		if w.Auth.Secret != "" && kind != "none" {

@@ -18,12 +18,15 @@ import (
 )
 
 // A schedule's run gets the variables on the operator's list. One of
-// loomcycle's own secrets is skipped although the list names it, and what is
-// skipped is logged by schedule and name, never by value.
+// loomcycle's own secrets, or one a yaml webhook verifies deliveries with, is
+// skipped although the list names it, and what is skipped is logged by schedule and name, never by value.
 func TestScheduler_CredentialVariablesComeFromTheOperatorsList(t *testing.T) {
 	t.Setenv("SCHEDULER_LISTED", "listed-value")
 	t.Setenv("SCHEDULER_UNLISTED", "unlisted-value")
 	t.Setenv("LOOMCYCLE_SECRET_KEY", "own-secret-value")
+	t.Setenv("YAML_SIGNING_SECRET", "signing-value")
+	cfg := &config.Config{Webhooks: map[string]config.Webhook{"from-yaml": {Auth: config.WebhookAuth{SigningSecretEnv: "YAML_SIGNING_SECRET"}}}}
+	cfg.Env.SchedulerEnvAllowlist = []string{"SCHEDULER_LISTED", "LOOMCYCLE_SECRET_KEY", "YAML_SIGNING_SECRET"}
 	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +35,7 @@ func TestScheduler_CredentialVariablesComeFromTheOperatorsList(t *testing.T) {
 	ctx := context.Background()
 	row, err := st.ScheduleDefCreate(ctx, store.ScheduleDefRow{DefID: "sd_1", Name: "digest", TenantID: "acme",
 		Definition: json.RawMessage(`{"agent":"digest","schedule":"0 9 * * 1","user_credentials_from_env":
-			{"listed":"SCHEDULER_LISTED","unlisted":"SCHEDULER_UNLISTED","own":"LOOMCYCLE_SECRET_KEY"}}`)})
+			{"listed":"SCHEDULER_LISTED","unlisted":"SCHEDULER_UNLISTED","own":"LOOMCYCLE_SECRET_KEY","signing":"YAML_SIGNING_SECRET","dropped":""}}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +49,7 @@ func TestScheduler_CredentialVariablesComeFromTheOperatorsList(t *testing.T) {
 	}
 	var logs bytes.Buffer
 	fr := &fakeRunner{}
-	sched := New(Config{TickInterval: time.Hour, EnvAllowlist: map[string]bool{"SCHEDULER_LISTED": true, "LOOMCYCLE_SECRET_KEY": true}},
+	sched := New(Config{TickInterval: time.Hour, EnvAllowlist: cfg.SchedulerCredentialEnvAllowlist()},
 		st, fr, nil, &fakeMCP{}, slog.New(slog.NewTextHandler(&logs, nil)))
 	waitFiresOnCleanup(t, sched)
 	sched.fireOne(ctx, store.ScheduleDueRow{DefID: row.DefID, Name: row.Name, OwnerTenantID: "acme", Definition: row.Definition, NextRunAt: state.NextRunAt}, time.Now())
@@ -58,12 +61,15 @@ func TestScheduler_CredentialVariablesComeFromTheOperatorsList(t *testing.T) {
 	if want := map[string]string{"listed": "listed-value"}; !maps.Equal(calls[0].UserCredentials, want) {
 		t.Errorf("run has %d credentials, want only \"listed\"", len(calls[0].UserCredentials))
 	}
-	for _, s := range []string{"schedule=digest", "def_id=sd_1", "SCHEDULER_UNLISTED", "LOOMCYCLE_SECRET_KEY"} {
+	for _, s := range []string{"schedule=digest", "def_id=sd_1", "SCHEDULER_UNLISTED", "LOOMCYCLE_SECRET_KEY", "YAML_SIGNING_SECRET"} {
 		if !strings.Contains(logs.String(), s) {
 			t.Errorf("the log does not hold %q:\n%s", s, logs.String())
 		}
 	}
-	if strings.Contains(logs.String(), "unlisted-value") || strings.Contains(logs.String(), "own-secret-value") {
+	if strings.Contains(logs.String(), "credential_key=dropped") {
+		t.Error("a key dropped with an empty name is logged as skipped")
+	}
+	if strings.Contains(logs.String(), "unlisted-value") || strings.Contains(logs.String(), "signing-value") || strings.Contains(logs.String(), "own-secret-value") {
 		t.Error("the log holds a value")
 	}
 }
@@ -76,8 +82,8 @@ func TestScheduleDefTool_CredentialVariablesNeedTheOperatorsList(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	cfg := &config.Config{}
-	cfg.Env.SchedulerEnvAllowlist = []string{"SCHEDULER_LISTED", "LOOMCYCLE_SECRET_KEY"}
+	cfg := &config.Config{Webhooks: map[string]config.Webhook{"from-yaml": {Auth: config.WebhookAuth{SigningSecretEnv: "YAML_SIGNING_SECRET"}}}}
+	cfg.Env.SchedulerEnvAllowlist = []string{"SCHEDULER_LISTED", "LOOMCYCLE_SECRET_KEY", "YAML_SIGNING_SECRET"}
 	cfg.Env.WebhooksEnvAllowlist = []string{"WEBHOOKS_LISTED"}
 	tool := &builtin.ScheduleDef{Store: st, Cfg: cfg}
 	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "operator"})
@@ -102,6 +108,8 @@ func TestScheduleDefTool_CredentialVariablesNeedTheOperatorsList(t *testing.T) {
 		{"create", "new", base + env("WEBHOOKS_LISTED"), "WEBHOOKS_LISTED is not in LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST"},
 		{"create", "new", base + env("LOOMCYCLE_SECRET_KEY"), "one of loomcycle's own secrets"},
 		{"fork", "ok", env("SCHEDULER_UNLISTED"), "SCHEDULER_UNLISTED is not in LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST"},
+		{"create", "new", base + env("YAML_SIGNING_SECRET"), "YAML_SIGNING_SECRET verifies webhook deliveries"},
+		{"fork", "ok", env("YAML_SIGNING_SECRET"), "YAML_SIGNING_SECRET verifies webhook deliveries"},
 		{"fork", "ok", env("LOOMCYCLE_SECRET_KEY"), "one of loomcycle's own secrets"},
 	} {
 		if res := exec(tc.op, tc.name, tc.overlay); !res.IsError || !strings.Contains(res.Text, tc.want) {
@@ -114,6 +122,13 @@ func TestScheduleDefTool_CredentialVariablesNeedTheOperatorsList(t *testing.T) {
 	cfg.Env.SchedulerEnvAllowlist = nil
 	if res := exec("fork", "ok", `"enabled":false`); res.IsError {
 		t.Errorf("fork that only disables: %s", res.Text)
+	}
+	// The Web UI's form sends the parent's whole map back.
+	if res := exec("fork", "ok", env("SCHEDULER_LISTED")); res.IsError {
+		t.Errorf("fork repeating the parent's variable: %s", res.Text)
+	}
+	if res := exec("fork", "ok", env("SCHEDULER_UNLISTED")); !res.IsError {
+		t.Error("a fork changing the key to another unlisted variable was accepted")
 	}
 	if res := exec("fork", "ok", env("")); res.IsError {
 		t.Errorf("fork that drops the name: %s", res.Text)

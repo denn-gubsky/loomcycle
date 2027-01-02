@@ -22,6 +22,7 @@ import (
 var credEnvValues = map[string]string{
 	"YAML_SIGNING_SECRET":   scopeSecret,
 	"YAML_SERVICE_TOKEN":    "yaml-service-value",
+	"YAML_BEARER_TOKEN":     "yaml-bearer-value",
 	"OPERATOR_LISTED_TOKEN": "operator-listed-value",
 	"SCHEDULER_LISTED":      "scheduler-listed-value",
 	"LOOMCYCLE_SECRET_KEY":  "own-secret-value",
@@ -149,13 +150,43 @@ func TestReceiver_LoomcyclesOwnSecretIsNeverACredential(t *testing.T) {
 	}
 }
 
+// A variable a yaml webhook verifies deliveries with is handed to no run,
+// though both lists name it and the yaml webhook asks for it: not to a runtime
+// webhook, not to a yaml one. Deliveries still verify with it, and boot says
+// the yaml webhook asks for it.
+func TestReceiver_AVerificationSecretIsNeverACredential(t *testing.T) {
+	cfg := credEnvConfig()
+	cfg.Env.WebhooksEnvAllowlist = []string{"YAML_SIGNING_SECRET", "YAML_BEARER_TOKEN"}
+	cfg.Env.SchedulerEnvAllowlist = []string{"YAML_SIGNING_SECRET", "YAML_BEARER_TOKEN"}
+	cfg.Webhooks["bearer-hook"] = config.Webhook{Auth: config.WebhookAuth{Kind: "bearer", BearerTokenEnv: "YAML_BEARER_TOKEN"}}
+	creds := map[string]string{"signing": "YAML_SIGNING_SECRET", "bearer": "YAML_BEARER_TOKEN"}
+	wh := cfg.Webhooks["from-yaml"]
+	wh.UserCredentialsFromEnv = creds
+	cfg.Webhooks["from-yaml"] = wh
+	st := openScopeStore(t)
+	storeWebhook(t, st, store.WebhookDefRow{DefID: "wh_t", Name: "hook", TenantID: "acme"}, creds)
+	for _, path := range []string{"/v1/_webhooks/from-yaml", "/v1/_webhooks/acme/hook"} {
+		got, logs := deliverForCredentials(t, st, cfg, path)
+		if len(got) != 0 {
+			t.Errorf("%s: the run got %v, want no credential", path, slices.Collect(maps.Keys(got)))
+		}
+		if !strings.Contains(logs, "YAML_BEARER_TOKEN") || strings.Contains(logs, "yaml-bearer-value") {
+			t.Errorf("%s: the log must name the variable and never its value:\n%s", path, logs)
+		}
+	}
+	warns := strings.Join(UnresolvableStaticSecrets(cfg, BuildEnvAllowlist(cfg), mapGetenv(credEnvValues)), "\n")
+	if !strings.Contains(warns, `"signing" names YAML_SIGNING_SECRET`) {
+		t.Errorf("boot does not warn of the yaml webhook's credential:\n%s", warns)
+	}
+}
+
 // The WebhookDef tool tells the author at once: a create or fork naming a
 // variable the receiver would not hand over is refused and writes nothing. A
 // fork that only carries such a name over is accepted, so a stored definition
 // can still be changed or disabled.
 func TestWebhookDefTool_CredentialVariablesNeedTheOperatorsList(t *testing.T) {
 	cfg := credEnvConfig()
-	cfg.Env.WebhooksEnvAllowlist = append(cfg.Env.WebhooksEnvAllowlist, "LOOMCYCLE_SECRET_KEY")
+	cfg.Env.WebhooksEnvAllowlist = append(cfg.Env.WebhooksEnvAllowlist, "LOOMCYCLE_SECRET_KEY", "YAML_SIGNING_SECRET")
 	st := openScopeStore(t)
 	tool := &builtin.WebhookDef{Store: st, Cfg: cfg}
 	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "operator"})
@@ -177,9 +208,10 @@ func TestWebhookDefTool_CredentialVariablesNeedTheOperatorsList(t *testing.T) {
 	}
 	for _, tc := range []struct{ op, name, overlay, want string }{
 		{"create", "new", base + `,` + env("YAML_SERVICE_TOKEN"), "YAML_SERVICE_TOKEN is not in LOOMCYCLE_WEBHOOKS_ENV_ALLOWLIST"},
-		{"create", "new", base + `,` + env("YAML_SIGNING_SECRET"), "YAML_SIGNING_SECRET is not in LOOMCYCLE_WEBHOOKS_ENV_ALLOWLIST"},
+		{"create", "new", base + `,` + env("YAML_SIGNING_SECRET"), "YAML_SIGNING_SECRET verifies webhook deliveries"},
 		{"create", "new", base + `,` + env("LOOMCYCLE_SECRET_KEY"), "one of loomcycle's own secrets"},
 		{"fork", "ok", env("YAML_SERVICE_TOKEN"), "YAML_SERVICE_TOKEN is not in LOOMCYCLE_WEBHOOKS_ENV_ALLOWLIST"},
+		{"fork", "ok", env("YAML_SIGNING_SECRET"), "YAML_SIGNING_SECRET verifies webhook deliveries"},
 		{"fork", "ok", env("LOOMCYCLE_SECRET_KEY"), "one of loomcycle's own secrets"},
 	} {
 		if res := exec(tc.op, tc.name, tc.overlay); !res.IsError || !strings.Contains(res.Text, tc.want) {
@@ -193,11 +225,32 @@ func TestWebhookDefTool_CredentialVariablesNeedTheOperatorsList(t *testing.T) {
 	if res := exec("fork", "from-yaml", `"agent":"y"`); res.IsError {
 		t.Errorf("fork of the yaml webhook: %s", res.Text)
 	}
+	// The Web UI's form sends the parent's whole map back.
+	if res := exec("fork", "from-yaml", `"enabled":false,`+env("YAML_SERVICE_TOKEN")); res.IsError {
+		t.Errorf("fork repeating the parent's variable: %s", res.Text)
+	}
+	if res := exec("fork", "from-yaml", env("UNLISTED_TOKEN")); !res.IsError {
+		t.Error("a fork changing the key to another unlisted variable was accepted")
+	}
+	if res := exec("fork", "from-yaml", `"user_credentials_from_env":{"other":"YAML_SERVICE_TOKEN"}`); !res.IsError {
+		t.Error("a fork naming the parent's variable for a new key was accepted")
+	}
 
-	// A stored definition naming an own secret is forked by dropping the name.
+	// A stored definition naming a verification secret, or an own secret, is
+	// forked by dropping the name.
+	storeWebhook(t, st, store.WebhookDefRow{DefID: "wh_v", Name: "verifier"}, map[string]string{"svc": "YAML_SIGNING_SECRET"})
+	if res := exec("fork", "verifier", `"enabled":false`); !res.IsError {
+		t.Error("a fork that carries over a verification secret was accepted")
+	}
+	if res := exec("fork", "verifier", env("")); res.IsError {
+		t.Errorf("a fork that drops the verification secret: %s", res.Text)
+	}
 	storeWebhook(t, st, store.WebhookDefRow{DefID: "wh_old", Name: "old"}, map[string]string{"svc": "LOOMCYCLE_SECRET_KEY"})
 	if res := exec("fork", "old", `"enabled":false`); !res.IsError {
 		t.Error("a fork that carries over one of loomcycle's own secrets was accepted")
+	}
+	if res := exec("fork", "old", env("LOOMCYCLE_SECRET_KEY")); !res.IsError {
+		t.Error("a fork that repeats one of loomcycle's own secrets was accepted")
 	}
 	if res := exec("fork", "old", env("")); res.IsError {
 		t.Errorf("a fork that drops the name: %s", res.Text)

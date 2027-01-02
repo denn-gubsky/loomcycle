@@ -7,17 +7,40 @@ package config
 // they re-enable a def restored without its credentials. One implementation
 // per trigger keeps the tool and the fire path from drifting apart.
 
+// WebhookVerificationEnvs is the env-var names the yaml's webhooks verify their
+// deliveries with: each one's signing_secret_env and bearer_token_env, a
+// disabled webhook's too. Such a variable is never a run's credential, whatever
+// a list or the webhook itself says, so both credential lists below leave it
+// out. (auth.secret and previous_secret name stored credentials, not
+// variables.)
+func (c *Config) WebhookVerificationEnvs() map[string]bool {
+	names := make(map[string]bool)
+	if c == nil {
+		return names
+	}
+	for _, w := range c.Webhooks {
+		for _, name := range []string{w.Auth.SigningSecretEnv, w.Auth.BearerTokenEnv} {
+			if name != "" {
+				names[name] = true
+			}
+		}
+	}
+	return names
+}
+
 // SchedulerCredentialEnvAllowlist is the set of env-var names a scheduled run
 // may read through user_credentials_from_env: exactly
-// LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST. Empty by default, so a default install
-// resolves no env credential for a schedule at all.
+// LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST without WebhookVerificationEnvs. Empty by
+// default, so a default install resolves no env credential for a schedule at
+// all.
 func (c *Config) SchedulerCredentialEnvAllowlist() map[string]bool {
 	allow := make(map[string]bool)
 	if c == nil {
 		return allow
 	}
+	verifies := c.WebhookVerificationEnvs()
 	for _, name := range c.Env.SchedulerEnvAllowlist {
-		if name != "" {
+		if name != "" && !verifies[name] {
 			allow[name] = true
 		}
 	}
@@ -27,7 +50,8 @@ func (c *Config) SchedulerCredentialEnvAllowlist() map[string]bool {
 // WebhookCredentialEnvAllowlist is the set of env-var names the run of a
 // RUNTIME webhook definition may read through user_credentials_from_env: the
 // two operator lists, LOOMCYCLE_WEBHOOKS_ENV_ALLOWLIST and
-// LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST, and nothing else. A webhook declared in
+// LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST without WebhookVerificationEnvs, and
+// nothing else. A webhook declared in
 // the yaml may also use the names it declares itself; the receiver adds those
 // for that webhook alone.
 //
@@ -38,8 +62,9 @@ func (c *Config) WebhookCredentialEnvAllowlist() map[string]bool {
 	if c == nil {
 		return allow
 	}
+	verifies := c.WebhookVerificationEnvs()
 	for _, name := range c.Env.WebhooksEnvAllowlist {
-		if name != "" {
+		if name != "" && !verifies[name] {
 			allow[name] = true
 		}
 	}
@@ -49,7 +74,8 @@ func (c *Config) WebhookCredentialEnvAllowlist() map[string]bool {
 // WebhookEnvAllowlist is the env-var-NAME allowlist the webhook receiver
 // resolves VERIFICATION secrets through. It is the union of:
 //
-//   - the two operator lists (WebhookCredentialEnvAllowlist);
+//   - the two operator lists (WebhookCredentialEnvAllowlist; the names that
+//     leaves out come back from the webhooks below);
 //   - every env-var NAME declared by a STATIC (operator-authored) webhook in
 //     Webhooks: the HMAC signing secret, the bearer token, and every value
 //     in user_credentials_from_env.
