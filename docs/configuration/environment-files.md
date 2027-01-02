@@ -38,12 +38,12 @@ cp .env.insecure.example  .env.insecure   # then adjust paths/flags
   - **The server does not start, both kinds:** a stdio MCP server's `pass_env`; `change_subscriptions.<name>.secret_env` (not checked while the subscription is `disabled`); `document_sources.<name>.config.api_key_env`; a `forward-auth-hmac` gate's `secret_env`. Late: the last three can miss a late name. A subscription or document source is then refused at use; a forward-auth gate is not refused at all.
   - **The server does not start, built-in names:** a principal's `token_env`, an OIDC or OAuth gate's `client_secret_env`, an external gate's `hmac_secret_env` (it also refuses a variable named by a principal's `token_env` or a gate's `client_secret_env`), an app client's `secret_env` and `previous_secret_env`, and the alarm email's `password_env`.
   - **A definition is not saved, both kinds:** a webhook's `signing_secret_env` and `bearer_token_env`, and the `api_key_env` of a remote memory backend or document source. One that is already stored is refused at use, and so are a webhook and a remote memory backend in the yaml: the webhook answers 503, and the memory backend gets no key.
+  - **A definition is not saved, and no run gets the value, both kinds:** `user_credentials_from_env` of a schedule or webhook, whatever the operator's allowlists say. One that is already stored or in the yaml still starts its run, without that credential.
 
   Known not to be checked against these names (there may be others):
 
   - the `api_key_env` of a provider, the embedder, the reranker, the memory classifier and the unit generator: the value is sent to that model's host;
   - a provider's `auth.external_id_env`: the value is sent to AWS STS;
-  - `user_credentials_from_env` of a schedule or webhook: only an allowlist of names applies, and the names in a yaml webhook are allowed automatically. The value becomes a credential of the run;
   - an A2A server card's `sign_with_key_env`: only an allowlist of names applies. The value signs the card.
 
   **Upgrade note.** The two `LOOMCYCLE_WORKER_*` names joined the built-in names after v1.197.0: a config or definition that used one for something else, such as a webhook's verification secret, must move that secret to another variable. A yaml field that expanded one now keeps the text `${…}`: with `worker_endpoint.tls.key_file: ${LOOMCYCLE_WORKER_TLS_KEY}` the key file is not found, so write the path itself.
