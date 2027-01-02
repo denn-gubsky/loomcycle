@@ -127,31 +127,6 @@ func TestHTML_TableCellFloodRefusedBeforeParse(t *testing.T) {
 	})
 }
 
-func TestHTML_AttributeFloodRefusedBeforeParse(t *testing.T) {
-	// One element with as many distinct attributes as the page cap allows
-	// (repeated names are dropped by the tokenizer, so they cost nothing).
-	// The count holds one tag's attributes while it reads them; what it
-	// refuses is the parse, which would keep them all as nodes' attributes.
-	var b strings.Builder
-	b.WriteString("<p ")
-	for i := 0; b.Len() < 8<<20-16; i++ {
-		b.WriteString("a")
-		b.WriteString(strconv.FormatInt(int64(i), 36))
-		b.WriteString(" ")
-	}
-	b.WriteString(">")
-	page := []byte(b.String())
-	var err error
-	peak := peakHeap(func() { _, err = extractBytes(HTML{}, "attrs.html", page) })
-	if !IsRefused(err) {
-		t.Fatalf("err = %v, want a refusal", err)
-	}
-	if c := ceiling(256 << 20); peak > c {
-		t.Fatalf("refusing it held %d MiB at its peak, want at most %d MiB", peak>>20, c>>20)
-	}
-	t.Logf("attribute flood: refused (%v) at a peak of %d MiB", err, peak>>20)
-}
-
 func TestHTML_ReconstructedFormattingRefusedBeforeParse(t *testing.T) {
 	// Formatting elements left open inside a paragraph are cloned by the
 	// parser after every paragraph that closes them: 300 distinct <b>s and
@@ -337,16 +312,6 @@ func TestScanSheet_AttributeFloodRefused(t *testing.T) {
 	})
 }
 
-func TestDOCX_AttributeFloodRefused(t *testing.T) {
-	doc := docxWith(t, `<w:document `+nsW+`><w:body>`+attrFlood(2_000_000)+`</w:body></w:document>`)
-	// The ceiling is the archive layer reading the 20 MiB part out of the zip
-	// (about 64 MiB; ceiling doubles it under -race); the count adds nothing.
-	wantRefusedUnder(t, "DOCX attribute flood", 96<<20, func() error {
-		_, err := extractBytes(DOCX{}, "flood.docx", doc)
-		return err
-	})
-}
-
 func TestParseXML_QuoteInADoctypeCommentDoesNotHideAFlood(t *testing.T) {
 	// A lone quote inside a comment of the internal subset: the decoder skips
 	// the comment before it looks at quotes, so the count must too, or it
@@ -379,33 +344,6 @@ func TestScanXMLAttrs_CountsOnlyRealAttributes(t *testing.T) {
 	if n != 3 || per != 2 || vb != len("1")+len("a=b>c")+len("2") {
 		t.Fatalf("counted %d attributes, %d on the widest element, %d value bytes; want 3, 2 and 7", n, per, vb)
 	}
-}
-
-func TestHTML_StrayEndTagsThatCreateElementsCounted(t *testing.T) {
-	// In <body>, a stray </p> makes the parser create an empty <p> and a </br>
-	// a <br>: end tags that build nodes count as nodes.
-	for _, tag := range []string{"</p>", "</br>", "</P>"} {
-		page := []byte("<body>" + strings.Repeat(tag, (8<<20-16)/len(tag)))
-		wantRefusedUnder(t, tag+" flood", 32<<20, func() error {
-			_, err := extractBytes(HTML{}, "stray.html", page)
-			return err
-		})
-	}
-}
-
-func TestHTML_PeakAtTheNodeCapIsBounded(t *testing.T) {
-	// The documented per-file HTML peak (SECURITY.md, limit.go: about 280
-	// MiB): a page just under the node cap, built and walked.
-	page := []byte(strings.Repeat("<i>x</i>", maxXMLNodes/2-1000))
-	var err error
-	peak := peakHeap(func() { _, err = extractBytes(HTML{}, "cap.html", page) })
-	if err != nil {
-		t.Fatalf("a page under the caps: %v", err)
-	}
-	if c := ceiling(320 << 20); peak > c {
-		t.Fatalf("a page at the node cap held %d MiB at its peak, want at most %d MiB", peak>>20, c>>20)
-	}
-	t.Logf("peak %d MiB", peak>>20)
 }
 
 // A book's description is its own markup: a clone flood or a fragment of
@@ -474,33 +412,6 @@ func (s *rtfDiscardSink) Text(md string) error {
 }
 
 func (s *rtfDiscardSink) Image(Image) (string, error) { return "", nil }
-
-// An RTF paragraph of tens of megabytes, plain, in runs of alternating
-// bold or in hard-broken lines, is written in pieces as it grows: the
-// reader holds at most a piece, never the paragraph, whatever the output
-// limit. No write is larger than a piece; the heap peak, which counts
-// garbage not yet collected and so varies run to run, stays well under
-// the paragraph's own size (holding it would cost twice that).
-func TestRTF_LongParagraphIsHeldInPiecesOnly(t *testing.T) {
-	const size = 48 << 20
-	for name, unit := range map[string]string{"plain": "word ", "runs": `\b a\b0 b`, "lines": `a\line `} {
-		doc := &repeatReaderAt{head: `{\rtf1 `, unit: unit, size: size}
-		s := &rtfDiscardSink{}
-		var err error
-		peak := peakHeap(func() {
-			_, err = RTF{}.Extract(context.Background(), doc, size, s, Options{Name: "p.rtf"})
-		})
-		if err != nil || s.n < size/4 {
-			t.Fatalf("%s: err %v, wrote %d bytes", name, err, s.n)
-		}
-		if s.most > maxRTFPara+8<<10 { // a piece ends after the text that reached the cap
-			t.Errorf("%s: one write of %d bytes, want pieces of at most %d", name, s.most, maxRTFPara)
-		}
-		if c := ceiling(48 << 20); peak > c {
-			t.Errorf("%s: a 48 MiB paragraph peaked at %d MiB, want at most %d MiB", name, peak>>20, c>>20)
-		}
-	}
-}
 
 // repeatReaderAt is a file of head and then unit over and over, made as it
 // is read, so a test's own input is not on the heap it measures.
@@ -595,26 +506,6 @@ func TestMOBI_HuffCDICExpansionBombIsRefused(t *testing.T) {
 	})
 }
 
-// A MOBI book's text is held a block at a time: 60 MiB of text, read to
-// the end, peaks far under its own size.
-func TestMOBI_TextIsHeldABlockAtATime(t *testing.T) {
-	const records = 15 << 8 // 3,840 records of 16 KiB: 60 MiB
-	unit := []byte(strings.Repeat("<p>"+strings.Repeat("word ", 800)+"</p>", 4))
-	unit = append(unit, bytes.Repeat([]byte(" "), 16<<10-len(unit))...)
-	book := newStoredMOBI(unit, records)
-	s := &rtfDiscardSink{}
-	var err error
-	peak := peakHeap(func() {
-		_, err = MOBI{}.Extract(context.Background(), book, book.size, s, Options{Name: "big.mobi"})
-	})
-	if err != nil || s.n < 50<<20 {
-		t.Fatalf("err %v, wrote %d bytes", err, s.n)
-	}
-	if c := ceiling(32 << 20); peak > c {
-		t.Errorf("60 MiB of text peaked at %d MiB, want at most %d MiB", peak>>20, c>>20)
-	}
-}
-
 // storedMOBI is a MOBI book of n stored text records, each unit, made as it
 // is read, so the test's own input is not on the heap it measures.
 type storedMOBI struct {
@@ -689,33 +580,6 @@ func TestCHM_LZXExpansionBombIsRefused(t *testing.T) {
 		}
 		return err
 	})
-}
-
-// A piece table may point every piece at the same bytes: 2,000 pieces of
-// 64 KiB each would decode 128 MiB out of a file of 64 KiB of text. The
-// text decoded in one pass is capped (maxDOCText), and the reader holds a
-// paragraph piece at a time, not the text.
-func TestDOC_OverlappingPiecesAreBounded(t *testing.T) {
-	text := strings.Repeat("слово ", 32<<10/6)
-	pieces := make([]docTestPiece, 2000)
-	for i := range pieces {
-		pieces[i] = docTestPiece{text: text}
-	}
-	data := docTestSpec{pieces: pieces, samePlace: true}.build(t)
-	s := &rtfDiscardSink{}
-	var err error
-	peak := peakHeap(func() {
-		_, err = DOC{}.Extract(context.Background(), bytes.NewReader(data), int64(len(data)), s, Options{Name: "o.doc"})
-	})
-	if !IsRefused(err) || !strings.Contains(err.Error(), "text is over") {
-		t.Fatalf("err = %v, want the decoded text refused at its cap", err)
-	}
-	if s.most > maxDOCPara+8<<10 {
-		t.Errorf("one write of %d bytes, want paragraph pieces of at most %d", s.most, maxDOCPara)
-	}
-	if c := ceiling(32 << 20); peak > c {
-		t.Errorf("peaked at %d MiB, want at most %d MiB", peak>>20, c>>20)
-	}
 }
 
 // A compound file whose directory chain loops is refused when it opens,

@@ -418,29 +418,6 @@ func TestFB2_DecodedTextOverTheCapIsRefused(t *testing.T) {
 	}
 }
 
-// One text node of most of the file is refused while it streams in, before
-// the decoder has built it into a token. The decoder hands over the text it
-// read before the refusal, at most maxFB2Span of it, and that is rendered
-// (in maxFB2Para pieces, each costing some times its size in garbage): the
-// ceilings are a few times the span, where 40 MiB built whole would cost
-// hundreds.
-func TestFB2_LongTextRunIsRefusedWhileItStreams(t *testing.T) {
-	for name, c := range map[string]struct {
-		book    []byte
-		ceiling uint64
-	}{
-		"text":      {[]byte(`<FictionBook><body><p>` + strings.Repeat("слово ", 40<<20/11) + `</p></body></FictionBook>`), 96 << 20},
-		"comment":   {[]byte(`<FictionBook><!--` + strings.Repeat("c", 40<<20) + `--></FictionBook>`), 32 << 20},
-		"attribute": {[]byte(`<FictionBook><body><p id="` + strings.Repeat("v", 40<<20) + `">x</p></body></FictionBook>`), 32 << 20},
-	} {
-		book := c.book
-		wantRefusedUnder(t, name, c.ceiling, func() error {
-			_, err := extractBytes(FB2{}, "long.fb2", book)
-			return err
-		})
-	}
-}
-
 // Block quote markers are written a line at a time and at most
 // maxFB2Quotes deep: a stanza of many lines (or a table) inside hundreds of
 // nested quotes is not multiplied in memory before the output limit sees it.

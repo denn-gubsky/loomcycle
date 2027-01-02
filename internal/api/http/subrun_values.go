@@ -425,12 +425,13 @@ func (s *Server) registerSubRunCancel(subAgentID, subRunID, subSessionID string,
 	return release
 }
 
-// publishSubRunStart publishes the child's running state and returns the
-// meta its run-state events carry.
-func (s *Server) publishSubRunStart(ctx context.Context, subRunID, subAgentID, name string, parentIdentity tools.RunIdentityValue, subRunSpan trace.Span, subIdentity store.RunIdentity) runStateMeta {
+// subRunStateMeta returns the meta the child's run-state events carry. It
+// publishes nothing: each caller of prepareSubRunValues publishes the child as
+// running once whatever addresses it by run id is registered.
+func subRunStateMeta(ctx context.Context, subRunID, subAgentID, name string, parentIdentity tools.RunIdentityValue, subRunSpan trace.Span, subIdentity store.RunIdentity) runStateMeta {
 	// v0.9.x: sub-agent meta for runstate.Bus. ParentAgentID lets
 	// SSE subscribers see the lineage edge.
-	subMeta := runStateMeta{
+	return runStateMeta{
 		RunID:         subRunID,
 		AgentID:       subAgentID,
 		Agent:         name,
@@ -444,8 +445,6 @@ func (s *Server) publishSubRunStart(ctx context.Context, subRunID, subAgentID, n
 		// run-state events so a board client can pin it to its card.
 		ParentContext: subIdentity.ParentContext,
 	}
-	s.publishRunState(subMeta, "running", "", "")
-	return subMeta
 }
 
 // subRunPrompt is what buildSubRunPrompt settles: the child's definition with

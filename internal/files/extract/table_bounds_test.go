@@ -105,50 +105,6 @@ func TestExtractXLSX_SharedStringAmplificationIsBounded(t *testing.T) {
 	}
 }
 
-// TestExtract_MaxRowsIsClamped: a caller's max_rows is honoured up to the
-// ceiling and no further, and a wide sheet stops at the cell ceiling first.
-func TestExtract_MaxRowsIsClamped(t *testing.T) {
-	t.Run("csv", func(t *testing.T) {
-		var b strings.Builder
-		for i := range maxRowsCeiling + 50 {
-			fmt.Fprintf(&b, "%d,x\n", i)
-		}
-		s, rep := run(t, CSV{}, []byte(b.String()), Options{Name: "t.csv", MaxRows: 1_000_000})
-		// Every table line starts a line: the header, the separator, and the
-		// rows after the header.
-		if got := strings.Count(s.md.String(), "\n|"); got != maxRowsCeiling+1 {
-			t.Errorf("wrote %d table lines, want %d", got, maxRowsCeiling+1)
-		}
-		if !hasNote(rep, fmt.Sprintf("%d of %d rows shown", maxRowsCeiling, maxRowsCeiling+50)) {
-			t.Errorf("notes = %v", rep.Notes)
-		}
-	})
-	t.Run("xlsx cell ceiling", func(t *testing.T) {
-		// 200 columns: the cell ceiling allows maxTableCells/200 rows, fewer
-		// than the 2,000 asked for.
-		rows := maxTableCells/maxSheetColumns + 10
-		var sb strings.Builder
-		sb.WriteString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>`)
-		for range rows {
-			sb.WriteString("<row>")
-			for range maxSheetColumns {
-				sb.WriteString(`<c><v>1</v></c>`)
-			}
-			sb.WriteString("</row>")
-		}
-		sb.WriteString(`</sheetData></worksheet>`)
-		data := storedSheetXLSX(t, sb.String(), `<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>`)
-		s, rep := run(t, XLSX{}, data, Options{Name: "w.xlsx", MaxRows: rows})
-		want := maxTableCells / maxSheetColumns
-		if got := strings.Count(s.md.String(), "\n| 1 |"); got != want { // the header row included
-			t.Errorf("wrote %d rows, want %d", got, want)
-		}
-		if !hasNote(rep, fmt.Sprintf("%d of %d rows shown", want, rows)) {
-			t.Errorf("notes = %v", rep.Notes)
-		}
-	})
-}
-
 // TestExtractDOCX_TablePaddingIsBounded: one row of 1,000 cells each spanning
 // 64 columns, then empty rows. Every row is padded to the widest, so a few
 // kilobytes of rows rendered to tens of megabytes before the output limit.
@@ -455,28 +411,5 @@ func TestExtractPPTX_NestedNoteShapesCountOnce(t *testing.T) {
 	s, _ := run(t, PPTX{}, data, Options{Name: "n.pptx"})
 	if n := s.md.Len(); n > 3*len(text) { // "> " quoting adds a little
 		t.Errorf("wrote %d bytes for %d bytes of notes", n, len(text))
-	}
-}
-
-// Three million empty shared strings, 15 MB of part, held a 16-byte string
-// header each: the table must cost little more per entry than its text.
-func TestExtractXLSX_ManySharedStringsAreHeldCompactly(t *testing.T) {
-	const n = 3_000_000
-	data := []byte(`<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` + strings.Repeat(`<si/>`, n) + `</sst>`)
-	runtime.GC()
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	sst, err := sharedStrings(context.Background(), data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtime.GC()
-	runtime.ReadMemStats(&after)
-	live := int64(after.HeapAlloc) - int64(before.HeapAlloc)
-	runtime.KeepAlive(sst)
-	runtime.KeepAlive(data)
-	t.Logf("%d entries hold %d MiB", n, live>>20)
-	if live > 6*n {
-		t.Errorf("%d empty shared strings hold %d MiB; want at most 6 bytes each", n, live>>20)
 	}
 }

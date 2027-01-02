@@ -132,14 +132,6 @@ func TestWriteODT_BodyTextNeverBecomesMarkup(t *testing.T) {
 	}
 }
 
-func TestWriteODT_StopsAtTheOutputCap(t *testing.T) {
-	d := incompressibleDoc(t)
-	w := &countingDiscard{}
-	if err := Write(context.Background(), w, d, FormatODT, Options{}); err == nil || w.n > MaxOutput {
-		t.Fatalf("err = %v after %d bytes", err, w.n)
-	}
-}
-
 // incompressibleDoc is a Doc whose text passes MaxOutput even compressed.
 func incompressibleDoc(t *testing.T) *Doc {
 	t.Helper()

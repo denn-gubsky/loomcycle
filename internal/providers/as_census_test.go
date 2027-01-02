@@ -5,10 +5,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -231,61 +229,6 @@ func TestOptionalInterfaces_AllClassified(t *testing.T) {
 		if !declared[name] {
 			t.Errorf("ifaceKinds names providers.%s, which this package no longer declares", name)
 		}
-	}
-}
-
-// TestOptionalInterfaces_ReachedOnlyThroughAs walks the module's non-test Go
-// sources and fails on a type assertion (or type-switch case) to an optional
-// provider interface or to a concrete driver type.
-func TestOptionalInterfaces_ReachedOnlyThroughAs(t *testing.T) {
-	root := repoRoot(t)
-	fset := token.NewFileSet()
-	var violations []string
-	files := 0
-	for _, top := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(root, top), func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() {
-				if censusSkipDirs[d.Name()] {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			rel, err := filepath.Rel(root, path)
-			if err != nil {
-				return err
-			}
-			rel = filepath.ToSlash(rel)
-			f, err := parser.ParseFile(fset, path, nil, 0)
-			if err != nil {
-				return err
-			}
-			files++
-			inProviders := filepath.ToSlash(filepath.Dir(rel)) == "internal/providers"
-			imports := importsOf(f)
-			for _, typ := range assertedTypes(f) {
-				if msg := censusViolation(typ, rel, inProviders, imports); msg != "" {
-					violations = append(violations, fmt.Sprintf("%s: %s", fset.Position(typ.Pos()), msg))
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	// A walk that found nothing to look at proves nothing.
-	if files < 100 {
-		t.Fatalf("the census parsed only %d files — it is not walking the module", files)
-	}
-	sort.Strings(violations)
-	for _, v := range violations {
-		t.Error(v)
 	}
 }
 

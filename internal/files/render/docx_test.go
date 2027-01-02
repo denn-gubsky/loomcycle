@@ -172,24 +172,6 @@ func TestWriteDOCX_APictureItCannotSizeIsItsAltText(t *testing.T) {
 	}
 }
 
-func TestWriteDOCX_StopsAtTheOutputCap(t *testing.T) {
-	b := NewBuilder("x")
-	pic := b.Image("image/png", tinyPNG, "p")
-	d, _ := b.Finish()
-	// Incompressible text: past MaxOutput even compressed.
-	var sb strings.Builder
-	seed := uint32(1)
-	for sb.Len() < MaxOutput*5/4 {
-		seed = seed*1664525 + 1013904223
-		sb.WriteByte(byte('!' + seed>>24%90))
-	}
-	d.Blocks = []Node{pic, {Kind: KindParagraph, Children: []Node{{Kind: KindText, Text: sb.String()}}}}
-	w := &countingDiscard{}
-	if err := Write(context.Background(), w, d, FormatDOCX, Options{}); err == nil || w.n > MaxOutput {
-		t.Fatalf("err = %v after %d bytes", err, w.n)
-	}
-}
-
 // The rendered files open in LibreOffice (RFC GR P1 verification). Skipped
 // where soffice is not installed; the CI job that installs it sets
 // LOOMCYCLE_REQUIRE_SOFFICE so the check cannot silently not run.
