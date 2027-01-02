@@ -10,6 +10,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem/sqlmemtest"
 	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -21,7 +22,7 @@ func TestDropEmptyProfiles_ListsByDefaultAndDropsOnApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
+	mgr, err := sqlmemtest.New(sqlmem.Config{Root: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}

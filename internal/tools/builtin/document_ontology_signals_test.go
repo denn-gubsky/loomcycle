@@ -16,6 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem/sqlmemtest"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -509,13 +510,13 @@ func TestOntologySignals_WritesNothingAndProvisionsNothing(t *testing.T) {
 	t.Run("sqlite", func(t *testing.T) {
 		root := t.TempDir()
 		d, ctx, _ := documentFixture(t)
-		mgr, err := sqlmem.New(sqlmem.Config{Root: root, NoFlush: true})
+		mgr, err := sqlmemtest.New(sqlmem.Config{Root: root})
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = mgr.Close() })
 		d.SqlMem = mgr
-		fresh, err := sqlmem.New(sqlmem.Config{Root: root, NoFlush: true, ScopeTTLMS: 3600_000})
+		fresh, err := sqlmemtest.New(sqlmem.Config{Root: root, ScopeTTLMS: 3600_000})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem/sqlmemtest"
 	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -61,7 +62,7 @@ func TestRestore_EveryCallSiteBringsDocumentsBackAtTheirPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = src.Close() })
-	srcMem, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
+	srcMem, err := sqlmemtest.New(sqlmem.Config{Root: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +97,7 @@ func TestRestore_EveryCallSiteBringsDocumentsBackAtTheirPaths(t *testing.T) {
 	for _, via := range []string{"connector", "http"} {
 		t.Run(via, func(t *testing.T) {
 			srv, _ := makeServer(t, completingProvider(), makeBaseConfig())
-			mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
+			mgr, err := sqlmemtest.New(sqlmem.Config{Root: t.TempDir()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -173,7 +174,7 @@ func TestRestore_DocumentKeepsEveryNameItHad(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = src.Close() })
-	srcMem, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
+	srcMem, err := sqlmemtest.New(sqlmem.Config{Root: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +190,7 @@ func TestRestore_DocumentKeepsEveryNameItHad(t *testing.T) {
 	}
 
 	srv, _ := makeServer(t, completingProvider(), makeBaseConfig())
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
+	mgr, err := sqlmemtest.New(sqlmem.Config{Root: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem/sqlmemtest"
 )
 
 // sqlmem_test.go — RFC AA Phase 3e: end-to-end snapshot integration for the SQL
@@ -16,7 +17,7 @@ import (
 
 func newSqlMemManager(t *testing.T) *sqlmem.Manager {
 	t.Helper()
-	m, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
+	m, err := sqlmemtest.New(sqlmem.Config{Root: t.TempDir()})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}
