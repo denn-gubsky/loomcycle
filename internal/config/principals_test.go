@@ -323,8 +323,8 @@ document_sources:
 				if got := cfg.MCPServers["peer"].Headers["Authorization"]; got != "Bearer ${"+env+"}" {
 					t.Errorf("load #%d expanded the gate's secret into an MCP header", i)
 				}
-				for _, setting := range []string{"change_subscriptions.feed", "document_sources.wiki"} {
-					if !warned(cfg, setting, env) {
+				for _, setting := range []string{"change_subscriptions.feed: secret_env", "document_sources.wiki: config.api_key_env"} {
+					if !warned(cfg, setting, "forward-auth-hmac") {
 						t.Errorf("load #%d: no warning for %s in %q", i, setting, cfg.Warnings)
 					}
 				}
