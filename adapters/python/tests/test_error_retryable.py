@@ -91,6 +91,16 @@ _SERVED = {
         "0774696d656f757412096c6f6f6d6379636c651a140a0c69735f726574727961626c651204"
         "747275651a150a0863617465676f727912097472616e7369656e74"
     ),
+    # FailedPrecondition, ErrorInfo{reason: run_queued, category: transient,
+    # is_retryable: true} (internal/api/grpc runQueuedStatus).
+    "run_queued": (
+        "080912547468652072756e20686173206e6f742073746172746564207965743a2069742069"
+        "7320717565756564206f72207374617274696e673b2074727920616761696e206f6e636520"
+        "69742068617320737461727465641a700a28747970652e676f6f676c65617069732e636f6d"
+        "2f676f6f676c652e7270632e4572726f72496e666f12440a0a72756e5f7175657565641209"
+        "6c6f6f6d6379636c651a140a0c69735f726574727961626c651204747275651a150a086361"
+        "7465676f727912097472616e7369656e74"
+    ),
     # ResourceExhausted, ErrorInfo{reason: configured_run_cap} and no metadata
     # or RetryInfo (internal/api/grpc configuredErrToStatus, CreateConfiguredRun
     # over the per-user cap of 2).
@@ -213,6 +223,19 @@ def test_a_snapshot_over_its_cap_is_not_retryable():
     e = _raised(_rpc_error(grpc.StatusCode.RESOURCE_EXHAUSTED, "snapshot exceeds max bytes"))
     assert isinstance(e, SnapshotTooLargeError)
     assert e.retryable is False
+
+
+def test_steering_a_run_that_has_not_started_is_retryable():
+    e = _raised(
+        _rpc_error(
+            grpc.StatusCode.FAILED_PRECONDITION,
+            "the run has not started yet: it is queued or starting; try again once it has started",
+            _SERVED["run_queued"],
+        )
+    )
+    assert type(e) is LoomcycleError
+    assert e.reason == "run_queued"
+    assert e.retryable is True
 
 
 def test_a_paused_runtime_is_retryable():

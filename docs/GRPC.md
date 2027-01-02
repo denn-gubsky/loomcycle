@@ -91,7 +91,7 @@ adapter can be trivially ported between the two.
 | `PeekTeamChannel(PeekTeamChannelRequest) → PeekTeamChannelResponse` | `GET /v1/_teamdef/{team}/channels/{name}/peek` | unary | Messages on one of a team's own channels, addressed by team and local name; advances no cursor. Held messages are not listed. A user-scoped channel is read at the caller's own user; `user_id` reads another's only for a caller who may read any user's channel. A name the team does not declare → `NOT_FOUND`; a user-scoped channel with no user to read → `INVALID_ARGUMENT`. `PeekChannel` keeps refusing the stored name. |
 | `ReleaseTeamChannel(ReleaseTeamChannelRequest) → ReleaseTeamChannelResponse` | `POST /v1/_teamdef/{team}/channels/{name}/release` | unary | Delivers the oldest held messages on one of a team's own channels to the team's readers. `count` defaults to 1 (at most 1000; out of range → `InvalidArgument`). Answers `released` (message ids), `released_count` and `still_held`; with nothing held it releases nothing. Addressed and confined as `PeekTeamChannel`, `user_id` included. |
 | `DeleteRunTree(DeleteRunTreeRequest) → DeleteRunTreeResult` | `DELETE /v1/runs/{run_id}/tree` · `DELETE /v1/sessions/{session_id}?cascade=children` | unary | Delete a run and every descendant run (`run_id`), or every run of a session with their descendants (`session_id`); exactly one. The usage ledger is kept. Needs `runs:delete` and read access to the root. An unknown, already deleted or unreadable root returns zero counts, not an error. A tree with a live or paused run → `FAILED_PRECONDITION`, nothing deleted. Returns `{deleted_runs, counts, kept, not_reached}`. |
-| `CompactRun(CompactRunRequest) → CompactRunResult` | `POST /v1/runs/{run_id}/compact` | unary | **v0.33.0.** Summarize a run's context (keyed on `run_id`). A live run must be PARKED — mid-turn → `FAILED_PRECONDITION`. Returns `{compacted, before_tokens, after_tokens, applied}` (`applied` ∈ `live`/`marker`/`noop`). |
+| `CompactRun(CompactRunRequest) → CompactRunResult` | `POST /v1/runs/{run_id}/compact` | unary | **v0.33.0.** Summarize a run's context (keyed on `run_id`). A live run must be PARKED — mid-turn, or not started yet (reason `run_queued`) → `FAILED_PRECONDITION`. Returns `{compacted, before_tokens, after_tokens, applied}` (`applied` ∈ `live`/`marker`/`noop`). |
 | `GetAgent(GetAgentRequest) → Agent` | `GET /v1/agents/{agent_id}` | unary | Read one agent's status + usage. |
 | `GetRun(GetRunRequest) → Agent` | `GET /v1/runs/{run_id}` | unary | `GetAgent` addressed by the run itself. An agent id can name many runs (every walk of a team is filed under `team:<name>`, which `GetAgent` cannot address) and `GetAgent` answers the latest; a run id names one. Same tenant / isolated-member `NOT_FOUND` fold as `GetAgent`. |
 | `CancelAgent(CancelAgentRequest) → CancelAgentResponse` | `POST /v1/agents/{agent_id}/cancel` | unary | Cascades to children via `parent_agent_id`. |
@@ -256,6 +256,11 @@ any value other than `wait`, `reject` or empty is `INVALID_ARGUMENT`.
 A sub-agent that waits for a sub-run slot reports `queued` with reason
 `sub_run_cap` on its own stream, with no position; its status stays
 `running`.
+Until a queued run has started, `RunInput`, `RetuneRun`, `CancelTurn` and
+`CompactRun` on it answer `FAILED_PRECONDITION` with `ErrorInfo.reason`
+`run_queued` and `is_retryable` `true` (HTTP: 409, code `run_queued`). Nothing
+was applied; make the same call again after the first frame that follows
+`admitted`. `CancelAgent` ends the run while it waits.
 `GetAgent` / `GetRun` report a queued run's current `queue_position` and
 `queue_reason`.
 
@@ -355,7 +360,7 @@ direct `codes.NotFound` emissions in `GetAgent` / `CancelAgent` /
 | gRPC code | Runner sentinel / HTTP status | Meaning |
 |---|---|---|
 | `INVALID_ARGUMENT` | `ErrUnknownAgent`, `ErrInvalidArgument`, `ErrUnknownProvider` / HTTP 400 | Bad request shape, unknown agent name, missing/invalid field. |
-| `FAILED_PRECONDITION` | `ErrSessionRequired`, `ErrSessionBusy` / HTTP 409 / 412 | Operator-state mismatch. Session-busy = another request in flight on the same `session_id`. |
+| `FAILED_PRECONDITION` | `ErrSessionRequired`, `ErrSessionBusy`, `ErrRunQueued` / HTTP 409 / 412 | Operator-state mismatch. Session-busy = another request in flight on the same `session_id`. Run-queued = the run addressed by `run_id` has not started yet. |
 | `NOT_FOUND` | `ErrSessionNotFound` (Continue/GetTranscript), or unknown `agent_id` (GetAgent/CancelAgent) / `run_id` (GetRun) / `walk_id` (ListWalkRuns, ListWalkSteps) / HTTP 404 | Discriminate via message text — "session not found" vs. "no run found for agent_id" / "no run found for run_id" / "no walk found for walk_id". |
 | `ALREADY_EXISTS` | `ErrAgentIDInUse` / HTTP 409 | Caller-supplied `agent_id` is already mapped to a live run. |
 | `RESOURCE_EXHAUSTED` | `ErrBackpressure` / HTTP 429 | Concurrency semaphore rejected the run; retry with backoff. |

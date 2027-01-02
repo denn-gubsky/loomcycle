@@ -69,12 +69,15 @@ export class LoomcycleError extends Error {
  *    be read, so a run was refused instead of using another model.
  *  - `volume_unavailable` (503): a volume the agent binds could not be read, so
  *    the run was refused instead of using another one.
+ *  - `run_queued` (409): a message, retune, turn cancel or compaction sent to
+ *    a run that has not started yet. Nothing was applied.
  *  - `call_failed` (502): a decision-model call did not complete.
  *  - `timeout` (504): a decision-model call did not answer in time. */
 const TRANSIENT_CODES: ReadonlySet<string> = new Set([
   "runtime_paused",
   "model_config_unavailable",
   "volume_unavailable",
+  "run_queued",
   "call_failed",
   "timeout",
 ]);

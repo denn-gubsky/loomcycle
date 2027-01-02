@@ -560,6 +560,9 @@ type Server struct {
 	// continuation can tell a session busy with a run being cancelled from
 	// one busy with a live turn (takeSession).
 	sessionRuns sessionRunSet
+	// startingRuns: the runs (run id → session id) whose callers have the id
+	// while the run cannot be steered yet (run_queued.go).
+	startingRuns sync.Map
 	// resumeRetries holds the runs a refused resume is being tried again for
 	// (retryResume), so each has one retry at a time.
 	resumeRetries sync.Map
@@ -9042,7 +9045,8 @@ type runInputRequest struct {
 // "steering" instruction into an in-flight run (PR 2 / interactive terminal).
 // The text is appended to the running conversation as a user turn at the top
 // of the loop's next iteration. 404 if no run is live for run_id (start a new
-// turn via POST /v1/sessions/{id}/messages instead); 429 if the run's input
+// turn via POST /v1/sessions/{id}/messages instead); 409 run_queued if the run
+// has not started yet (send it again once it has); 429 if the run's input
 // buffer is full; 422 on empty text. Cross-tenant steers get an opaque 404.
 func (s *Server) handleRunInput(w http.ResponseWriter, r *http.Request) {
 	if s.steerReg == nil {
@@ -9080,6 +9084,10 @@ func (s *Server) handleRunInput(w http.ResponseWriter, r *http.Request) {
 	// may not steer produces the same 404 it always did, before any retune.
 	if !req.Overrides.isZero() {
 		run, rerr := s.runForSteer(r.Context(), runID)
+		if errors.Is(rerr, connector.ErrRunQueued) {
+			writeRunQueued(w)
+			return
+		}
 		if rerr != nil {
 			http.Error(w, "no in-flight run for that run_id", http.StatusNotFound)
 			return
@@ -9121,6 +9129,9 @@ func (s *Server) handleRunInput(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "1")
 		http.Error(w, "run input queue full; retry shortly", http.StatusTooManyRequests)
 		return
+	case errors.Is(err, connector.ErrRunQueued):
+		writeRunQueued(w)
+		return
 	case errors.Is(err, connector.ErrRunNotInFlight):
 		// Also the answer to a message that just missed a run ending (an
 		// interactive run's idle timeout closes its queue first): the run is
@@ -9147,7 +9158,7 @@ type cancelTurnRequest struct {
 // calls it started) and park it at awaiting_input, session + transcript intact.
 // This is NOT whole-run cancel (POST /v1/agents/{id}/cancel), which terminates
 // the run. 409 when the run isn't mid-turn (already parked / terminal) or isn't
-// interactive; a cross-tenant / unknown run folds into an opaque 404 — run_ids
+// interactive, or hasn't started (run_queued); a cross-tenant / unknown run folds into an opaque 404 — run_ids
 // are not secrets (returned to callers + shown in the UI), so the gate must not
 // become an existence oracle. Idempotent: a second call once the run has parked
 // → 409 not_mid_turn.
@@ -9192,6 +9203,9 @@ func (s *Server) handleCancelTurn(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(refusal.Body))
 		return
+	case errors.Is(err, connector.ErrRunQueued):
+		writeRunQueued(w)
+		return
 	case errors.Is(err, connector.ErrTurnNotInteractive):
 		writeJSONError(w, http.StatusConflict, "not_interactive", "turn-cancel applies only to interactive runs; use POST /v1/agents/{id}/cancel to stop this run")
 		return
@@ -9226,7 +9240,10 @@ type compactErr struct {
 	code       string // non-empty → writeJSONError(status, code, msg); else plain http.Error
 	msg        string
 	retryAfter int // seconds; >0 → set Retry-After (queue-full back-pressure)
+	cause      error
 }
+
+func (e *compactErr) Unwrap() error { return e.cause }
 
 func (e *compactErr) Error() string { return e.msg }
 
@@ -9363,6 +9380,13 @@ func (s *Server) compactRunWithSource(ctx context.Context, runID, source string)
 			msg: "the run is configured but not started; there is nothing to compact yet"}
 	}
 	terminal := isTerminalRunStatus(run.Status)
+	// A queued run, or one still being set up: its history is read as it
+	// starts, so a compaction now would bill a summary the run may not see.
+	// The cause tells gRPC and MCP which refusal this is.
+	if _, starting := s.startingRuns.Load(runID); !terminal && (starting || queuedForSteer(run)) {
+		return connector.CompactResult{}, &compactErr{status: http.StatusConflict, code: connector.RunQueuedCode,
+			msg: connector.ErrRunQueued.Error(), cause: connector.ErrRunQueued}
+	}
 	live := s.steerReg != nil && func() bool { _, ok := s.steerReg.Get(runID); return ok }()
 	// A child the Agent tool started takes a verdict and nothing else while it
 	// runs. Its queue refuses the compact push below, and that refusal reads as

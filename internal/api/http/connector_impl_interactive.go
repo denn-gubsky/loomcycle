@@ -98,7 +98,11 @@ func (s *Server) steerRun(ctx context.Context, runID string, m steer.Message) (b
 	// opaque ErrRunNotInFlight — run_ids are not secret, so the gate must not
 	// become an existence oracle. Mirrors handleRunInput's gate exactly. A run
 	// this replica does not have is gated as retune gates it: live on the
-	// replica that owns it, where the push below routes.
+	// replica that owns it, where the push below routes. A run of the caller's
+	// that has not started is ErrRunQueued from either.
+	if err := s.startingRunErr(ctx, runID); err != nil {
+		return false, err
+	}
 	if entry, ok := s.steerReg.Get(runID); ok {
 		if !s.liveRunOwnershipOK(ctx, entry) {
 			return false, connector.ErrRunNotInFlight
@@ -106,7 +110,7 @@ func (s *Server) steerRun(ctx context.Context, runID string, m steer.Message) (b
 	} else if s.store == nil {
 		return false, connector.ErrRunNotInFlight
 	} else if _, err := s.remoteRunForSteer(ctx, runID); err != nil {
-		return false, connector.ErrRunNotInFlight
+		return false, err
 	}
 	// Every message is a run start, as a continuation is, and is counted the
 	// same way: otherwise a token with a rate drives one interactive run as
@@ -237,6 +241,9 @@ func (s *Server) CancelTurn(ctx context.Context, runID, reason string) (bool, bo
 		return false, false, connector.ErrTurnCancelUnavailable
 	}
 	reason = strings.TrimSpace(reason)
+	if err := s.startingRunErr(ctx, runID); err != nil {
+		return false, false, err
+	}
 	// Local fast path: the run is live on THIS replica. Gate ownership as
 	// SteerRun does, then fire the local armed token.
 	if entry, ok := s.steerReg.Get(runID); ok {
@@ -276,6 +283,9 @@ func (s *Server) CancelTurn(ctx context.Context, runID, reason string) (bool, bo
 	run, err := s.tenantStore(ctx).GetRun(ctx, runID)
 	if err != nil || !runOwnershipOK(ctx, run) || !s.allowlistReachesRun(ctx, runID) {
 		return false, false, connector.ErrRunNotInFlight
+	}
+	if queuedForSteer(run) {
+		return false, false, connector.ErrRunQueued // no turn anywhere to route to
 	}
 	// A walk live on another replica: asked here, before the cancel is routed
 	// to its owner, which stops it without asking (stopLocalWalk).
@@ -463,7 +473,7 @@ func (s *Server) RetuneRun(ctx context.Context, runID string, ov connector.RunOv
 	run, err := s.runForSteer(ctx, runID)
 	if err != nil {
 		// Unknown and cross-tenant collapse to the same answer on purpose.
-		return connector.ErrRunNotInFlight
+		return err
 	}
 	wire := runOverridesWire{
 		Model: ov.Model, Provider: ov.Provider, Tier: ov.Tier, Effort: ov.Effort,

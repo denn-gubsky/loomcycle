@@ -494,6 +494,7 @@ func (a *runAdmission) openSteering() {
 	a.emit = s.makeRecordingEmit(a.runParent, a.runID, a.rid, a.sessionID, a.meta, fwd)
 	// PR 2: operator steering queue for this run (in-flight input injection).
 	a.steerQ, a.onSteer, a.closeSteer, a.deregSteer = s.makeSteer(a.runParent, a.runID, a.agentID, a.sessionID, a.effectiveUserID, a.emit)
+	s.clearStarting(a.runID) // after the run is registered: startingRunErr
 	a.closeSteer = s.sessionRuns.finishingWhenClosed(a.sessionID, a.runID, a.closeSteer)
 	a.deferToEnd(func() {
 		if !a.handOff {

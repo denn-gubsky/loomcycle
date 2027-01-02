@@ -25,7 +25,8 @@ import (
 // Mirrors POST /v1/runs/{run_id}/input. The `source` is server-stamped (gRPC
 // has no cookie → the API class), never trusted from the wire. Error mapping
 // mirrors the HTTP codes: NotFound (no in-flight run / cross-tenant),
-// ResourceExhausted (queue full — HTTP 429), Unavailable (steering off).
+// FailedPrecondition with reason run_queued (the run has not started — HTTP
+// 409), ResourceExhausted (queue full — HTTP 429), Unavailable (steering off).
 func (s *Server) RunInput(ctx context.Context, req *loomcyclepb.RunInputRequest) (*loomcyclepb.RunInputResponse, error) {
 	if s.connector == nil {
 		return nil, status.Error(codes.Unavailable, "connector not wired")
@@ -77,6 +78,8 @@ func (s *Server) RunInput(ctx context.Context, req *loomcyclepb.RunInputRequest)
 	case errors.Is(err, runner.ErrRateLimited):
 		// A message that starts a parked run's next turn is a run start.
 		return nil, mapRunnerErr(err)
+	case errors.Is(err, connector.ErrRunQueued):
+		return nil, runQueuedStatus(err)
 	case errors.Is(err, connector.ErrRunNotInFlight):
 		return nil, status.Error(codes.NotFound, err.Error())
 	case errors.Is(err, connector.ErrSteerQueueFull):
@@ -95,7 +98,8 @@ func (s *Server) RunInput(ctx context.Context, req *loomcyclepb.RunInputRequest)
 // + cross-replica owner-routing, so a gRPC turn-cancel reaches an HTTP-started
 // run and vice versa. Error mapping mirrors the HTTP codes: Unavailable
 // (turn-cancel off), NotFound (no in-flight / cross-tenant, opaque),
-// FailedPrecondition (not mid-turn / not interactive).
+// FailedPrecondition (not mid-turn / not interactive / not started, the last
+// with reason run_queued).
 func (s *Server) CancelTurn(ctx context.Context, req *loomcyclepb.CancelTurnRequest) (*loomcyclepb.CancelTurnResponse, error) {
 	if s.connector == nil {
 		return nil, status.Error(codes.Unavailable, "connector not wired")
@@ -115,6 +119,8 @@ func (s *Server) CancelTurn(ctx context.Context, req *loomcyclepb.CancelTurnRequ
 		return nil, status.Error(codes.Unavailable, err.Error())
 	case errors.Is(err, connector.ErrRunNotInFlight):
 		return nil, status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, connector.ErrRunQueued):
+		return nil, runQueuedStatus(err)
 	case errors.Is(err, connector.ErrTurnNotMidTurn), errors.Is(err, connector.ErrTurnNotInteractive):
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	case err != nil:
@@ -283,7 +289,8 @@ func overridesFromProto(f protoOverrideFields) connector.RunOverrides {
 // codes: NotFound (no in-flight run, and equally a cross-tenant one),
 // InvalidArgument (no override supplied — the HTTP 422 — or a malformed one),
 // PermissionDenied (the token is locked out of the override — the HTTP 403),
-// FailedPrecondition (a no-trace run, whose settings are not stored).
+// FailedPrecondition (a no-trace run, whose settings are not stored, or a run
+// that has not started, with reason run_queued).
 func (s *Server) RetuneRun(ctx context.Context, req *loomcyclepb.RetuneRunRequest) (*loomcyclepb.RetuneRunResponse, error) {
 	if s.connector == nil {
 		return nil, status.Error(codes.Unavailable, "connector not wired")
@@ -324,8 +331,18 @@ func retuneErrStatus(err error) error {
 	if errors.Is(err, connector.ErrRunNotInFlight) {
 		return status.Error(codes.NotFound, err.Error())
 	}
+	if errors.Is(err, connector.ErrRunQueued) {
+		return runQueuedStatus(err)
+	}
 	if status.Code(runnerErrStatus(err)) != codes.Internal {
 		return mapRunnerErr(err)
 	}
 	return status.Error(codes.InvalidArgument, err.Error())
+}
+
+// runQueuedStatus is the answer to a steering RPC on a run that has not
+// started: FailedPrecondition, with ErrorInfo reason run_queued (the HTTP
+// body's code) and is_retryable true.
+func runQueuedStatus(err error) error {
+	return withErrorDetails(status.New(codes.FailedPrecondition, err.Error()), err)
 }

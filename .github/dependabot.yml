@@ -1,7 +1,3 @@
-# PAUSED 2026-12-03 to 2026-12-17: every version-update entry below has
-# open-pull-requests-limit: 0, so Dependabot opens no version-update PRs while
-# the team ships. Security updates are a separate repository setting and still
-# open. To resume, restore each entry's limit from the comment above it.
 # Dependency version updates (RFC ES #11, P5c).
 #
 # Version updates run monthly: each version-update pull request runs the whole
@@ -21,7 +17,7 @@
 # Each version-update PR runs the new dependency's code in CI, on the
 # self-hosted runners for a same-repo PR; a week lets the registry or the
 # ecosystem pull a hostile release first. It applies to version updates only,
-# not to security updates, and it does not lift the pause above.
+# not to security updates.
 #
 # Deliberate exclusions:
 # - @loomcycle/* packages and denngubsky/* images are this repo's own; a
@@ -66,8 +62,7 @@ updates:
       - /internal/providers
     schedule:
       interval: monthly
-    # Paused 2026-12-03 to 2026-12-17: restore 10.
-    open-pull-requests-limit: 0
+    open-pull-requests-limit: 10
     # A release must be a week old before a version update proposes it (header).
     cooldown:
       default-days: 7
@@ -114,8 +109,7 @@ updates:
       - /cloud-deployment/landing
     schedule:
       interval: monthly
-    # Paused 2026-12-03 to 2026-12-17: restore 10.
-    open-pull-requests-limit: 0
+    open-pull-requests-limit: 10
     # A release must be a week old before a version update proposes it (header).
     cooldown:
       default-days: 7
@@ -158,8 +152,7 @@ updates:
     directory: /adapters/python
     schedule:
       interval: monthly
-    # Paused 2026-12-03 to 2026-12-17: restore 3.
-    open-pull-requests-limit: 0
+    open-pull-requests-limit: 3
     # A release must be a week old before a version update proposes it (header).
     cooldown:
       default-days: 7
@@ -177,8 +170,7 @@ updates:
     directory: /
     schedule:
       interval: monthly
-    # Paused 2026-12-03 to 2026-12-17: restore 5.
-    open-pull-requests-limit: 0
+    open-pull-requests-limit: 5
     # A release must be a week old before a version update proposes it (header).
     cooldown:
       default-days: 7
@@ -200,8 +192,7 @@ updates:
       - /deploy/bridges
     schedule:
       interval: monthly
-    # Paused 2026-12-03 to 2026-12-17: restore 5.
-    open-pull-requests-limit: 0
+    open-pull-requests-limit: 5
     # A release must be a week old before a version update proposes it (header).
     cooldown:
       default-days: 7
@@ -224,8 +215,7 @@ updates:
       - /examples/observability/grafana-tempo
     schedule:
       interval: monthly
-    # Paused 2026-12-03 to 2026-12-17: restore 5.
-    open-pull-requests-limit: 0
+    open-pull-requests-limit: 5
     # A release must be a week old before a version update proposes it (header).
     cooldown:
       default-days: 7

@@ -292,9 +292,9 @@ func TestVolumeFile_AStaticVolumeOpensOnlyWithDownloads(t *testing.T) {
 	}
 }
 
-// Config validation refuses downloads on the dynamic root and on a volume
-// holding it; the route refuses them again against the live config, so a
-// config that skipped validation still serves no tenant's dynamic volume.
+// Config validation refuses downloads on the dynamic root, on a volume
+// holding it and on one inside it; the route refuses them again against the
+// live config, so a config that skipped validation still serves no tenant's dynamic volume.
 func TestVolumeFile_TheDynamicRootIsNeverServedEvenIfFlagged(t *testing.T) {
 	f := newVolumeFileFixture(t)
 	f.write(t, f.docs, "docs", "a.pdf", "acme", "alice", []byte("%PDF-1.7 a"))
@@ -303,8 +303,10 @@ func TestVolumeFile_TheDynamicRootIsNeverServedEvenIfFlagged(t *testing.T) {
 	pool.Downloads = true
 	vols["pool"] = pool
 	vols["outer"] = config.Volume{Path: f.dynRoot, Mode: "ro", Downloads: true}
+	vols["inner"] = config.Volume{Path: f.docs, Mode: "ro", Downloads: true}
 	wantNotFound(t, "the dynamic root, flagged", f.do(t, "GET", volURL("pool", "acme/docs/a.pdf"), volTokAdmin, "", nil))
 	wantNotFound(t, "a volume holding the dynamic root, flagged", f.do(t, "GET", volURL("outer", "acme/docs/a.pdf"), volTokAdmin, "", nil))
+	wantNotFound(t, "a tenant's dynamic volume mapped as a static one, flagged", f.do(t, "GET", volURL("inner", "a.pdf"), volTokAdmin, "", nil))
 }
 
 // VolumeDownloadsClosed is what the File tool asks before it puts a

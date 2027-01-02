@@ -214,15 +214,23 @@ exactly what the binary embeds.
 
 ## `testaudit` — what a package's tests are worth
 
-Run by hand when consolidating or speeding up Go tests, never in CI: it builds
-and runs the package's tests once per mutant.
+`newcopies` runs in CI on every pull request. The rest is run by hand when
+consolidating or speeding up Go tests: it builds and runs the package's tests
+once per mutant.
 
 ```sh
+go run ./scripts/testaudit newcopies -base "$(git merge-base origin/main HEAD)"
 go run ./scripts/testaudit clones internal/resolve
 go run ./scripts/testaudit audit -sample 200 internal/resolve
 go run ./scripts/testaudit compare -before "$(git merge-base origin/main HEAD)" internal/resolve
 ```
 
+- `newcopies` refuses each test added since `-base`, uncommitted ones included,
+  that is at least 80% (`-min`) alike to another test of its package, with
+  strings, numbers and comments left out of the comparison. Renamed and moved
+  tests, and tests of a few lines, are let through. Make the new test a row of
+  the other one's table. If the two must stay apart, the new one's doc comment
+  says why on a line of its own: `// near-copy: <reason>`.
 - `clones` lists groups of tests that are near copies, with file and line:
   candidates for the rows of one table. `-min` (0.7) is how alike they must be.
 - `audit` lists each test with its time, slowest first, and how many mutants it

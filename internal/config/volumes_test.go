@@ -72,11 +72,12 @@ agents:
 }
 
 // downloads is refused where it would serve the dynamic root's tree: on the
-// dynamic root itself, or on a volume at or above it, symlinks resolved.
+// dynamic root itself, or on a volume at, above or inside it, symlinks resolved.
 func TestLoadVolumes_DownloadsRefusedOnTheDynamicRootsTree(t *testing.T) {
 	root := tempVolumeDir(t)
 	pool, link := filepath.Join(root, "pool"), filepath.Join(t.TempDir(), "via-link")
-	if err := os.Mkdir(pool, 0o700); err != nil {
+	inside := filepath.Join(pool, "acme", "repo-a")
+	if err := os.MkdirAll(inside, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(root, link); err != nil {
@@ -87,7 +88,38 @@ func TestLoadVolumes_DownloadsRefusedOnTheDynamicRootsTree(t *testing.T) {
 		{"on the dynamic root", ", downloads: true }", says{refused}},
 		{"above it", " }\n  all: { path: " + root + ", mode: ro, downloads: true }", says{refused}},
 		{"through a symlink", " }\n  all: { path: " + link + ", mode: ro, downloads: true }", says{refused}},
+		// RFC JU 3: <dynamic_root>/<tenant>/<name> is one tenant's volume.
+		{"inside it", " }\n  docs: { path: " + inside + ", mode: ro, downloads: true }", says{"volumes.docs", refused, `dynamic_root volume "pool"`, "move it out"}},
+		{"inside it through a symlink", " }\n  docs: { path: " + filepath.Join(link, "pool", "acme", "repo-a") + ", mode: ro, downloads: true }", says{refused, "move it out"}},
 	})
+}
+
+// Without downloads a static volume inside the dynamic root still loads: an
+// operator may have mapped one on purpose (RFC JU D4). The boot says that every
+// tenant shares it.
+func TestLoadVolumes_StaticVolumeInsideTheDynamicRootWarns(t *testing.T) {
+	root := tempVolumeDir(t)
+	pool, beside := filepath.Join(root, "pool"), filepath.Join(root, "pool-2")
+	inside := filepath.Join(pool, "acme", "repo-a")
+	for _, d := range []string{inside, beside} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := mustLoadYAML(t, yamlDefaults+`
+volumes:
+  pool: { path: `+pool+`, mode: rw, dynamic_root: true }
+  docs: { path: `+inside+`, mode: ro }
+  beside: { path: `+beside+`, mode: ro }
+`)
+	if !warned(cfg, `volumes.docs: path is inside the dynamic_root volume "pool"`) {
+		t.Errorf("warnings = %q, want one naming docs", cfg.Warnings)
+	}
+	for _, name := range []string{"pool", "beside"} {
+		if warned(cfg, "volumes."+name) {
+			t.Errorf("warnings = %q, want none for %s", cfg.Warnings, name)
+		}
+	}
 }
 
 // The legacy jail env vars are retired, and setting one stops the load with a
