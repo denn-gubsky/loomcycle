@@ -246,7 +246,7 @@ func TestTeamWalkPoll_ParentWaitsForThePollModeWalkAndReadsItsAnswer(t *testing.
 	if err != nil || walk.Status != store.RunRunning || walk.ParentRunID != parentRun || walk.AgentID != "team:rev" {
 		t.Fatalf("walk run = %+v, %v; want team:rev running under the lead's run %s", walk, err, parentRun)
 	}
-	if !strings.Contains(string(walk.RunConfig), `"mode":"poll"`) {
+	if !strings.Contains(canonJSON(t, walk.RunConfig), `"mode":"poll"`) {
 		t.Errorf("walk run config = %s, want mode poll", walk.RunConfig)
 	}
 	if n := srv.liveChildren.Alive(parentRun); n != 1 {

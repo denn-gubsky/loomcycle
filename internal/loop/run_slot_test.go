@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
@@ -290,18 +291,20 @@ func TestDispatch_AQuestionLendsTheSlotWhenTheLastChildEnds(t *testing.T) {
 // A question answered while its child still runs lends nothing afterwards: the
 // run is computing again.
 func TestDispatch_AnAnsweredQuestionLendsNothingLater(t *testing.T) {
-	ctx, sem, release := slotCtx(t)
-	defer release()
-	bg := tools.NewBackground(ctx)
-	ctx = tools.WithBackground(ctx, bg)
-	if _, err := bg.Start(ctx, tools.ChildSpec{RunID: "r_child", Agent: "child"}); err != nil {
-		t.Fatal(err)
-	}
-	ends := (&RunOptions{}).personWait(ctx, []providers.ToolUse{{Name: interruptionToolName}})()
-	ends()
-	bg.Finish("r_child", tools.ChildCompleted, tools.ChildResult{})
-	time.Sleep(50 * time.Millisecond)
-	waitSlotStats(t, sem, 1, 0, 0)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, sem, release := slotCtx(t)
+		defer release()
+		bg := tools.NewBackground(ctx)
+		ctx = tools.WithBackground(ctx, bg)
+		if _, err := bg.Start(ctx, tools.ChildSpec{RunID: "r_child", Agent: "child"}); err != nil {
+			t.Fatal(err)
+		}
+		ends := (&RunOptions{}).personWait(ctx, []providers.ToolUse{{Name: interruptionToolName}})()
+		ends()
+		bg.Finish("r_child", tools.ChildCompleted, tools.ChildResult{})
+		time.Sleep(50 * time.Millisecond)
+		waitSlotStats(t, sem, 1, 0, 0)
+	})
 }
 
 // wakeTakesTheSlotBack has another run hold the only slot, wakes the parked
@@ -428,23 +431,25 @@ func TestTakeSlotBack_ReportsASlotTakenBackDuringTheWait(t *testing.T) {
 // A program that takes a question's lent slot back, and is done with it, does
 // not leave the slot held until the answer: the wait lends it again.
 func TestDispatch_AQuestionLendsAgainAfterAProgramTookTheSlotBack(t *testing.T) {
-	old := parkHeartbeatInterval
-	parkHeartbeatInterval = 10 * time.Millisecond
-	defer func() { parkHeartbeatInterval = old }()
-	ctx, sem, release := slotCtx(t)
-	defer release()
-	ends := (&RunOptions{}).personWait(ctx, []providers.ToolUse{{Name: interruptionToolName}})()
-	waitSlotStats(t, sem, 0, 0, 1)
-	time.Sleep(50 * time.Millisecond) // several ticks: the wait must outlast its first lend
-	letGo, _, err := concurrency.RunSlotFrom(ctx).Hold(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(50 * time.Millisecond)
-	waitSlotStats(t, sem, 1, 0, 0) // not lent under the program's call
-	letGo()
-	waitSlotStats(t, sem, 0, 0, 1)
-	ends()
+	synctest.Test(t, func(t *testing.T) {
+		old := parkHeartbeatInterval
+		parkHeartbeatInterval = 10 * time.Millisecond
+		defer func() { parkHeartbeatInterval = old }()
+		ctx, sem, release := slotCtx(t)
+		defer release()
+		ends := (&RunOptions{}).personWait(ctx, []providers.ToolUse{{Name: interruptionToolName}})()
+		waitSlotStats(t, sem, 0, 0, 1)
+		time.Sleep(50 * time.Millisecond) // several ticks: the wait must outlast its first lend
+		letGo, _, err := concurrency.RunSlotFrom(ctx).Hold(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(50 * time.Millisecond)
+		waitSlotStats(t, sem, 1, 0, 0) // not lent under the program's call
+		letGo()
+		waitSlotStats(t, sem, 0, 0, 1)
+		ends()
+	})
 }
 
 // What a woken run takes back once it holds its slot (a session's cluster lock)

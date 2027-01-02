@@ -149,7 +149,9 @@ func (s *fencingStore) counts(what string) (fenced, plain int) {
 
 func sessionLeaseServer(t *testing.T) (*goldenServer, *fakeLeases, *fencingStore) {
 	t.Helper()
-	g := newGoldenServer(t, goldenOpts{})
+	// SQLite: the Postgres store checks a fence against its lease table, where
+	// these fake leases have no rows.
+	g := newGoldenServer(t, goldenOpts{sqlite: true})
 	leases := &fakeLeases{latest: map[string]*fakeLease{}}
 	fs := &fencingStore{Store: g.st, leases: leases, fenced: map[string]int{}, plain: map[string]int{}}
 	g.srv.sessionLockPG = leases

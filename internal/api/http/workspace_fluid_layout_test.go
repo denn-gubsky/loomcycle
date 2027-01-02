@@ -48,7 +48,7 @@ func TestFluidSurface_ADismissedDialogIsClosedInTheStoredTree(t *testing.T) {
 		t.Fatalf("stored: rev %d, ask open %v, note open %v; want 6, false, true", tr.Rev, storedOpen(t, tr, "ask"), storedOpen(t, tr, "note"))
 	}
 	ev := f.surfaceMessages(t, "events")
-	if len(ev) != 1 || string(ev[0].Payload) != `{"fluid":1,"kind":"event","rev":5,"node":"ask","name":"ask_closed"}` {
+	if len(ev) != 1 || canonJSON(t, ev[0].Payload) != canonJSON(t, `{"fluid":1,"kind":"event","rev":5,"node":"ask","name":"ask_closed"}`) {
 		t.Fatalf("events = %+v", ev)
 	}
 
@@ -65,7 +65,7 @@ func TestFluidSurface_ADismissedDialogIsClosedInTheStoredTree(t *testing.T) {
 		t.Fatalf("stored: rev %d, note open %v, status %q; want 7, false, dismissed", tr.Rev, storedOpen(t, tr, "note"), status)
 	}
 	in := f.surfaceMessages(t, "input")
-	if len(in) != 1 || string(in[0].Payload) != `{"fluid":1,"kind":"event","rev":6,"node":"note","name":"note_closed"}` {
+	if len(in) != 1 || canonJSON(t, in[0].Payload) != canonJSON(t, `{"fluid":1,"kind":"event","rev":6,"node":"note","name":"note_closed"}`) {
 		t.Fatalf("input = %+v", in)
 	}
 
@@ -87,7 +87,7 @@ func TestFluidSurface_PublishesTheTabSwitchWithThePanelsLabel(t *testing.T) {
 	}
 	in := f.surfaceMessages(t, "input")
 	want := `{"fluid":1,"kind":"event","rev":5,"node":"views","name":"tab","value":1,"label":"Views","value_label":"Map"}`
-	if len(in) != 1 || string(in[0].Payload) != want {
+	if len(in) != 1 || canonJSON(t, in[0].Payload) != canonJSON(t, want) {
 		t.Fatalf("input = %+v, want %s", in, want)
 	}
 	if tr := f.storedTree(t); tr.Rev != 5 {

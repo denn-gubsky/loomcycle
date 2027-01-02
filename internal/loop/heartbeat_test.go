@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -43,32 +44,34 @@ func (p *slowCallProvider) Call(ctx context.Context, _ providers.Request) (<-cha
 // killed a slow ollama review). Fail-before: with OnHeartbeat firing ONLY at
 // iteration start, a one-iteration run pulses exactly once and this fails.
 func TestRun_HeartbeatPulsedDuringSlowCall(t *testing.T) {
-	orig := parkHeartbeatInterval
-	parkHeartbeatInterval = 15 * time.Millisecond
-	defer func() { parkHeartbeatInterval = orig }()
+	synctest.Test(t, func(t *testing.T) {
+		orig := parkHeartbeatInterval
+		parkHeartbeatInterval = 15 * time.Millisecond
+		defer func() { parkHeartbeatInterval = orig }()
 
-	var beats atomic.Int64
-	prov := &slowCallProvider{delay: 120 * time.Millisecond}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+		var beats atomic.Int64
+		prov := &slowCallProvider{delay: 120 * time.Millisecond}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 
-	_, err := Run(ctx, RunOptions{
-		Provider:      prov,
-		Model:         "x",
-		Tools:         []tools.Tool{noopTool{}},
-		Dispatcher:    tools.NewDispatcher([]tools.Tool{noopTool{}}),
-		Segments:      steerSegs(),
-		MaxIterations: 1,
-		OnHeartbeat:   func() { beats.Add(1) },
+		_, err := Run(ctx, RunOptions{
+			Provider:      prov,
+			Model:         "x",
+			Tools:         []tools.Tool{noopTool{}},
+			Dispatcher:    tools.NewDispatcher([]tools.Tool{noopTool{}}),
+			Segments:      steerSegs(),
+			MaxIterations: 1,
+			OnHeartbeat:   func() { beats.Add(1) },
+		})
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		// One iteration's per-iteration pulse fires once; the run-lifetime ticker
+		// adds ~8 more during the 120ms blocking call at a 15ms cadence. Without
+		// the ticker only the single iteration-start pulse fires.
+		if n := beats.Load(); n < 3 {
+			t.Fatalf("OnHeartbeat fired %d times during a slow model call, want >= 3 "+
+				"(the run-lifetime ticker must pulse while the call blocks)", n)
+		}
 	})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	// One iteration's per-iteration pulse fires once; the run-lifetime ticker
-	// adds ~8 more during the 120ms blocking call at a 15ms cadence. Without
-	// the ticker only the single iteration-start pulse fires.
-	if n := beats.Load(); n < 3 {
-		t.Fatalf("OnHeartbeat fired %d times during a slow model call, want >= 3 "+
-			"(the run-lifetime ticker must pulse while the call blocks)", n)
-	}
 }

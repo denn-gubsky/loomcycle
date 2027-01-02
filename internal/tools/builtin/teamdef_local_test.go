@@ -402,7 +402,7 @@ func TestLocalAgentDefinition_BuildsWhatAgentDefCreateStores(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LocalAgentDefinition: %v", err)
 	}
-	if string(local) != string(stored.Definition) {
+	if canonJSON(t, local) != canonJSON(t, stored.Definition) {
 		t.Errorf("a team's own agent decodes differently from the same overlay through AgentDef create:\n local: %s\nstored: %s", local, stored.Definition)
 	}
 }
