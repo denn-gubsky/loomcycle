@@ -19,7 +19,7 @@ auth:
 
 ## What counts
 
-- **An attack** is at least 100 different wrong credentials from at least 10 addresses within 15 minutes, or at least 1,000 from at least 50 addresses within 24 hours. It is counted per target. Every interface that takes a bearer (HTTP, MCP, gRPC, A2A, the Web UI's token sign-in, the worker endpoints) is one target, `bearer`. Each password gate is one target, `password:<gate>`.
+- **An attack** is at least 100 different wrong credentials from at least 10 addresses within 15 minutes, or at least 1,000 from at least 50 addresses within 24 hours. It is counted per target. Every interface that takes a bearer (HTTP, MCP, gRPC, A2A, the Web UI's token sign-in, the worker endpoints) is one target, `bearer`. Each password gate is one target, `password:<gate>`. Each inbound webhook whose sender presents a bearer is one target, `webhook:<webhook>`. Only its wrong bearers are looked at: a webhook that checks signatures is not searched, because a wrong signature differs with every body, and an accepted delivery is not a sign-in.
 - **An attack ends** 30 minutes after the guessing last held at least 20 different wrong credentials from at least 5 addresses within 30 minutes, so up to an hour after it stops.
 - **An address is caught** for 24 hours when it sends 10 different wrong credentials within 15 minutes, or 3 at one target while that target is under attack. IPv6 addresses are taken by /64.
 - **An address somebody signed in from** in the last 7 days is never caught.
@@ -72,7 +72,7 @@ auth:
 | `from`, `to` | The sender and 1 to 10 recipients. |
 
 - **One alarm is in one email, and there are at most 6 emails an hour** over all replicas. Alarms above that wait and go out together, attacks first. Two of the six are kept for the start or end of an attack, because anyone with an account can raise the third alarm on purpose. Any replica may send an alarm; only the one that saw an address can name it, and the audit trail has it otherwise. An alarm older than a day is not sent.
-- An email holds times, counts, interface and gate names, and at most 10 addresses. Nothing an attacker typed is in it.
+- An email holds times, counts, interface, gate and webhook names, and at most 10 addresses. Nothing an attacker typed is in it.
 - One try takes at most 10 seconds. There are three, over two and a half minutes. After that the alarm shows `email.state: failed` with the reason, and it is not tried again. The same goes, after one try, for a message the mail server took but did not confirm: it may have arrived. No sign-in waits for a mail server.
 - `GET /v1/_authguard` shows these settings under `email`, whether the password variable is set (`password_set`), and how the last email went.
 - `POST /v1/_authguard/email/test` sends a test email at once and answers with the number of recipients, or with `502` and the reason.

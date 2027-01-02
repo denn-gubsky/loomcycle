@@ -189,6 +189,8 @@ A shared front-half runs for every request, then forks on `delivery`:
    - **bare hex** — the whole value is the hex MAC over the body, no prefix
      (Linear and many custom sources).
    Plus a **bearer** fallback (`kind: bearer`) for systems that can't sign.
+   An address whose deliveries keep failing gets `429` here instead, before its
+   body is read (see **Failed deliveries are limited**).
    **Events** (only when the definition lists `events` — see **Forge
    events**): a bad event header, the provider's ping, an event not listed
    and a body without the event's shape are answered here, after the
@@ -236,8 +238,8 @@ A shared front-half runs for every request, then forks on `delivery`:
    does not parse is refused when a `WebhookDef` is created or forked; in
    static yaml it is a boot warning, and every delivery answers
    `400 bad_mapping`.
-6. **Rate limit** (per-Def token bucket) → `429` + `Retry-After` when
-   exceeded. A `dedup_key` is claimed just before it, so a duplicate costs
+6. **Rate limit** (per-Def token bucket, for deliveries that verified) →
+   `429` + `Retry-After` when exceeded. A `dedup_key` is claimed just before it, so a duplicate costs
    no token, and a delivery the rate limit refuses gives its key back. Each def has its own bucket (same-named webhooks in two tenants
    never share one), and a `rate_limit` edit applies to the next delivery.
    Then the **author**: a webhook written through the `WebhookDef` tool
@@ -939,7 +941,8 @@ size limit or a signature/auth failure (the same bytes, so an unauthenticated
 sender cannot learn that a name exists), `503 unavailable`
 for a secret that does not resolve, `400` malformed body/mapping, `400 invalid_run`
 for a delivery that names an agent or a team walk that cannot start, `429`
-rate limit, `503` runtime unavailable. A rate-limited or rejected delivery does **not**
+rate limit, or too many failed deliveries from the sender's address, `503`
+runtime unavailable. A rate-limited or rejected delivery does **not**
 burn its `delivery_id`, so the sender's retry is processed rather than
 dropped as a replay.
 
@@ -949,6 +952,36 @@ does not exist; the delivery log shows why (`GET
 /v1/_webhooks/{name}/recent-deliveries` lists the verdict, e.g. `rejected_sig`
 or `rejected_body`, and `WebhookDef op=get` counts refusals by reason), and so
 does the server log.
+
+**Failed deliveries are limited.** An address with **20** failed deliveries to one
+webhook within **15 minutes** is paused at that webhook for 15 minutes: it gets
+`429 {"error":"rate_limited"}` with a `Retry-After`, and nothing it sends is
+checked, a right signature included.
+
+- Every `404` above counts as a failure: a wrong, missing or stale signature, a
+  wrong bearer, a body over the limit, an unknown or disabled name, a team's own
+  webhook while no walk of the team runs. A delivery that verified never counts,
+  nor does a `503`.
+- The count is per address **and** webhook. Other senders to the webhook, and the
+  same sender's other webhooks, are not affected. An IPv6 address counts by its
+  /64.
+- Once a webhook has had **100** failures in 15 minutes from all addresses
+  together, an address is paused at **3** instead of 20. An address that does not
+  fail is never refused.
+- A new version of a webhook definition starts at zero, and so does a name that begins to
+  take deliveries. After you correct a secret anywhere else, the sender may have
+  to wait out the 15 minutes.
+- The admin's `/test` dry-run counts with the deliveries and answers `429` too.
+- The numbers are fixed. Each replica counts for itself, as it does for
+  `rate_limit`. A webhook with `auth.kind: none` has no such limit.
+- The server log warns when an address is paused, and when a webhook reaches the
+  100, with the webhook, the address and the number of failures. The delivery log
+  lists refused deliveries as `rejected_paused`. Different wrong bearers also
+  count for the auth guard, which raises its alarm for the target
+  `webhook:<webhook>`.
+
+Behind a reverse proxy, set `auth.trusted_proxies`. Without it every sender has the
+proxy's address, and one sender with a wrong secret pauses the webhook for all.
 
 What an unauthenticated sender can still tell: a `503 unavailable` comes only
 from a definition that exists but whose secret does not resolve (or that asks
@@ -997,7 +1030,7 @@ bearer's own tenant, so to reach a tenant-owned webhook pass
 
 - `GET /v1/_webhooks/{name}/recent-deliveries?limit=50&tenant=acme` — the
   last N invocations with `delivery_id`, `verdict`
-  (`accepted`/`accepted_replay`/`rejected_sig`/`rejected_rate`/
+  (`accepted`/`accepted_replay`/`rejected_sig`/`rejected_paused`/`rejected_rate`/
   `unresolvable_secret`/…), `received_at`, `run_id`. Two tenants'
   same-named webhooks have separate lists. A POST to a name that resolves
   to no webhook is not listed.
@@ -1011,7 +1044,7 @@ bearer's own tenant, so to reach a tenant-owned webhook pass
   replica: `{"webhook_name": …, "deliveries": {accepted, duplicate, ping,
   ignored, filtered, refused: {<reason>: n}, other: {timeout|client_gone: n},
   last_at}}`. A refusal's reason is `signature`, `secret`, `event`, `shape`,
-  `body`, `mapping`, `rate`, `dedup_key`, `disabled`, … (the verdict without
+  `paused`, `body`, `mapping`, `rate`, `dedup_key`, `disabled`, … (the verdict without
   its `rejected_` prefix).
 
 ### Delivery counters
