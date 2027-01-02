@@ -6438,7 +6438,7 @@ func testMemoryDelete(t *testing.T, s store.Store) {
 }
 
 // testMemoryListAfterPagesEveryLiveRow: MemoryListAfter walks every live row under a
-// prefix exactly once, in key order, by cursor — and never an expired row, a superseded
+// prefix exactly once, in byte order, by cursor — and never an expired row, a superseded
 // one, another prefix, another scope_id or another tenant.
 func testMemoryListAfterPagesEveryLiveRow(t *testing.T, s store.Store) {
 	ctx := context.Background()
@@ -6446,6 +6446,12 @@ func testMemoryListAfterPagesEveryLiveRow(t *testing.T, s store.Store) {
 	want := map[string]bool{}
 	for i := 0; i < 25; i++ {
 		k := fmt.Sprintf("doc.chunk:%02d", i)
+		switch { // a large group, and keys a language's own order puts elsewhere
+		case i >= 20:
+			k = "doc.chunk:" + []string{"B", "a", "Zed", "_x", "é"}[i-20]
+		case i >= 5:
+			k = fmt.Sprintf("doc.chunk:cache:%02d", i)
+		}
 		want[k] = true
 		if err := s.MemorySet(ctx, tenant, store.MemoryScopeUser, sid, k, json.RawMessage(`{"body":"x"}`), 0); err != nil {
 			t.Fatal(err)
@@ -6496,6 +6502,12 @@ func testMemoryListAfterPagesEveryLiveRow(t *testing.T, s store.Store) {
 		if !want[k] {
 			t.Errorf("the walk returned %s, which is not a live row under the prefix", k)
 		}
+	}
+	// A reader that has seen enough of a group asks for what sorts after all of
+	// it: the group's prefix and the last character of the basic plane.
+	page, err := s.MemoryListAfter(ctx, tenant, store.MemoryScopeUser, sid, "doc.chunk:", "doc.chunk:cache:\uffff", 10)
+	if err != nil || len(page) != 1 || page[0].Key != "doc.chunk:é" {
+		t.Errorf("after the cache: group: %d rows, %v; want only doc.chunk:é", len(page), err)
 	}
 }
 

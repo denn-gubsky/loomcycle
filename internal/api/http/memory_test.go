@@ -456,10 +456,7 @@ func TestHandleListMemoryEntries_AfterPagesThroughEveryKeyInOrder(t *testing.T) 
 }
 
 func TestHandleListMemoryEntries_AfterSkipsPastAGroup(t *testing.T) {
-	// SQLite: on a Postgres database with a non-C collation, which orders keys
-	// by its own rules, "cache:\uffff" does not sort after "cache:1" and the
-	// listing does not skip the group.
-	s := memoryAdminFixtureOn(t, openSQLite(t, ":memory:"))
+	s := memoryAdminFixture(t)
 	for _, k := range []string{"cache:1", "cache:2", "cache:3", "prefs/x"} {
 		if err := s.store.MemorySet(t.Context(), "", store.MemoryScopeUser, "alice", k, []byte(`1`), 0); err != nil {
 			t.Fatal(err)

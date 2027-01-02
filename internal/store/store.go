@@ -3636,7 +3636,7 @@ type MemoryStore interface {
 	// matching what a read would actually surface.
 	MemoryScopeUsage(ctx context.Context, tenantID string, scope MemoryScope, scopeID string, excludeKeyPrefixes ...string) (keys int, bytes int, err error)
 
-	// MemoryListAfter pages EVERY live row under keyPrefix in key order: only rows with
+	// MemoryListAfter pages EVERY live row under keyPrefix in the keys' byte order: only rows with
 	// key > afterKey ("" = from the start), at most limit (clamped to 1..1000). Live
 	// means what MemoryList returns — not expired, not superseded.
 	//

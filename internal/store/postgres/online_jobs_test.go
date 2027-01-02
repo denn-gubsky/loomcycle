@@ -187,3 +187,28 @@ func TestMigrateUp_GivesWayWhileATableIsLockedAndThenApplies(t *testing.T) {
 		t.Fatalf("version = %d dirty = %v, %v; want %d clean", v, dirty, err, newest)
 	}
 }
+
+// A page of MemoryListAfter is read from the index in order: in the collation
+// of the primary key it would read and sort the whole scope every time.
+func TestMemoryListAfter_ReadsItsPageFromTheByteOrderIndex(t *testing.T) {
+	dsn, ctx := onlineJobsFixture(t), context.Background()
+	if err := runOnlineJobs(ctx, dsn, memoryKeyOrderJobs, false, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	conn := testConn(t, dsn)
+	mustExec(t, conn, `INSERT INTO memory (tenant_id, scope, scope_id, key, value, created_at, updated_at)
+		SELECT 't', 'user', 'u', 'k' || i, '1', now(), now() FROM generate_series(1, 20000) i`)
+	mustExec(t, conn, `ANALYZE memory`)
+	rows, err := conn.Query(ctx, `EXPLAIN `+memoryListAfterSQL, "t", "user", "u", "k%", "k5", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := strings.Join(lines, "\n")
+	if !strings.Contains(plan, "memory_by_key_bytes") || strings.Contains(plan, "Sort") {
+		t.Errorf("the page is not read in order from the index:\n%s", plan)
+	}
+}
