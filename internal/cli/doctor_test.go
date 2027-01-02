@@ -229,196 +229,113 @@ func TestDoctor_AllPass(t *testing.T) {
 	}
 }
 
-// TestDoctor_AuthTokenAbsent_WARNs — empty LOOMCYCLE_AUTH_TOKEN
-// downgrades to WARN, doesn't FAIL.
-func TestDoctor_AuthTokenAbsent_WARNs(t *testing.T) {
-	tmp := t.TempDir()
-	withTempHome(t)
-	withStubLoader(t, &stubConfig{
-		providers: []string{},
-		backend:   "sqlite",
-		dataDir:   tmp,
-		listen:    freePort(t),
-	})
-	withEnv(t, "LOOMCYCLE_AUTH_TOKEN", "")
-	configDir := filepath.Join(os.Getenv("HOME"), ".config", "loomcycle")
-	_ = os.MkdirAll(configDir, 0o755)
-	_ = os.WriteFile(filepath.Join(configDir, "loomcycle.yaml"), []byte("p"), 0o644)
-
-	var stdout, stderr bytes.Buffer
-	code := RunDoctor(nil, &stdout, &stderr)
-	if code != 0 {
-		t.Errorf("WARN shouldn't fail the run; exit=%d", code)
-	}
-	if !strings.Contains(stdout.String(), "[WARN]  LOOMCYCLE_AUTH_TOKEN set") {
-		t.Errorf("expected WARN for missing auth token:\n%s", stdout.String())
-	}
+// runDoctorWith runs doctor over stub, with a config file to find, and returns
+// its output and exit code. Unless the stub says otherwise the store is a
+// writable SQLite directory and the listen address is free.
+func runDoctorWith(t *testing.T, stub *stubConfig) (string, int) {
+	t.Helper()
+	withEnv(t, "LOOMCYCLE_AUTH_TOKEN", "x")
+	return runDoctorWithAuthToken(t, stub)
 }
 
-// runDoctorOpenMode runs doctor with no LOOMCYCLE_AUTH_TOKEN and the given
-// listeners, returning its output.
-func runDoctorOpenMode(t *testing.T, stub *stubConfig) string {
+// runDoctorWithAuthToken leaves LOOMCYCLE_AUTH_TOKEN to the caller.
+func runDoctorWithAuthToken(t *testing.T, stub *stubConfig) (string, int) {
 	t.Helper()
 	withTempHome(t)
-	stub.backend, stub.dataDir = "sqlite", t.TempDir()
+	if stub.backend == "" {
+		stub.backend = "sqlite"
+	}
+	if stub.dataDir == "" {
+		stub.dataDir = t.TempDir()
+	}
+	if stub.listen == "" {
+		stub.listen = freePort(t)
+	}
 	withStubLoader(t, stub)
-	withEnv(t, "LOOMCYCLE_AUTH_TOKEN", "")
-	configDir := filepath.Join(os.Getenv("HOME"), ".config", "loomcycle")
-	_ = os.MkdirAll(configDir, 0o755)
-	_ = os.WriteFile(filepath.Join(configDir, "loomcycle.yaml"), []byte("p"), 0o644)
-	var stdout, stderr bytes.Buffer
-	if code := RunDoctor(nil, &stdout, &stderr); code != 0 {
-		t.Errorf("a WARN shouldn't fail the run; exit=%d\n%s", code, stdout.String())
-	}
-	return stdout.String()
-}
-
-// TestDoctor_OpenModeOnPublicListener_WARNsOfBootRefusal: with no auth token
-// and a listener beyond loopback, doctor names the boot refusal and its fixes.
-func TestDoctor_OpenModeOnPublicListener_WARNsOfBootRefusal(t *testing.T) {
-	_, port, _ := net.SplitHostPort(freePort(t))
-	out := runDoctorOpenMode(t, &stubConfig{listen: "127.0.0.1:" + port, grpc: ":8788"})
-	if !strings.Contains(out, "[WARN]  Open mode") ||
-		!strings.Contains(out, "LOOMCYCLE_GRPC_ADDR=:8788") ||
-		!strings.Contains(out, "refuses to start") ||
-		!strings.Contains(out, "LOOMCYCLE_ALLOW_OPEN_MODE=1") {
-		t.Errorf("want an open-mode WARN naming the gRPC listener and the refusal:\n%s", out)
-	}
-}
-
-// TestDoctor_OpenModeOptIn_WARNsServedUnauthenticated: with the opt-in the
-// boot is not refused, but doctor still says the routes are open.
-func TestDoctor_OpenModeOptIn_WARNsServedUnauthenticated(t *testing.T) {
-	_, port, _ := net.SplitHostPort(freePort(t))
-	out := runDoctorOpenMode(t, &stubConfig{listen: "0.0.0.0:" + port, allowOpen: true})
-	if !strings.Contains(out, "[WARN]  Open mode") || !strings.Contains(out, "unauthenticated") ||
-		strings.Contains(out, "refuses to start") {
-		t.Errorf("want an opted-in open-mode WARN, not a refusal:\n%s", out)
-	}
-}
-
-// TestDoctor_OpenModeOnLoopback_NoOpenModeWarning: open mode on loopback is
-// allowed, so there is no open-mode line beyond the auth-token WARN.
-func TestDoctor_OpenModeOnLoopback_NoOpenModeWarning(t *testing.T) {
-	out := runDoctorOpenMode(t, &stubConfig{listen: freePort(t)})
-	if strings.Contains(out, "Open mode") {
-		t.Errorf("open mode on loopback should not WARN of a refusal:\n%s", out)
-	}
-}
-
-// TestDoctor_DeclaredPrincipalsAreAuth: config principals turn auth on (RFC ES
-// F2), so a deployment with no LOOMCYCLE_AUTH_TOKEN but declared principals is
-// not open — no open-mode WARN on a public listener, and doctor says auth is on.
-func TestDoctor_DeclaredPrincipalsAreAuth(t *testing.T) {
-	_, port, _ := net.SplitHostPort(freePort(t))
-	out := runDoctorOpenMode(t, &stubConfig{listen: "0.0.0.0:" + port, principals: 2, loginable: 1})
-	if strings.Contains(out, "Open mode") || strings.Contains(out, "unauthenticated") {
-		t.Errorf("principals declared: doctor still reports open mode:\n%s", out)
-	}
-	if !strings.Contains(out, "[PASS]  Authentication") || !strings.Contains(out, "2 config principal") {
-		t.Errorf("principals declared: want a PASS saying auth is on through them:\n%s", out)
-	}
-}
-
-// TestDoctor_AllPrincipalsInert_WARNs: auth is on, but with every principal's
-// token_env unset no principal can log in, so that is a WARN, not a PASS.
-func TestDoctor_AllPrincipalsInert_WARNs(t *testing.T) {
-	out := runDoctorOpenMode(t, &stubConfig{listen: freePort(t), principals: 2})
-	if !strings.Contains(out, "[WARN]  Authentication") || !strings.Contains(out, "inert") {
-		t.Errorf("every principal inert: want a WARN saying so:\n%s", out)
-	}
-}
-
-// TestDoctor_ProviderKeyMissing_WARNs — provider declared in config
-// but its API-key env var is empty: WARN, not FAIL.
-func TestDoctor_ProviderKeyMissing_WARNs(t *testing.T) {
-	tmp := t.TempDir()
-	withTempHome(t)
-	withStubLoader(t, &stubConfig{
-		providers: []string{"openai"},
-		backend:   "sqlite",
-		dataDir:   tmp,
-		listen:    freePort(t),
-	})
-	withEnv(t, "LOOMCYCLE_AUTH_TOKEN", "secret")
-	withEnv(t, "OPENAI_API_KEY", "")
-	configDir := filepath.Join(os.Getenv("HOME"), ".config", "loomcycle")
-	_ = os.MkdirAll(configDir, 0o755)
-	_ = os.WriteFile(filepath.Join(configDir, "loomcycle.yaml"), []byte("p"), 0o644)
-
+	writeYAML(t, filepath.Join(os.Getenv("HOME"), ".config", "loomcycle", "loomcycle.yaml"), "p")
 	var stdout, stderr bytes.Buffer
 	code := RunDoctor(nil, &stdout, &stderr)
-	if code != 0 {
-		t.Errorf("WARN shouldn't fail the run; exit=%d\n%s", code, stdout.String())
-	}
-	if !strings.Contains(stdout.String(), "[WARN]  Provider openai") {
-		t.Errorf("expected WARN for missing OPENAI_API_KEY:\n%s", stdout.String())
-	}
+	return stdout.String(), code
 }
 
-// TestDoctor_StorageDataDirNotWritable_FAILs — point sqlite at a
-// path we can't create + assert FAIL.
-func TestDoctor_StorageDataDirNotWritable_FAILs(t *testing.T) {
-	withTempHome(t)
-	withStubLoader(t, &stubConfig{
-		providers: []string{},
-		backend:   "sqlite",
-		// /dev/null/something — can't be created as a directory
-		dataDir: "/dev/null/loomcycle-doctor-cant-create",
-		listen:  freePort(t),
-	})
-	withEnv(t, "LOOMCYCLE_AUTH_TOKEN", "x")
-	configDir := filepath.Join(os.Getenv("HOME"), ".config", "loomcycle")
-	_ = os.MkdirAll(configDir, 0o755)
-	_ = os.WriteFile(filepath.Join(configDir, "loomcycle.yaml"), []byte("p"), 0o644)
-
-	var stdout, stderr bytes.Buffer
-	code := RunDoctor(nil, &stdout, &stderr)
-	if code != 1 {
-		t.Errorf("expected exit=1 on unwritable sqlite dir; got %d\n%s", code, stdout.String())
+// What doctor says of one finding. A FAIL is something the server cannot
+// start or work with, and the only thing that makes the exit code 1.
+func TestDoctor_Findings(t *testing.T) {
+	for _, name := range []string{"OPENAI_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY"} {
+		t.Setenv(name, "")
 	}
-	if !strings.Contains(stdout.String(), "[FAIL]  Storage backend") {
-		t.Errorf("expected FAIL for storage:\n%s", stdout.String())
-	}
-}
-
-// A taken listen address is NOT a config FAIL — it almost always means a
-// runtime already owns this state. doctor WARNs (exit 0) and points at the
-// single-runtime invariant + the thin-client (`--upstream`) path (RFC R),
-// rather than failing the operator who ran doctor while their server is up.
-func TestDoctor_PortBound_WarnsSingleRuntime(t *testing.T) {
-	tmp := t.TempDir()
-	withTempHome(t)
-	// Bind a port and hold it for the test duration.
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	held, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = l.Close() })
-	addr := l.Addr().String()
+	defer held.Close()
+	_, port, _ := net.SplitHostPort(freePort(t))
+	for _, tc := range []struct {
+		name   string
+		stub   stubConfig
+		noAuth bool // no LOOMCYCLE_AUTH_TOKEN
+		fails  bool
+		want   []string
+		not    []string
+	}{
+		{name: "no key for a provider", stub: stubConfig{providers: []string{"openai"}}, want: []string{"[WARN]  Provider openai"}},
+		// An operator who pins providers per agent or per user tier, with an
+		// empty provider_priority, used to see none of them.
+		{name: "providers named only by an agent or a tier", stub: stubConfig{agentProviders: []string{"deepseek"}, tierProviders: []string{"gemini"}},
+			want: []string{"[WARN]  Provider deepseek", "[WARN]  Provider gemini"}},
+		{name: "a local provider needs no key", stub: stubConfig{providers: []string{"ollama-local"}}, want: []string{"[PASS]  Provider ollama-local"}},
 
-	withStubLoader(t, &stubConfig{
-		providers: []string{},
-		backend:   "sqlite",
-		dataDir:   tmp,
-		listen:    addr,
-	})
-	withEnv(t, "LOOMCYCLE_AUTH_TOKEN", "x")
-	configDir := filepath.Join(os.Getenv("HOME"), ".config", "loomcycle")
-	_ = os.MkdirAll(configDir, 0o755)
-	_ = os.WriteFile(filepath.Join(configDir, "loomcycle.yaml"), []byte("p"), 0o644)
+		{name: "a data directory that cannot be made", stub: stubConfig{dataDir: "/dev/null/loomcycle-doctor-cant-create"}, fails: true, want: []string{"[FAIL]  Storage backend"}},
+		{name: "postgres with no DSN", stub: stubConfig{backend: "postgres"}, fails: true, want: []string{"[FAIL]  Storage backend", "DSN empty"}},
+		{name: "postgres, its password masked", stub: stubConfig{backend: "postgres", pgDSN: "postgres://user:secret@localhost/db"},
+			want: []string{"[PASS]  Storage backend", "user:***@localhost"}, not: []string{"secret"}},
+		// doctor opens no database, so it cannot see whether the grant is there.
+		{name: "several principals on postgres: check the temp_file_limit grant", noAuth: true,
+			stub: stubConfig{backend: "postgres", pgDSN: "postgres://u:p@h/db", principals: 2, loginable: 2}, want: []string{"[WARN]  SQL Memory temp_file_limit"}},
+		{name: "one principal on postgres is not nagged", noAuth: true,
+			stub: stubConfig{backend: "postgres", pgDSN: "postgres://u:p@h/db", principals: 1, loginable: 1}, not: []string{"temp_file_limit"}},
+		{name: "several principals on SQLite are not nagged", noAuth: true,
+			stub: stubConfig{principals: 2, loginable: 2}, not: []string{"temp_file_limit"}},
 
-	var stdout, stderr bytes.Buffer
-	code := RunDoctor(nil, &stdout, &stderr)
-	if code != 0 {
-		t.Errorf("expected exit=0 (WARN, not FAIL) when port is taken; got %d\n%s", code, stdout.String())
-	}
-	out := stdout.String()
-	if !strings.Contains(out, "[WARN]  Listen address") {
-		t.Errorf("expected WARN for listen address:\n%s", out)
-	}
-	if !strings.Contains(out, "--upstream") {
-		t.Errorf("expected single-runtime / --upstream guidance:\n%s", out)
+		// Almost always a runtime that already owns this state, so not a FAIL
+		// for an operator who runs doctor while the server is up (RFC R).
+		{name: "the listen address is taken", stub: stubConfig{listen: held.Addr().String()}, want: []string{"[WARN]  Listen address", "--upstream"}},
+
+		{name: "no auth token, loopback only", noAuth: true, want: []string{"[WARN]  LOOMCYCLE_AUTH_TOKEN set"}, not: []string{"Open mode"}},
+		{name: "open mode on a public listener is refused at boot", noAuth: true, stub: stubConfig{listen: "127.0.0.1:" + port, grpc: ":8788"},
+			want: []string{"[WARN]  Open mode", "LOOMCYCLE_GRPC_ADDR=:8788", "refuses to start", "LOOMCYCLE_ALLOW_OPEN_MODE=1"}},
+		{name: "open mode opted into still says so", noAuth: true, stub: stubConfig{listen: "0.0.0.0:" + port, allowOpen: true},
+			want: []string{"[WARN]  Open mode", "unauthenticated"}, not: []string{"refuses to start"}},
+		// RFC ES F2: declared principals turn auth on.
+		{name: "config principals are auth", noAuth: true, stub: stubConfig{listen: "0.0.0.0:" + port, principals: 2, loginable: 1},
+			want: []string{"[PASS]  Authentication", "2 config principal"}, not: []string{"Open mode", "unauthenticated"}},
+		// Auth is on, but every token_env is unset, so nobody can log in.
+		{name: "every principal inert", noAuth: true, stub: stubConfig{principals: 2}, want: []string{"[WARN]  Authentication", "inert"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := runDoctorWith
+			if tc.noAuth {
+				t.Setenv("LOOMCYCLE_AUTH_TOKEN", "")
+				run = runDoctorWithAuthToken
+			}
+			out, code := run(t, &tc.stub)
+			if (code == 1) != tc.fails || code > 1 {
+				t.Errorf("exit %d, want a failure: %v", code, tc.fails)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(out, want) {
+					t.Errorf("missing %q", want)
+				}
+			}
+			for _, not := range tc.not {
+				if strings.Contains(out, not) {
+					t.Errorf("unexpected %q", not)
+				}
+			}
+			if t.Failed() {
+				t.Log(out)
+			}
+		})
 	}
 }
 
@@ -442,145 +359,12 @@ func TestDoctor_ConfigParseError_FAILs(t *testing.T) {
 	}
 }
 
-// TestDoctor_LocalProviderNoKey — ollama-local is recognized as
-// needing no API key; PASS regardless of env.
-func TestDoctor_LocalProviderNoKey(t *testing.T) {
-	tmp := t.TempDir()
-	withTempHome(t)
-	withStubLoader(t, &stubConfig{
-		providers: []string{"ollama-local"},
-		backend:   "sqlite",
-		dataDir:   tmp,
-		listen:    freePort(t),
-	})
-	withEnv(t, "LOOMCYCLE_AUTH_TOKEN", "x")
-	configDir := filepath.Join(os.Getenv("HOME"), ".config", "loomcycle")
-	_ = os.MkdirAll(configDir, 0o755)
-	_ = os.WriteFile(filepath.Join(configDir, "loomcycle.yaml"), []byte("p"), 0o644)
-
-	var stdout, stderr bytes.Buffer
-	code := RunDoctor(nil, &stdout, &stderr)
-	if code != 0 {
-		t.Errorf("exit=%d on local-provider happy path:\n%s", code, stdout.String())
-	}
-	if !strings.Contains(stdout.String(), "[PASS]  Provider ollama-local") {
-		t.Errorf("missing PASS for local provider:\n%s", stdout.String())
-	}
-}
-
-// TestDoctor_PostgresBackendEmptyDSN_FAILs — postgres backend with
-// no DSN is a clear operator misconfig.
-func TestDoctor_PostgresBackendEmptyDSN_FAILs(t *testing.T) {
-	withTempHome(t)
-	withStubLoader(t, &stubConfig{
-		providers: []string{},
-		backend:   "postgres",
-		pgDSN:     "",
-		listen:    freePort(t),
-	})
-	withEnv(t, "LOOMCYCLE_AUTH_TOKEN", "x")
-	configDir := filepath.Join(os.Getenv("HOME"), ".config", "loomcycle")
-	_ = os.MkdirAll(configDir, 0o755)
-	_ = os.WriteFile(filepath.Join(configDir, "loomcycle.yaml"), []byte("p"), 0o644)
-
-	var stdout, stderr bytes.Buffer
-	code := RunDoctor(nil, &stdout, &stderr)
-	if code != 1 {
-		t.Errorf("expected exit=1 on missing pg DSN; got %d\n%s", code, stdout.String())
-	}
-	if !strings.Contains(stdout.String(), "DSN empty") {
-		t.Errorf("expected DSN-empty hint:\n%s", stdout.String())
-	}
-}
-
-// TestDoctor_AggregatesPerAgentAndPerTierProviders — regression for
-// the v0.11.1 review finding: providers declared per-agent or via
-// user_tiers overlay must be visible to doctor, not just the
-// top-level provider_priority list. An operator running entirely off
-// per-agent pins (empty provider_priority) was previously invisible.
-func TestDoctor_AggregatesPerAgentAndPerTierProviders(t *testing.T) {
-	tmp := t.TempDir()
-	withTempHome(t)
-	withStubLoader(t, &stubConfig{
-		providers:      []string{},           // top-level empty
-		agentProviders: []string{"deepseek"}, // per-agent pin
-		tierProviders:  []string{"gemini"},   // per-user-tier overlay
-		backend:        "sqlite",
-		dataDir:        tmp,
-		listen:         freePort(t),
-	})
-	withEnv(t, "LOOMCYCLE_AUTH_TOKEN", "x")
-	withEnv(t, "DEEPSEEK_API_KEY", "")
-	withEnv(t, "GEMINI_API_KEY", "")
-	configDir := filepath.Join(os.Getenv("HOME"), ".config", "loomcycle")
-	_ = os.MkdirAll(configDir, 0o755)
-	_ = os.WriteFile(filepath.Join(configDir, "loomcycle.yaml"), []byte("p"), 0o644)
-
-	var stdout, stderr bytes.Buffer
-	_ = RunDoctor(nil, &stdout, &stderr)
-	out := stdout.String()
-	if !strings.Contains(out, "Provider deepseek") {
-		t.Errorf("expected per-agent provider deepseek in output:\n%s", out)
-	}
-	if !strings.Contains(out, "Provider gemini") {
-		t.Errorf("expected per-tier provider gemini in output:\n%s", out)
-	}
-	// Both should WARN (keys not set) not silently skipped.
-	if !strings.Contains(out, "[WARN]  Provider deepseek") {
-		t.Errorf("expected WARN for missing DEEPSEEK_API_KEY:\n%s", out)
-	}
-	if !strings.Contains(out, "[WARN]  Provider gemini") {
-		t.Errorf("expected WARN for missing GEMINI_API_KEY:\n%s", out)
-	}
-}
-
-// TestDoctor_PostgresBackendWithDSN_PASS — non-empty DSN passes
-// (real connectivity check is deferred to v0.11.2).
-func TestDoctor_PostgresBackendWithDSN_PASS(t *testing.T) {
-	withTempHome(t)
-	withStubLoader(t, &stubConfig{
-		providers: []string{},
-		backend:   "postgres",
-		pgDSN:     "postgres://user:secret@localhost/db",
-		listen:    freePort(t),
-	})
-	withEnv(t, "LOOMCYCLE_AUTH_TOKEN", "x")
-	configDir := filepath.Join(os.Getenv("HOME"), ".config", "loomcycle")
-	_ = os.MkdirAll(configDir, 0o755)
-	_ = os.WriteFile(filepath.Join(configDir, "loomcycle.yaml"), []byte("p"), 0o644)
-
-	var stdout, stderr bytes.Buffer
-	code := RunDoctor(nil, &stdout, &stderr)
-	if code != 0 {
-		t.Errorf("exit=%d; want 0:\n%s", code, stdout.String())
-	}
-	// DSN password masked
-	if !strings.Contains(stdout.String(), "user:***@localhost") {
-		t.Errorf("DSN password not masked in output:\n%s", stdout.String())
-	}
-	// Demonstrate the unused fmt import isn't really unused — silence linter
-	_ = fmt.Sprintf("")
-}
-
 // An AWS-authenticated provider is checked by whose credentials it would use,
 // not as a key-less "local provider"; a provider whose chain finds nothing is
 // a WARN with the reason, and the host workspace engine beside AWS
 // credentials is a WARN.
 func TestDoctor_AWSProvidersReportTheirIdentity(t *testing.T) {
-	tmp := t.TempDir()
-	withTempHome(t)
 	auth := config.ProviderAuth{Type: config.ProviderAuthSigV4, Region: "eu-central-1"}
-	withStubLoader(t, &stubConfig{
-		agentProviders: []string{"bedrock-claude"},
-		backend:        "sqlite",
-		dataDir:        tmp,
-		listen:         freePort(t),
-		awsProviders: map[string]AWSAuthProvider{
-			"bedrock-claude": {BaseURL: "https://bedrock-runtime.eu-central-1.amazonaws.com/anthropic", Auth: auth},
-			"bedrock-mantle": {BaseURL: "https://bedrock-mantle.eu-central-1.api.aws/v1", Auth: auth},
-		},
-		hostEngine: true,
-	})
 	orig := awsIdentityForDoctor
 	t.Cleanup(func() { awsIdentityForDoctor = orig })
 	awsIdentityForDoctor = func(_ context.Context, p AWSAuthProvider) (string, string, string, error) {
@@ -589,16 +373,17 @@ func TestDoctor_AWSProvidersReportTheirIdentity(t *testing.T) {
 		}
 		return "123456789012", "arn:aws:sts::123456789012:assumed-role/loomcycle-bedrock/i-0abc", "EC2RoleProvider", nil
 	}
-	withEnv(t, "LOOMCYCLE_AUTH_TOKEN", "x")
-	configDir := filepath.Join(os.Getenv("HOME"), ".config", "loomcycle")
-	_ = os.MkdirAll(configDir, 0o755)
-	_ = os.WriteFile(filepath.Join(configDir, "loomcycle.yaml"), []byte("p"), 0o644)
-
-	var stdout, stderr bytes.Buffer
-	if code := RunDoctor(nil, &stdout, &stderr); code != 0 {
-		t.Errorf("exit=%d; an AWS warning must not fail doctor:\n%s", code, stdout.String())
+	out, code := runDoctorWith(t, &stubConfig{
+		agentProviders: []string{"bedrock-claude"},
+		awsProviders: map[string]AWSAuthProvider{
+			"bedrock-claude": {BaseURL: "https://bedrock-runtime.eu-central-1.amazonaws.com/anthropic", Auth: auth},
+			"bedrock-mantle": {BaseURL: "https://bedrock-mantle.eu-central-1.api.aws/v1", Auth: auth},
+		},
+		hostEngine: true,
+	})
+	if code != 0 {
+		t.Errorf("exit=%d; an AWS warning must not fail doctor:\n%s", code, out)
 	}
-	out := stdout.String()
 	for _, want := range []string{
 		"[PASS]  Provider bedrock-claude",
 		"assumed-role/loomcycle-bedrock/i-0abc in account 123456789012, from EC2RoleProvider",
@@ -696,18 +481,7 @@ func TestDoctor_ReportsTheWorkspaceModeAndInertGrants(t *testing.T) {
 			wantNot: []string{"Personal workers"}},
 	} {
 		t.Run(c.ws.Mode+strings.Join(c.ws.InertGrants, ",")+fmt.Sprint(c.ws.LocalShared), func(t *testing.T) {
-			withTempHome(t)
-			withStubLoader(t, &stubConfig{backend: "sqlite", dataDir: t.TempDir(), listen: freePort(t), workspaces: c.ws})
-			configDir := filepath.Join(os.Getenv("HOME"), ".config", "loomcycle")
-			if err := os.MkdirAll(configDir, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(configDir, "loomcycle.yaml"), []byte("placeholder"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			var stdout, stderr bytes.Buffer
-			RunDoctor(nil, &stdout, &stderr)
-			out := stdout.String()
+			out, _ := runDoctorWith(t, &stubConfig{workspaces: c.ws})
 			for _, w := range c.want {
 				if !strings.Contains(out, w) {
 					t.Errorf("missing %q in:\n%s", w, out)
@@ -719,30 +493,5 @@ func TestDoctor_ReportsTheWorkspaceModeAndInertGrants(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// doctor opens no database, so on a Postgres store with several principals it
-// WARNs to check the SQL Memory temp_file_limit grant; a single-principal or
-// SQLite install is not nagged.
-func TestDoctor_MultiPrincipalPostgresWarnsAboutTheTempFileLimitGrant(t *testing.T) {
-	run := func(stub *stubConfig) string {
-		withTempHome(t)
-		withStubLoader(t, stub)
-		withEnv(t, "LOOMCYCLE_AUTH_TOKEN", "")
-		configDir := filepath.Join(os.Getenv("HOME"), ".config", "loomcycle")
-		_ = os.MkdirAll(configDir, 0o755)
-		_ = os.WriteFile(filepath.Join(configDir, "loomcycle.yaml"), []byte("p"), 0o644)
-		var stdout, stderr bytes.Buffer
-		RunDoctor(nil, &stdout, &stderr)
-		return stdout.String()
-	}
-	out := run(&stubConfig{listen: freePort(t), backend: "postgres", pgDSN: "postgres://u:p@h/db", principals: 2, loginable: 2})
-	if !strings.Contains(out, "[WARN]  SQL Memory temp_file_limit") {
-		t.Errorf("multi-principal postgres: want the temp_file_limit WARN:\n%s", out)
-	}
-	out = run(&stubConfig{listen: freePort(t), backend: "postgres", pgDSN: "postgres://u:p@h/db", principals: 1, loginable: 1})
-	if strings.Contains(out, "temp_file_limit") {
-		t.Errorf("single principal: no temp_file_limit WARN expected:\n%s", out)
 	}
 }

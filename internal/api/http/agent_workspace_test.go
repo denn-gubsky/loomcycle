@@ -19,7 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -71,7 +71,7 @@ func TestRunOnce_WorkspaceNarrowsFromParentToSubAgent(t *testing.T) {
 		done,                                                   // child
 		done,                                                   // parent
 	}}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "workspace.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "workspace.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestRegisterAgent_WorkspaceRoundTrip(t *testing.T) {
 		Agents:      map[string]config.AgentDef{},
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "dyn.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "dyn.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

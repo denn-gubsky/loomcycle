@@ -10,7 +10,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // TestSnapshot_SpanIsCopiedOntoFactsBEFORETheSessionIsDeleted.
@@ -41,7 +41,7 @@ import (
 //  4. The span carries the conversation's own words.
 func TestSnapshot_SpanIsCopiedOntoFactsBEFORETheSessionIsDeleted(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestSnapshot_SpanIsCopiedOntoFactsBEFORETheSessionIsDeleted(t *testing.T) {
 // chunk provenance to snapshot, and must not fail the sweep over it.
 func TestSnapshot_NoSQLMemoryIsANoOp(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -144,7 +144,7 @@ func TestSnapshot_NoSQLMemoryIsANoOp(t *testing.T) {
 // the delete had already run, the cascade would have taken the events with it.
 func TestSnapshot_TheSWEEPERSnapshotsBeforeItDeletes(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}

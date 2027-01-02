@@ -18,7 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -28,7 +28,7 @@ import (
 func capturePausedRun(t *testing.T, identity store.RunIdentity, agent string, transcript func(st store.Store, runID string)) (runID string, envelope []byte) {
 	t.Helper()
 	ctx := context.Background()
-	src, err := storesqlite.Open(filepath.Join(t.TempDir(), "source.db"))
+	src, err := teststore.Open(t, filepath.Join(t.TempDir(), "source.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

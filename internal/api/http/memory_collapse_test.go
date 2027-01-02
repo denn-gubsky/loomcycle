@@ -22,7 +22,7 @@ import (
 // EXISTS and is merely empty — which is the state these refusals are about.
 func withSqlMem(t *testing.T, srv *Server) {
 	t.Helper()
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}

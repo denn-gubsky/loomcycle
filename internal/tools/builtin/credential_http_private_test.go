@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/credential"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // privateAllowlist is LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST for these tests:
@@ -108,9 +108,9 @@ func TestMCPServerDef_HTTPServerOnAPrivateHostTakesACoveringCredential(t *testin
 	})
 }
 
-func policyEngineStore(t *testing.T) *sqlite.Store {
+func policyEngineStore(t *testing.T) teststore.Store {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

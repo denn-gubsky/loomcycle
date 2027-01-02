@@ -18,7 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	loommcp "github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 )
@@ -73,7 +73,7 @@ func configuredMCP(t *testing.T) (*Server, *draftAnswerProvider, store.Store) {
 // is built, also returning the HTTP server that is its connector.
 func configuredMCPWith(t *testing.T, edit func(*config.Config)) (*Server, *lchttp.Server, *draftAnswerProvider, store.Store) {
 	t.Helper()
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "mcp-configured.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "mcp-configured.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

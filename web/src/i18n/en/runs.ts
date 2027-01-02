@@ -187,6 +187,7 @@ export const runs = {
   "runs.terminal.awaiting": "idle — waiting for operator input",
   "runs.terminal.queued.userCap": "queued — waiting on your run cap",
   "runs.terminal.queued.tenantCap": "queued — waiting on your tenant's run cap",
+  "runs.terminal.queued.subRunCap": "queued — waiting for a free sub-agent slot",
   "runs.terminal.queued.slot": "queued — waiting for a run slot",
   "runs.terminal.position": ", position {n}",
   "runs.terminal.admitted": "admitted after {seconds} s",

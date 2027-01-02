@@ -13,7 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/credential/oauthtest"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -51,7 +51,7 @@ func TestA2AOpenStoredBearer_OAuthRefNeverSentAsWritten(t *testing.T) {
 // A peer credential naming a connected OAuth credential resolves, for the
 // peer's endpoint, to the credential's access token.
 func TestA2AOpenStoredBearer_ResolvesOAuthRef(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

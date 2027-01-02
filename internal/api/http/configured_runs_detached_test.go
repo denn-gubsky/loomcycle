@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -40,7 +40,7 @@ func newDetachedDraftHarness(t *testing.T) *detachedDraftHarness {
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
 	cfg.Env.AuthToken = ""
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "detached-draft.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "detached-draft.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

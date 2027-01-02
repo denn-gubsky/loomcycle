@@ -14,7 +14,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/erasure"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // The erasure census. Every column of the store whose name says it can hold a
@@ -263,10 +263,10 @@ type column struct {
 }
 
 // openCensusStore opens a store on a file and a second handle on that file.
-func openCensusStore(t *testing.T) (*sqlite.Store, *sql.DB, map[string][]column) {
+func openCensusStore(t *testing.T) (teststore.Store, *sql.DB, map[string][]column) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "census.db")
-	st, err := sqlite.Open(path)
+	st, err := teststore.SQLite(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}

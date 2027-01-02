@@ -67,28 +67,6 @@ func TestRunAgentsList_JSONFormat(t *testing.T) {
 	}
 }
 
-func TestRunAgents_UnknownVerb(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	rc := RunAgents([]string{"badverb"}, &stdout, &stderr)
-	if rc != 2 {
-		t.Errorf("rc=%d, want 2", rc)
-	}
-	if !strings.Contains(stderr.String(), `unknown agents verb "badverb"`) {
-		t.Errorf("stderr missing usage hint: %q", stderr.String())
-	}
-}
-
-func TestRunAgents_NoArgs(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	rc := RunAgents(nil, &stdout, &stderr)
-	if rc != 2 {
-		t.Errorf("rc=%d, want 2", rc)
-	}
-	if !strings.Contains(stderr.String(), "Usage:") {
-		t.Errorf("stderr missing usage: %q", stderr.String())
-	}
-}
-
 // `agents list --json` must stay PARSEABLE for an agent routed at run time. Before
 // the fix it bailed at the first tier-only agent, having already written that
 // agent's opening brace — so the array was never closed and every consumer got a

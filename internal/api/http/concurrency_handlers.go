@@ -27,6 +27,9 @@ type concurrencyStatsResponse struct {
 	// PerTenant is this replica's runs per tenant, while
 	// max_concurrent_runs_per_tenant is set. The shared tenant's key is "".
 	PerTenant map[string]tenantRunStat `json:"per_tenant,omitempty"`
+	// SubRuns is the sub-agents on this replica, while max_concurrent_sub_runs
+	// is set.
+	SubRuns *subRunStat `json:"sub_runs,omitempty"`
 	// Providers is every provider that caps anything, keyed by provider id.
 	// omitempty so the (common) uncapped deployment returns the leaner shape
 	// without a providers block.
@@ -38,6 +41,15 @@ type concurrencyStatsResponse struct {
 type tenantRunStat struct {
 	Active  int `json:"active"`
 	Waiting int `json:"waiting"`
+}
+
+// subRunStat is the sub-agents working, waiting for a sub-run slot, and waiting
+// for something else with their slot lent (a child, a person, a provider lane).
+type subRunStat struct {
+	Max    int `json:"max"`
+	Active int `json:"active"`
+	Queued int `json:"queued"`
+	Lent   int `json:"lent"`
 }
 
 // providerGateStat is one capped provider's live counts in the stats response.
@@ -103,6 +115,10 @@ func (s *Server) handleConcurrencyStats(w http.ResponseWriter, r *http.Request) 
 		Queued:  st.Queued,
 		Lent:    st.Lent,
 		PerUser: st.PerUser,
+	}
+	if s.subRunsCapped() {
+		sub := s.subRuns.Stats()
+		resp.SubRuns = &subRunStat{Max: s.cfg().Concurrency.MaxConcurrentSubRuns, Active: sub.Active, Queued: sub.Queued, Lent: sub.Lent}
 	}
 	if len(st.Tenants) > 0 {
 		resp.PerTenant = make(map[string]tenantRunStat, len(st.Tenants))

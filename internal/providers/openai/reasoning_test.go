@@ -17,7 +17,7 @@ import (
 //    back to the API."
 //
 // Capture: streaming reasoning_content deltas accumulate into
-// EventDone.Reasoning.
+// EventDone.Reasoning (checked beside the live events).
 // Replay: an assistant Message carrying Reasoning emits the
 // `reasoning_content` field on the next request body.
 // No-thinking: vanilla streams without reasoning_content stay clean
@@ -72,43 +72,6 @@ func TestReasoning_EmitsLiveEventThinking(t *testing.T) {
 	// EventDone.Reasoning.
 	if done.Reasoning != want {
 		t.Errorf("EventDone.Reasoning = %q, want %q (live emit must NOT break the buffered roundtrip)", done.Reasoning, want)
-	}
-}
-
-func TestReasoning_CaptureAccumulatesAcrossDeltas(t *testing.T) {
-	// Mimics DeepSeek V4 Pro: reasoning_content streams in chunks
-	// alongside content. The driver should accumulate both into
-	// the per-iteration buffers — content into EventText events,
-	// reasoning into the internal accumulator surfaced on
-	// EventDone.Reasoning.
-	frames := []string{
-		`data: {"model":"deepseek-v4-pro","choices":[{"index":0,"delta":{"reasoning_content":"Let me think... "}}]}` + "\n\n",
-		`data: {"model":"deepseek-v4-pro","choices":[{"index":0,"delta":{"reasoning_content":"the answer is 42."}}]}` + "\n\n",
-		`data: {"model":"deepseek-v4-pro","choices":[{"index":0,"delta":{"content":"42"}}]}` + "\n\n",
-		`data: {"model":"deepseek-v4-pro","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n",
-		`data: {"model":"deepseek-v4-pro","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5}}` + "\n\n",
-		"data: [DONE]\n\n",
-	}
-	srv := fakeStream(t, frames)
-	defer srv.Close()
-
-	d := New("test-key", srv.URL, streamhttp.Options{}, nil)
-	ch, err := d.Call(context.Background(), providers.Request{
-		Model:    "deepseek-v4-pro",
-		Messages: []providers.Message{{Role: "user", Content: []providers.ContentBlock{{Type: "text", Text: "hi"}}}},
-	})
-	if err != nil {
-		t.Fatalf("Call: %v", err)
-	}
-	var done providers.Event
-	for ev := range ch {
-		if ev.Type == providers.EventDone {
-			done = ev
-		}
-	}
-	want := "Let me think... the answer is 42."
-	if done.Reasoning != want {
-		t.Errorf("EventDone.Reasoning = %q, want %q", done.Reasoning, want)
 	}
 }
 

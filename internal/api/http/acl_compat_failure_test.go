@@ -14,7 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -31,7 +31,7 @@ func (aclVersionDown) AclVersion(context.Context, string) (int64, error) {
 // Before, the set was dropped with a log line and an isolated user reached
 // tenant-wide data the baseline denies it.
 func TestACLCompat_AResolutionFailureIsAuditedAndKeepsTheIsolatedDenies(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "down.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "down.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/appgrant"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
@@ -41,7 +41,7 @@ func appCode(t *testing.T, r tools.Result) string {
 // A Calc result written to a Memory key needs Memory set in the program's
 // grant, asked where the reference is resolved, not only by the outer check.
 func TestExecuteApp_CalcToCannotWriteAMemoryKeyTheGrantLeavesOut(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

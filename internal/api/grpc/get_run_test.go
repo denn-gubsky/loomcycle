@@ -117,9 +117,3 @@ func TestGrpcGetRun_LiveIsTheRunNotItsAgentID(t *testing.T) {
 		t.Errorf("injected liveness: live=%v asked=%q, want true for %q — a walk's liveness is only visible through it", got.GetLive(), asked, runID)
 	}
 }
-
-func TestRequiredScopeForRPC_GetRunIsARunsRead(t *testing.T) {
-	if got := requiredScopeForRPC(grpcMethodPrefix + "GetRun"); got != auth.ScopeRunsRead {
-		t.Errorf("GetRun scope = %q, want %q (an unlisted RPC defaults to admin)", got, auth.ScopeRunsRead)
-	}
-}

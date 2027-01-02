@@ -9,14 +9,14 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // pendingPruneFixture opens a real sqlite store holding `drained` acked rows and
 // one undrained row, all in the user queue of alice in tenant acme.
-func pendingPruneFixture(t *testing.T, drained int) *sqlite.Store {
+func pendingPruneFixture(t *testing.T, drained int) teststore.Store {
 	t.Helper()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "prune.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "prune.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -41,7 +41,7 @@ func pendingPruneFixture(t *testing.T, drained int) *sqlite.Store {
 
 // queued counts the fixture rows still stored, drained or not: MemoryPendingGet
 // does not filter on drained_at, so it sees a drained row until it is deleted.
-func queued(t *testing.T, st *sqlite.Store, total int) int {
+func queued(t *testing.T, st teststore.Store, total int) int {
 	t.Helper()
 	left := 0
 	for i := 0; i < total; i++ {

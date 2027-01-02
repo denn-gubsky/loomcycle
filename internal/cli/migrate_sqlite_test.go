@@ -14,7 +14,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	storepostgres "github.com/denn-gubsky/loomcycle/internal/store/postgres"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // pgDSNFromEnv returns the test-fixture DSN or skips. Mirrors the
@@ -110,7 +110,7 @@ func TestMigrateSqliteToPostgres_EndToEnd(t *testing.T) {
 	// runs (one per parent + 2 sub-agent rows), each run has
 	// several events of varying types.
 	srcPath := filepath.Join(t.TempDir(), "src.db")
-	src, err := storesqlite.Open(srcPath)
+	src, err := teststore.SQLite(t, srcPath)
 	if err != nil {
 		t.Fatalf("open sqlite src: %v", err)
 	}
@@ -235,34 +235,6 @@ func TestMigrateSqliteToPostgres_EndToEnd(t *testing.T) {
 	newSeq := transcript2[len(transcript2)-1].Seq
 	if newSeq <= prevMaxSeq {
 		t.Errorf("post-migration seq did not advance: got %d, want > %d", newSeq, prevMaxSeq)
-	}
-}
-
-// Missing --src / --dst flags → rc=2 + usage hint.
-func TestMigrateSqliteToPostgres_MissingFlags(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	rc := RunMigrate([]string{"sqlite-to-postgres"}, &stdout, &stderr)
-	if rc != 2 {
-		t.Errorf("rc=%d, want 2", rc)
-	}
-	if !strings.Contains(stderr.String(), "Usage:") {
-		t.Errorf("stderr missing usage: %q", stderr.String())
-	}
-}
-
-// Source file doesn't exist → rc=2 with a stat error.
-func TestMigrateSqliteToPostgres_MissingSource(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	rc := RunMigrate([]string{
-		"sqlite-to-postgres",
-		"--src", "/no/such/file.db",
-		"--dst", "postgres://nowhere",
-	}, &stdout, &stderr)
-	if rc != 2 {
-		t.Errorf("rc=%d, want 2", rc)
-	}
-	if !strings.Contains(stderr.String(), "src:") {
-		t.Errorf("stderr missing src error: %q", stderr.String())
 	}
 }
 

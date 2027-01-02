@@ -11,7 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -49,12 +49,12 @@ func TestToolModes_NoDeleteRefusesDeletesAndKeepsWritesInAModelRun(t *testing.T)
 	script.scripts = append(script.scripts, modesDone)
 
 	cfg.Concurrency = config.Concurrency{MaxConcurrentRuns: 8, MaxQueueDepth: 8}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "modes.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "modes.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}

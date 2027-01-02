@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/netguard"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // privateHosts is a private-host allowlist with an exact name, a suffix-style
@@ -152,9 +152,9 @@ func TestCanonicalURL_HTTPSEntriesAreByteIdenticalUnderAPolicy(t *testing.T) {
 	}
 }
 
-func newPolicyEngine(t *testing.T, p CleartextPolicy) (*Engine, *sqlite.Store) {
+func newPolicyEngine(t *testing.T, p CleartextPolicy) (*Engine, teststore.Store) {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

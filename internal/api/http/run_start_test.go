@@ -22,7 +22,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -731,7 +731,7 @@ func lockProbeServer(t *testing.T) (*goldenServer, *lockProbeProvider) {
 		},
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 8},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "lockprobe.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "lockprobe.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

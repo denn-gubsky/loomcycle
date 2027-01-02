@@ -217,7 +217,7 @@ func (p floodUntilProvider) Call(ctx context.Context, _ providers.Request) (<-ch
 	ch := make(chan providers.Event)
 	go func() {
 		defer close(ch)
-		text := strings.Repeat("a word or two, ", (64<<10)/15)
+		text := strings.Repeat("a word or two, ", (4<<10)/15)
 		for done := false; !done; {
 			ev := providers.Event{Type: providers.EventText, Text: text}
 			select {

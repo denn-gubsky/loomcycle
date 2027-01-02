@@ -10,8 +10,8 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -68,7 +68,7 @@ func TestRunPromoteGuard_AMembersRunPromotesOnlyOverItsOwnSubjectsRunVersions(t 
 			}{resumed(ops), "devs-name carols-name nobodys-name"}
 		}
 		for _, f := range holderFixtureFamilies() {
-			st, err := sqlite.Open(":memory:")
+			st, err := teststore.Open(t, ":memory:")
 			must(t, err)
 			t.Cleanup(func() { _ = st.Close() })
 			for name, p := range promoted {
@@ -158,7 +158,7 @@ func TestRunPromoteGuard_AMemberCannotBecomeTheHolderOfAColleaguesNameThroughARu
 // refused to every run, a tenant operator's too. The other families have no
 // registration.
 func TestMemberPromoteGuard_AMemberDoesNotPromoteUnderARegisteredAgentsName(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	must(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	agent := holderFixtureFamilies()[0]

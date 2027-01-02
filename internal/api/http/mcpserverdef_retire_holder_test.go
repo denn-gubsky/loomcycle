@@ -12,7 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 	loommcp "github.com/denn-gubsky/loomcycle/internal/tools/mcp"
@@ -25,7 +25,7 @@ import (
 func TestMCPServerDefRoute_AMemberCannotRetireTheOperatorsActiveServer(t *testing.T) {
 	cfg := makeBaseConfig()
 	cfg.Env.HTTPHostAllowlist = []string{"n8n.example.com"}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "mcp-retire.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "mcp-retire.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

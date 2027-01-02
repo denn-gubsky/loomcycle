@@ -11,7 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 	loommcp "github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 )
@@ -91,7 +91,7 @@ func TestIdentity_TenantComesFromThePrincipal(t *testing.T) {
 // its compiled set, as the MCP route's auth stamps it.
 func identityDirectory(t *testing.T, mode authz.Mode) (*mockConnector, func(p auth.Principal) context.Context, store.Store) {
 	t.Helper()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "identity.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "identity.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

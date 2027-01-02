@@ -7,11 +7,11 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 func TestStorePublisher_PublishNowImmediate(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -47,7 +47,7 @@ func TestStorePublisher_PublishNowImmediate(t *testing.T) {
 }
 
 func TestStorePublisher_PublishDeferredArmsScheduler(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestStorePublisher_NoStoreErrors(t *testing.T) {
 }
 
 func TestStorePublisher_DefaultTTLApplied(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -124,7 +124,7 @@ func holdAll(context.Context, string, string) (WriteDef, error) { return WriteDe
 
 // A hold overrides a deliver_at: the message waits for a release, not a clock.
 func TestWriter_HoldOverridesDeliverAt(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -147,7 +147,7 @@ func TestWriter_HoldOverridesDeliverAt(t *testing.T) {
 
 // The writer reports what max_messages trimmed, so every caller can say so.
 func TestWriter_ReportsDroppedOldest(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -170,7 +170,7 @@ func TestWriter_ReportsDroppedOldest(t *testing.T) {
 // Only the writer decides a message is held: a caller cannot pass the
 // reserved instant as a delivery time.
 func TestWriter_RefusesAReservedDeliverAt(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -196,7 +196,7 @@ func hookedDefs(_ context.Context, _, _ string) (WriteDef, error) {
 // governs it, the publisher's deliver_at and the origin. It wakes the worker,
 // not the channel's readers.
 func TestWriter_AHookedChannelAwaitsItsHooks(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

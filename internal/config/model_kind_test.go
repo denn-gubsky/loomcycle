@@ -19,96 +19,37 @@ models:
 ` + body
 }
 
-// TestModelKind_UnknownValueFailsLoad — a typo'd kind must not load as "chat".
-func TestModelKind_UnknownValueFailsLoad(t *testing.T) {
-	_, err := Load(writeCfg(t, `
-defaults: { provider: anthropic, model: claude-sonnet-4-6 }
-models:
-  decider: { provider: ollama, model: nimble, kind: decison }
-`))
-	if err == nil || !strings.Contains(err.Error(), `models.decider: kind "decison"`) {
-		t.Fatalf("err = %v, want a refusal naming models.decider and the bad kind", err)
+// TestModelKind_RefusedOutsideItsPlace — every place a models: alias may be
+// written refuses one tagged for another kind, and the error names the alias,
+// its kind and the place.
+func TestModelKind_RefusedOutsideItsPlace(t *testing.T) {
+	refuseEach(t, kindCfg(""), []refusal{
+		{"decision alias as an agent's model", "agents:\n  a: { model: decider, max_tokens: 100 }\n", says{`agent "a": model`, "models.decider is kind: decision", "kind: chat is needed"}},
+		{"embedder alias as an agent's model", "agents:\n  a: { model: embedding, max_tokens: 100 }\n", says{`agent "a": model`, "models.embedding is kind: embedder", "kind: chat is needed"}},
+		{"decision alias as a tier candidate", "tiers:\n  low: [decider]\n", says{"tiers.low[0]", "models.decider is kind: decision", "kind: chat is needed"}},
+		{"decision alias as a user tier's candidate", "user_tiers:\n  default:\n    tiers:\n      low: [decider]\n", says{"user_tiers.default.tiers.low[0]", "models.decider is kind: decision"}},
+		{"decision alias as an agent's tier candidate", "agents:\n  a:\n    tier: low\n    max_tokens: 100\n    models:\n      low: [decider]\n", says{`agent "a": models.low[0]`, "models.decider is kind: decision"}},
+		{"chat alias as the embedder", "memory:\n  embedder: { model: talker }\n", says{"memory.embedder.model", "models.talker is kind: chat", "kind: embedder is needed"}},
+		{"decision alias as the embedder", "memory:\n  embedder: { model: decider }\n", says{"memory.embedder.model", "models.decider is kind: decision", "kind: embedder is needed"}},
+		{"decision alias as a listwise reranker", "memory:\n  reranker: { model: decider }\n", says{"memory.reranker.model", "models.decider is kind: decision", "kind: chat is needed"}},
+		{"chat alias as a decision reranker", "memory:\n  reranker: { kind: decision, model: talker }\n", says{"memory.reranker.model", "models.talker is kind: chat", "kind: decision is needed"}},
+		{"embedder alias as the unit generator", "memory:\n  unit_generator: { model: embedding }\n", says{"memory.unit_generator.model", "models.embedding is kind: embedder", "kind: chat is needed"}},
+	})
+	refuseEach(t, speechBase, []refusal{
+		{"transcriber alias as an agent's model", "agents:\n  a: { model: whisper }\n", says{`agent "a": model: models.whisper is kind: transcriber`}},
+		{"synthesizer alias as an agent's model", "agents:\n  a: { model: phonon }\n", says{`agent "a": model: models.phonon is kind: synthesizer`}},
+		{"transcriber alias as a tier candidate", "tiers:\n  middle: [{ model: whisper }]\n", says{"models.whisper is kind: transcriber"}},
+		{"synthesizer alias as a tier candidate", "tiers:\n  middle: [{ model: phonon }]\n", says{"models.phonon is kind: synthesizer"}},
+		{"transcriber alias as the embedder", "memory:\n  embedder: { model: whisper }\n", says{"memory.embedder.model: models.whisper is kind: transcriber"}},
+		{"synthesizer alias as the embedder", "memory:\n  embedder: { model: phonon }\n", says{"memory.embedder.model: models.phonon is kind: synthesizer"}},
+		{"synthesizer alias as the ocr model", "transcription:\n  ocr: { engine: vision, model: phonon }\n", says{"transcription.ocr.model: models.phonon is kind: synthesizer"}},
+		{"synthesizer alias as the stt model", "transcription:\n  stt: { engine: openai-audio, provider: speech-local, model: phonon }\n", says{"transcription.stt.model: models.phonon is kind: synthesizer"}},
+		// A typo'd kind must not load as "chat".
+		{"an unknown kind", "  odd: { provider: anthropic, model: m, kind: decison }\n", says{`models.odd: kind "decison"`, "decision", "transcriber", "synthesizer"}},
+	})
+	for _, kind := range []string{ModelKindTranscriber, ModelKindSynthesizer} {
+		wantError(t, checkModelKind(map[string]ModelRef{"m": {Kind: kind}}, "m", ModelKindDecision), "kind: "+kind, "kind: decision is needed")
 	}
-}
-
-// TestModelKind_ATaggedAliasInTheWrongPlaceFailsLoad — every place a models:
-// alias may be written refuses one tagged for another kind, and the error names
-// the alias, its kind and the place.
-func TestModelKind_ATaggedAliasInTheWrongPlaceFailsLoad(t *testing.T) {
-	for _, c := range []struct {
-		name, body string
-		want       []string
-	}{
-		{"decision alias as an agent's model", `
-agents:
-  a: { model: decider, max_tokens: 100 }
-`, []string{`agent "a": model`, "models.decider is kind: decision", "kind: chat is needed"}},
-		{"embedder alias as an agent's model", `
-agents:
-  a: { model: embedding, max_tokens: 100 }
-`, []string{`agent "a": model`, "models.embedding is kind: embedder", "kind: chat is needed"}},
-		{"decision alias as a tier candidate", `
-tiers:
-  low: [decider]
-`, []string{"tiers.low[0]", "models.decider is kind: decision", "kind: chat is needed"}},
-		{"decision alias as a user tier's candidate", `
-user_tiers:
-  default:
-    tiers:
-      low: [decider]
-`, []string{"user_tiers.default.tiers.low[0]", "models.decider is kind: decision"}},
-		{"decision alias as an agent's tier candidate", `
-agents:
-  a:
-    tier: low
-    max_tokens: 100
-    models:
-      low: [decider]
-`, []string{`agent "a": models.low[0]`, "models.decider is kind: decision"}},
-		{"chat alias as the embedder", `
-memory:
-  embedder: { model: talker }
-`, []string{"memory.embedder.model", "models.talker is kind: chat", "kind: embedder is needed"}},
-		{"decision alias as the embedder", `
-memory:
-  embedder: { model: decider }
-`, []string{"memory.embedder.model", "models.decider is kind: decision", "kind: embedder is needed"}},
-		{"decision alias as a listwise reranker", `
-memory:
-  reranker: { model: decider }
-`, []string{"memory.reranker.model", "models.decider is kind: decision", "kind: chat is needed"}},
-		{"chat alias as a decision reranker", `
-memory:
-  reranker: { kind: decision, model: talker }
-`, []string{"memory.reranker.model", "models.talker is kind: chat", "kind: decision is needed"}},
-		{"embedder alias as the unit generator", `
-memory:
-  unit_generator: { model: embedding }
-`, []string{"memory.unit_generator.model", "models.embedding is kind: embedder", "kind: chat is needed"}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			_, err := Load(writeCfg(t, kindCfg(c.body)))
-			if err == nil {
-				t.Fatal("the config loaded; want a refusal")
-			}
-			for _, w := range c.want {
-				if !strings.Contains(err.Error(), w) {
-					t.Errorf("err = %q, want it to contain %q", err, w)
-				}
-			}
-		})
-	}
-}
-
-// kindWarnings are the advisories about an untagged alias.
-func kindWarnings(c *Config) []string {
-	var out []string
-	for _, w := range c.Warnings {
-		if strings.Contains(w, "declares no kind") {
-			out = append(out, w)
-		}
-	}
-	return out
 }
 
 // TestModelKind_AnUntaggedAliasInASpecialPlaceLoadsAndWarns — aliases written
@@ -120,11 +61,8 @@ func TestModelKind_AnUntaggedAliasInASpecialPlaceLoadsAndWarns(t *testing.T) {
 		{"decision reranker", "memory:\n  reranker: { kind: decision, model: plain }\n", "memory.reranker.model", "kind: decision"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			cfg, err := Load(writeCfg(t, kindCfg(c.body)))
-			if err != nil {
-				t.Fatalf("Load: %v", err)
-			}
-			got := kindWarnings(cfg)
+			cfg := mustLoadYAML(t, kindCfg(c.body))
+			got := warningsSaying(cfg, "declares no kind")
 			if len(got) != 1 || !strings.Contains(got[0], c.place) || !strings.Contains(got[0], "models.plain") ||
 				!strings.Contains(got[0], "`"+c.tag+"`") {
 				t.Errorf("warnings = %q, want one naming %s, models.plain and %s", got, c.place, c.tag)
@@ -137,7 +75,7 @@ func TestModelKind_AnUntaggedAliasInASpecialPlaceLoadsAndWarns(t *testing.T) {
 // model, so it says nothing in a chat place; a correctly tagged alias says
 // nothing anywhere; and a literal model name is never looked at.
 func TestModelKind_NoWarningWhereNothingIsAmiss(t *testing.T) {
-	cfg, err := Load(writeCfg(t, kindCfg(`
+	cfg := mustLoadYAML(t, kindCfg(`
 tiers:
   low: [plain, talker]
 agents:
@@ -148,19 +86,13 @@ memory:
   embedder: { model: embedding }
   reranker: { kind: decision, model: decider }
   unit_generator: { model: plain }
-`)))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if got := kindWarnings(cfg); len(got) != 0 {
+`))
+	if got := warningsSaying(cfg, "declares no kind"); len(got) != 0 {
 		t.Errorf("warnings = %q, want none", got)
 	}
 	// The listwise reranker is the one service block that takes a chat model.
-	cfg, err = Load(writeCfg(t, kindCfg("memory:\n  reranker: { model: plain }\n")))
-	if err != nil {
-		t.Fatalf("Load (listwise reranker): %v", err)
-	}
-	if got := kindWarnings(cfg); len(got) != 0 {
+	cfg = mustLoadYAML(t, kindCfg("memory:\n  reranker: { model: plain }\n"))
+	if got := warningsSaying(cfg, "declares no kind"); len(got) != 0 {
 		t.Errorf("listwise reranker on an untagged alias: warnings = %q, want none", got)
 	}
 }

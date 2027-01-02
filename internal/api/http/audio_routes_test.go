@@ -27,7 +27,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 	"github.com/denn-gubsky/loomcycle/internal/transcribe"
@@ -129,9 +129,9 @@ func withAudio(cfg *config.Config) {
 }
 
 // audioServer is an open-mode server with both engines on.
-func audioServer(t *testing.T, prov *speakingProvider, eng *hearingEngine) (*Server, *storesqlite.Store) {
+func audioServer(t *testing.T, prov *speakingProvider, eng *hearingEngine) (*Server, teststore.Store) {
 	t.Helper()
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "audio.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "audio.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

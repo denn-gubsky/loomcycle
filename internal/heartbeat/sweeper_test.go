@@ -11,16 +11,16 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // newTestStore opens a fresh sqlite store for the sweeper tests.
 // Sweeper logic is store-agnostic; using sqlite keeps the tests fast
 // and doesn't require a Postgres fixture.
-func newTestStore(t *testing.T) *sqlite.Store {
+func newTestStore(t *testing.T) teststore.Store {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test.db")
-	s, err := sqlite.Open(path)
+	s, err := teststore.Open(t, path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

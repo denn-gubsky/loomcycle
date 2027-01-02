@@ -12,7 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -95,7 +95,7 @@ func TestRunSlot_ASubAgentsCallsCarryNoSlot(t *testing.T) {
 		{Type: providers.EventDone, StopReason: "tool_use", Usage: &providers.Usage{InputTokens: 1, OutputTokens: 1}},
 	}
 	prov := &slotSeeingProvider{recordingScriptedProvider: recordingScriptedProvider{scripts: [][]providers.Event{spawn, endTurn(), endTurn()}, defaultS: endTurn()}}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "slot.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "slot.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,7 +2,6 @@ package config
 
 import (
 	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -18,16 +17,13 @@ agents:
 // TestAgentSpeech_LoadsFromYAML — the block is read as written, and an
 // explicit `enabled: false` is kept apart from an absent one.
 func TestAgentSpeech_LoadsFromYAML(t *testing.T) {
-	cfg, err := loadSpeech(t, agentSpeechOperator+`
+	cfg := mustLoadOn(t, speechBase, agentSpeechOperator+`
   quiet:
     speech: { enabled: false }
   talker:
     speech: { enabled: true, max_chars_per_run: 5000 }
   plain: {}
 `)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
 	if got, want := cfg.Agents["quiet"].Speech, (&AgentSpeech{Enabled: boolPtr(false)}); !reflect.DeepEqual(got, want) {
 		t.Errorf("quiet speech = %+v, want enabled=false", got)
 	}
@@ -39,79 +35,46 @@ func TestAgentSpeech_LoadsFromYAML(t *testing.T) {
 	}
 }
 
-// TestAgentSpeech_CapsOnlyLower — the lower-only rule is a REFUSAL at load: an
-// agent asking for more than the operator allows names both values. Equal is
-// allowed.
-func TestAgentSpeech_CapsOnlyLower(t *testing.T) {
-	_, err := loadSpeech(t, agentSpeechOperator+"  greedy:\n    speech: { max_chars_per_run: 20001 }\n")
-	const want = "speech.max_chars_per_run (20001) is above the operator's speech.max_chars_per_run (20000)"
-	if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), `agent "greedy"`) {
-		t.Errorf("err = %v, want it to contain %q", err, want)
-	}
-	if _, err := loadSpeech(t, agentSpeechOperator+"  even:\n    speech: { max_chars_per_run: 20000 }\n"); err != nil {
-		t.Errorf("a cap equal to the operator's must load: %v", err)
-	}
+// TestAgentSpeech_Refusals — the lower-only rule is a REFUSAL at load: an agent
+// asking for more than the operator allows is named with both values, and with
+// no cap written it is judged against the default one.
+func TestAgentSpeech_Refusals(t *testing.T) {
+	refuseEach(t, speechBase, []refusal{
+		{"a cap above the operator's", agentSpeechOperator + "  greedy:\n    speech: { max_chars_per_run: 20001 }\n",
+			says{`agent "greedy"`, "speech.max_chars_per_run (20001) is above the operator's speech.max_chars_per_run (20000)"}},
+		{"a cap above the default", "speech: { engine: openai-speech, default_language: en, voices: { en: { model: phonon, voice: Hadley } } }\n" +
+			"agents:\n  greedy:\n    speech: { max_chars_per_run: 100001 }\n", says{"(100000)"}},
+		{"negative cap", "agents:\n  a:\n    speech: { max_chars_per_run: -1 }\n", says{"speech.max_chars_per_run must be >= 0"}},
+		{"unknown key", "agents:\n  a:\n    speech: { enabled: true, voice: Hadley }\n", says{`speech: unknown key "voice"`}},
+		{"enabled not a bool", "agents:\n  a:\n    speech: { enabled: sometimes }\n", says{"`sometimes` into bool"}},
+	})
 }
 
-// TestAgentSpeech_CapsJudgedAgainstTheDefault — with no cap written by the
-// operator, the agent is judged against the default per-run cap.
-func TestAgentSpeech_CapsJudgedAgainstTheDefault(t *testing.T) {
-	const op = "speech: { engine: openai-speech, default_language: en, voices: { en: { model: phonon, voice: Hadley } } }\nagents:\n"
-	_, err := loadSpeech(t, op+"  greedy:\n    speech: { max_chars_per_run: 100001 }\n")
-	if err == nil || !strings.Contains(err.Error(), "(100000)") {
-		t.Errorf("err = %v, want a refusal against the default cap 100000", err)
-	}
-}
-
-// TestAgentSpeech_CapsInertWhenEngineOff — with no engine there is no cap to
-// exceed, so the agent's number is accepted (it binds once the operator
-// configures one, through the runtime's minimum).
-func TestAgentSpeech_CapsInertWhenEngineOff(t *testing.T) {
-	if _, err := loadSpeech(t, "agents:\n  early:\n    speech: { max_chars_per_run: 9000000 }\n"); err != nil {
-		t.Errorf("an agent cap with no operator block must load: %v", err)
-	}
-	if _, err := loadSpeech(t, "speech: { engine: off, max_chars_per_run: 10 }\nagents:\n  early:\n    speech: { max_chars_per_run: 9000000 }\n"); err != nil {
-		t.Errorf("an agent cap with engine: off must load: %v", err)
-	}
-}
-
-func TestAgentSpeech_RefusesBadValues(t *testing.T) {
-	for _, c := range []struct{ name, block, want string }{
-		{"negative cap", "{ max_chars_per_run: -1 }", "speech.max_chars_per_run must be >= 0"},
-		{"unknown key", "{ enabled: true, voice: Hadley }", `speech: unknown key "voice"`},
-		{"enabled not a bool", "{ enabled: sometimes }", "`sometimes` into bool"},
+// TestAgentSpeech_CapsAccepted — a cap equal to the operator's lowers nothing
+// and raises nothing. With no engine there is no cap to exceed, so any number
+// is accepted; it binds once the operator configures one, through the
+// runtime's minimum.
+func TestAgentSpeech_CapsAccepted(t *testing.T) {
+	for _, src := range []string{
+		agentSpeechOperator + "  even:\n    speech: { max_chars_per_run: 20000 }\n",
+		"agents:\n  early:\n    speech: { max_chars_per_run: 9000000 }\n",
+		"speech: { engine: off, max_chars_per_run: 10 }\nagents:\n  early:\n    speech: { max_chars_per_run: 9000000 }\n",
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			_, err := loadSpeech(t, "agents:\n  a:\n    speech: "+c.block+"\n")
-			if err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Errorf("err = %v, want it to contain %q", err, c.want)
-			}
-		})
+		mustLoadOn(t, speechBase, src)
 	}
 }
 
 // TestCheckAgentSpeech_JudgesAgainstTheLoadedOperator — the same check the
 // AgentDef overlay path calls, on a loaded config.
 func TestCheckAgentSpeech_JudgesAgainstTheLoadedOperator(t *testing.T) {
-	cfg, err := loadSpeech(t, agentSpeechOperator)
-	if err != nil {
-		t.Fatalf("load: %v", err)
+	cfg := mustLoadOn(t, speechBase, agentSpeechOperator)
+	for _, ok := range []*AgentSpeech{nil, {Enabled: boolPtr(false)}, {MaxCharsPerRun: 20000}} {
+		if err := cfg.CheckAgentSpeech(ok); err != nil {
+			t.Errorf("%+v: %v", ok, err)
+		}
 	}
-	if err := cfg.CheckAgentSpeech(nil); err != nil {
-		t.Errorf("nil block: %v", err)
-	}
-	if err := cfg.CheckAgentSpeech(&AgentSpeech{Enabled: boolPtr(false)}); err != nil {
-		t.Errorf("switching speech off: %v", err)
-	}
-	if err := cfg.CheckAgentSpeech(&AgentSpeech{MaxCharsPerRun: 20000}); err != nil {
-		t.Errorf("equal cap: %v", err)
-	}
-	if err := cfg.CheckAgentSpeech(&AgentSpeech{MaxCharsPerRun: 20001}); err == nil {
-		t.Error("a cap above the operator's was accepted")
-	}
-	if err := cfg.CheckAgentSpeech(&AgentSpeech{MaxCharsPerRun: -5}); err == nil {
-		t.Error("a negative cap was accepted")
-	}
+	wantError(t, cfg.CheckAgentSpeech(&AgentSpeech{MaxCharsPerRun: 20001}), "(20001) is above the operator's")
+	wantError(t, cfg.CheckAgentSpeech(&AgentSpeech{MaxCharsPerRun: -5}), "must be >= 0")
 }
 
 // TestMergeAgentSpeech_PerField — a set field in the overlay wins (an explicit
@@ -123,6 +86,10 @@ func TestMergeAgentSpeech_PerField(t *testing.T) {
 	want := &AgentSpeech{Enabled: boolPtr(false), MaxCharsPerRun: 10}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("merge = %+v, want %+v", got, want)
+	}
+	// A yaml override on an MD-discovered agent merges the same way.
+	if out := mergeAgentDef(AgentDef{Speech: base}, AgentDef{Speech: over}); !reflect.DeepEqual(out.Speech, want) {
+		t.Errorf("mergeAgentDef = %+v, want %+v", out.Speech, want)
 	}
 	*got.Enabled = true
 	if *base.Enabled != true || *over.Enabled != false {
@@ -149,18 +116,5 @@ func TestAgentSpeech_CloneIsDeep(t *testing.T) {
 	}
 	if !(&AgentSpeech{}).IsZero() || (&AgentSpeech{Enabled: boolPtr(false)}).IsZero() {
 		t.Error("IsZero must treat only the empty block as zero; enabled=false is set")
-	}
-}
-
-// TestMergeAgentDef_CarriesSpeech — a yaml override on an MD-discovered agent
-// merges the block per field like transcription.
-func TestMergeAgentDef_CarriesSpeech(t *testing.T) {
-	out := mergeAgentDef(
-		AgentDef{Speech: &AgentSpeech{Enabled: boolPtr(true), MaxCharsPerRun: 9}},
-		AgentDef{Speech: &AgentSpeech{Enabled: boolPtr(false)}},
-	)
-	want := &AgentSpeech{Enabled: boolPtr(false), MaxCharsPerRun: 9}
-	if !reflect.DeepEqual(out.Speech, want) {
-		t.Errorf("merged = %+v, want %+v", out.Speech, want)
 	}
 }

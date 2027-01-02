@@ -12,7 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // Every restore call site derives a restored dynamic volume under THIS host's
@@ -20,7 +20,7 @@ import (
 // volume here — so a volume row planted with a host path of its choosing
 // comes back pointing inside the target root, and nowhere else.
 func TestRestore_EveryCallSiteDerivesVolumesUnderItsOwnRoot(t *testing.T) {
-	src, err := storesqlite.Open(filepath.Join(t.TempDir(), "source.db"))
+	src, err := teststore.Open(t, filepath.Join(t.TempDir(), "source.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

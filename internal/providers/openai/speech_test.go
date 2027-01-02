@@ -343,13 +343,14 @@ func TestSynthesizeSpeech_EmptyAnswerIsAnError(t *testing.T) {
 // through the audio, and the error is the ctx's.
 func TestSynthesizeSpeech_CancelEndsTheCall(t *testing.T) {
 	for _, midBody := range []bool{false, true} {
-		release := make(chan struct{})
+		release, answering := make(chan struct{}), make(chan struct{})
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.Copy(io.Discard, r.Body)
 			if midBody {
 				_, _ = w.Write([]byte("RIFF"))
 				w.(http.Flusher).Flush()
 			}
+			close(answering)
 			select {
 			case <-r.Context().Done():
 			case <-release:
@@ -357,12 +358,14 @@ func TestSynthesizeSpeech_CancelEndsTheCall(t *testing.T) {
 		}))
 		d := New("k", srv.URL, streamhttp.Options{}, srv.Client())
 		ctx, cancel := context.WithCancel(context.Background())
-		time.AfterFunc(100*time.Millisecond, cancel)
 		done := make(chan error, 1)
 		go func() {
 			_, err := d.SynthesizeSpeech(ctx, speechReq)
 			done <- err
 		}()
+		<-answering
+		time.Sleep(10 * time.Millisecond) // the first bytes reach the client
+		cancel()
 		select {
 		case err := <-done:
 			if !errors.Is(err, context.Canceled) {
@@ -383,11 +386,11 @@ func TestSynthesizeSpeech_CancelEndsTheCall(t *testing.T) {
 func TestSynthesizeSpeech_NoHeaderTimeout(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
-		time.Sleep(300 * time.Millisecond)
+		time.Sleep(60 * time.Millisecond)
 		_, _ = io.WriteString(w, "RIFFslow")
 	}))
 	defer srv.Close()
-	d := New("", srv.URL, streamhttp.Options{HeaderTimeout: 50 * time.Millisecond}, nil)
+	d := New("", srv.URL, streamhttp.Options{HeaderTimeout: 10 * time.Millisecond}, nil)
 	res, err := d.SynthesizeSpeech(context.Background(), speechReq)
 	if err != nil {
 		t.Fatalf("a slow answer was cut off: %v", err)
@@ -395,7 +398,7 @@ func TestSynthesizeSpeech_NoHeaderTimeout(t *testing.T) {
 	if string(res.Audio) != "RIFFslow" {
 		t.Errorf("audio = %q", res.Audio)
 	}
-	if tr, ok := d.http.Transport.(*http.Transport); !ok || tr.ResponseHeaderTimeout != 50*time.Millisecond {
+	if tr, ok := d.http.Transport.(*http.Transport); !ok || tr.ResponseHeaderTimeout != 10*time.Millisecond {
 		t.Error("the chat client lost its header timeout")
 	}
 }

@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/credential"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // A webhook header naming a credential restricted by allowed_urls, through the
@@ -35,7 +35,7 @@ func TestWebhook_ARestrictedCredentialGoesOnlyToItsCallback(t *testing.T) {
 	}))
 	t.Cleanup(hop.Close)
 
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

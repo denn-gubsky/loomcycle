@@ -73,24 +73,16 @@ func TestSanitizeAnthropicToolSchema_FlattensInlineUnion(t *testing.T) {
 	}
 }
 
-// Regression guard: a plain object schema (the overwhelming common case)
-// must pass through BYTE-FOR-BYTE unchanged — no over-sanitizing.
-func TestSanitizeAnthropicToolSchema_PlainObjectUntouched(t *testing.T) {
-	raw := json.RawMessage(`{"type":"object","properties":{"x":{"type":"string"}},"required":["x"],"additionalProperties":false}`)
-	got := sanitizeAnthropicToolSchema(raw)
-	if string(got) != string(raw) {
-		t.Errorf("plain schema was modified:\n got: %s\nwant: %s", got, raw)
-	}
-}
-
-// A NESTED union must be preserved — Anthropic accepts nested
-// oneOf/anyOf/allOf; only the top level is forbidden. Over-sanitizing
-// here would regress currently-working tools.
-func TestSanitizeAnthropicToolSchema_NestedUnionPreserved(t *testing.T) {
-	raw := json.RawMessage(`{"type":"object","properties":{"payload":{"anyOf":[{"type":"string"},{"type":"number"}]}}}`)
-	got := sanitizeAnthropicToolSchema(raw)
-	if string(got) != string(raw) {
-		t.Errorf("nested union was altered (Anthropic accepts nested):\n got: %s\nwant: %s", got, raw)
+// Only a combinator at the top level is refused. Everything else passes byte for
+// byte: rewriting more would break tools that work.
+func TestSanitizeAnthropicToolSchema_AcceptedSchemasAreUntouched(t *testing.T) {
+	for name, raw := range map[string]string{
+		"plain object":   `{"type":"object","properties":{"x":{"type":"string"}},"required":["x"],"additionalProperties":false}`,
+		"a nested union": `{"type":"object","properties":{"payload":{"anyOf":[{"type":"string"},{"type":"number"}]}}}`,
+	} {
+		if got := sanitizeAnthropicToolSchema(json.RawMessage(raw)); string(got) != raw {
+			t.Errorf("%s was changed:\n got: %s\nwant: %s", name, got, raw)
+		}
 	}
 }
 

@@ -23,7 +23,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -133,7 +133,7 @@ func (r *revokeBob) Execute(ctx context.Context, _ json.RawMessage) (tools.Resul
 // A member's run that outlives the member's token stores no code, though one
 // principal is left.
 func TestCodeAuthors_ARunCannotWaitForTheDefaultToReopen(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "wait_code.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "wait_code.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestRestore_ReportsTheCodeItBroughtIn(t *testing.T) {
 // Closing who may store code stops no code already stored: a member still runs
 // the agent a member stored before.
 func TestCodeAuthors_StoredCodeKeepsRunning(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "stored_code.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "stored_code.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +330,7 @@ func TestCodeAuthors_ARunIsRefusedByItsTools(t *testing.T) {
 	for setting, admits := range map[codeauthor.Value]bool{codeauthor.Admin: false, codeauthor.Tenant: false, codeauthor.Member: true} {
 		for who, p := range starters {
 			t.Run(string(setting)+"/"+who, func(t *testing.T) {
-				st, err := storesqlite.Open(filepath.Join(t.TempDir(), "run_code.db"))
+				st, err := teststore.Open(t, filepath.Join(t.TempDir(), "run_code.db"))
 				if err != nil {
 					t.Fatal(err)
 				}

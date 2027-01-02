@@ -13,7 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/fluid/shell"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
 
@@ -32,7 +32,7 @@ func (c *fontToolConnector) FontDef(ctx context.Context, in json.RawMessage) (co
 // its principal, so a tenant operator uploads its own fonts and never reads
 // another tenant's, by def_id or by face hash.
 func TestGrpcFontDef_ConfinesEachTenantOperatorToItsOwnFonts(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

@@ -11,7 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // Every restore call site runs the memory-backend and document-source
@@ -22,7 +22,7 @@ import (
 // restart.
 func TestRestore_EveryCallSiteRevalidatesMemorySourceDefs(t *testing.T) {
 	const pass = "dp4-http-userinfo-password"
-	src, err := storesqlite.Open(filepath.Join(t.TempDir(), "source.db"))
+	src, err := teststore.Open(t, filepath.Join(t.TempDir(), "source.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

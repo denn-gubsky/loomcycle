@@ -2,7 +2,6 @@ package config
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 )
 
@@ -36,9 +35,7 @@ func TestCheckWebhookAuthoring_RefusesARuleReadAsAKeyNoBodyHas(t *testing.T) {
 		{"a spaced filter key", Webhook{Filters: []WebhookFilter{{Path: "$.re f", Op: "eq", Value: "x"}}}, "filters[0]"},
 		{"a quoted dedup key", Webhook{DedupKey: []string{"$.id", "$.a'b"}}, "dedup_key[1]"},
 	} {
-		if err := CheckWebhookAuthoring(tc.w); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: %v, want a refusal mentioning %q", tc.name, err, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) { wantError(t, CheckWebhookAuthoring(tc.w), tc.want) })
 	}
 
 	// The restore path's checks are unchanged.
@@ -54,9 +51,7 @@ func TestCheckWebhookAuthoring_RefusesARuleReadAsAKeyNoBodyHas(t *testing.T) {
 		Provider: "github", Events: []string{"push"},
 		EventShapes: map[string][]string{"push": {"$.ref", "!$.deleted == true"}},
 	}
-	if err := validateStaticWebhook("gh", static); err == nil || !strings.Contains(err.Error(), "webhooks.gh: event_shapes") {
-		t.Errorf("the yaml load accepted the rule: %v", err)
-	}
+	wantError(t, validateStaticWebhook("gh", static), "webhooks.gh: event_shapes")
 }
 
 // A body's numbers are compared as float64, so a literal at 2^53 equals the
@@ -93,8 +88,6 @@ func TestCheckWebhookAuthoring_RefusesANumberPastExactComparison(t *testing.T) {
 		{"value_from", Webhook{Metadata: map[string]any{"id": 1e20}, Filters: []WebhookFilter{{Path: "$.id", Op: "eq", ValueFrom: "metadata.id"}}}, "past 9007199254740991"},
 		{"a shape ==", Webhook{EventShapes: map[string][]string{"x": {"$.a", "$.id == 9007199254740993"}}}, `event_shapes["x"]`},
 	} {
-		if err := CheckWebhookAuthoring(tc.w); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: %v, want a refusal mentioning %q", tc.name, err, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) { wantError(t, CheckWebhookAuthoring(tc.w), tc.want) })
 	}
 }

@@ -9,7 +9,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -182,7 +182,7 @@ func TestMemberPromoteGuard_AMemberPromotesOnlyOverItsOwnNameOrNobodys(t *testin
 
 	for _, f := range holderFixtureFamilies() {
 		t.Run(string(f.fam), func(t *testing.T) {
-			st, err := sqlite.Open(":memory:")
+			st, err := teststore.Open(t, ":memory:")
 			must(t, err)
 			t.Cleanup(func() { _ = st.Close() })
 			cases := []struct {
@@ -252,7 +252,7 @@ func TestMemberPromoteGuard_AMemberPromotesOnlyOverItsOwnNameOrNobodys(t *testin
 // name: a member who promoted its own version over a name an operator later
 // shadowed statically still holds the tenant's pointer.
 func TestMemberPromoteGuard_TheTenantPointerDecidesBeforeAStaticDefinition(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	must(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	f := holderFixtureFamilies()[0]

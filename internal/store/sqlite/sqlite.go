@@ -69,22 +69,33 @@ type Store struct {
 // driver_default.go (pure-Go modernc) or driver_vec.go (CGO mattn +
 // sqlite-vec extension loading), depending on build tag.
 func Open(path string) (*Store, error) {
-	db, err := openDB(path)
+	s, _, err := openUnmigrated(path, "")
 	if err != nil {
-		return nil, fmt.Errorf("open sqlite: %w", err)
+		return nil, err
+	}
+	if err := s.migrate(context.Background()); err != nil {
+		_ = s.db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// openUnmigrated opens the database at path and leaves its schema as it is. The
+// string is the DSN, which names the same database to another connection.
+func openUnmigrated(path, pragmas string) (*Store, string, error) {
+	db, dsn, err := openDB(path, pragmas)
+	if err != nil {
+		return nil, "", fmt.Errorf("open sqlite: %w", err)
 	}
 	// SQLite is single-writer. Cap the connection pool to avoid
 	// SQLITE_BUSY storms; one writer + a few readers is plenty for v0.3.
 	db.SetMaxOpenConns(8)
 	db.SetMaxIdleConns(4)
-	db.SetConnMaxIdleTime(5 * time.Minute)
-
-	s := &Store{db: db, writeGate: make(chan struct{}, 1)}
-	if err := s.migrate(context.Background()); err != nil {
-		_ = db.Close()
-		return nil, err
+	if path != ":memory:" { // that database is gone with its last connection
+		db.SetConnMaxIdleTime(5 * time.Minute)
 	}
-	return s, nil
+
+	return &Store{db: db, writeGate: make(chan struct{}, 1)}, dsn, nil
 }
 
 // migrate creates the schema if needed. Idempotent. v0.3 schema is fixed; if

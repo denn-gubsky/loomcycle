@@ -8,12 +8,12 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auditchain"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // exportOf renders a chain as GET /v1/_audit does (the http package's own
 // test checks a real export against VerifyExport).
-func exportOf(t *testing.T, s *sqlite.Store, tenant string) []map[string]any {
+func exportOf(t *testing.T, s teststore.Store, tenant string) []map[string]any {
 	t.Helper()
 	ctx := context.Background()
 	head, err := s.AuditHeadGet(ctx, tenant)

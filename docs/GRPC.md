@@ -251,6 +251,9 @@ frame — `admission.reason` (`user_cap` | `tenant_cap` | `global_cap`) and
 twice: waiting on its user's cap, then for a slot. `RunRequest.admission:
 "reject"` refuses such a run at once with `RESOURCE_EXHAUSTED` instead;
 any value other than `wait`, `reject` or empty is `INVALID_ARGUMENT`.
+A sub-agent that waits for a sub-run slot reports `queued` with reason
+`sub_run_cap` on its own stream, with no position; its status stays
+`running`.
 `GetAgent` / `GetRun` report a queued run's current `queue_position` and
 `queue_reason`.
 

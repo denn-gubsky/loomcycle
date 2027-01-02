@@ -13,15 +13,15 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 const testPepper = "test-pepper-xyz"
 
-func operatorTokenDefFixture(t *testing.T) (*OperatorTokenDef, context.Context, *sqlite.Store, func()) {
+func operatorTokenDefFixture(t *testing.T) (*OperatorTokenDef, context.Context, teststore.Store, func()) {
 	t.Helper()
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

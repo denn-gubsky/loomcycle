@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -98,7 +98,7 @@ func TestSubAgent_InheritsPerAgentRunTimeout(t *testing.T) {
 		},
 	}
 
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "subagent_runtimeout.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "subagent_runtimeout.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

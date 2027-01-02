@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -79,36 +80,38 @@ func TestPark_AHoldForAPersonDoesNotSpendTheBudget(t *testing.T) {
 		"parked for input": {func(o *RunOptions) { o.Review = false; o.Interactive = true }, providers.EventAwaitingInput, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			var prov *clockedProvider
-			r := startReviewRun(t, ctx, func(o *RunOptions) {
-				prov = &clockedProvider{reviewProvider: o.Provider.(*reviewProvider)}
-				o.Provider = prov
-				if tc.mutate != nil {
-					tc.mutate(o)
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				var prov *clockedProvider
+				r := startReviewRun(t, ctx, func(o *RunOptions) {
+					prov = &clockedProvider{reviewProvider: o.Provider.(*reviewProvider)}
+					o.Provider = prov
+					if tc.mutate != nil {
+						tc.mutate(o)
+					}
+				})
+				r.waitFor(t, tc.held)
+				const heldFor = 300 * time.Millisecond
+				time.Sleep(heldFor)
+				// Sent now: a verdict from before the hold began is stale.
+				r.q <- verdict(tc.answer, "go on")
+				deadline := time.Now().Add(2 * time.Second)
+				for r.prov.calls() < 2 && time.Now().Before(deadline) {
+					time.Sleep(5 * time.Millisecond)
 				}
+				prov.mu.Lock()
+				active := append([]time.Duration(nil), prov.active...)
+				prov.mu.Unlock()
+				if len(active) < 2 {
+					t.Fatalf("the run made %d calls, want its next turn after the answer", len(active))
+				}
+				if active[1] > heldFor/2 {
+					t.Errorf("the next turn starts with %s active after a %s hold — the wait on a person was spent as budget", active[1], heldFor)
+				}
+				cancel()
+				r.finish(t)
 			})
-			r.waitFor(t, tc.held)
-			const heldFor = 300 * time.Millisecond
-			time.Sleep(heldFor)
-			// Sent now: a verdict from before the hold began is stale.
-			r.q <- verdict(tc.answer, "go on")
-			deadline := time.Now().Add(2 * time.Second)
-			for r.prov.calls() < 2 && time.Now().Before(deadline) {
-				time.Sleep(5 * time.Millisecond)
-			}
-			prov.mu.Lock()
-			active := append([]time.Duration(nil), prov.active...)
-			prov.mu.Unlock()
-			if len(active) < 2 {
-				t.Fatalf("the run made %d calls, want its next turn after the answer", len(active))
-			}
-			if active[1] > heldFor/2 {
-				t.Errorf("the next turn starts with %s active after a %s hold — the wait on a person was spent as budget", active[1], heldFor)
-			}
-			cancel()
-			r.finish(t)
 		})
 	}
 }

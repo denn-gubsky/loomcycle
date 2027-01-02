@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/credential"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 )
@@ -22,7 +22,7 @@ func TestRunBearer_ACredentialReferenceResolvesForTheServer(t *testing.T) {
 	covered := mcpServer(t, coveredSeen)
 	other := mcpServer(t, otherSeen)
 
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestRunBearer_ACredentialReferenceResolvesForTheServer(t *testing.T) {
 // cmd/loomcycle wires from it.
 func bearerEngine(t *testing.T) (*credential.Engine, func(context.Context, string, string) (string, []string, error)) {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

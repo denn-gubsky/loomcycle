@@ -14,7 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -85,7 +85,7 @@ func TestSubAgent_ResultObjectIsNotOverwrittenByAGrandchild(t *testing.T) {
 		say("the grandchild's answer"),
 		say("the child's answer"),
 	}}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "object.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "object.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

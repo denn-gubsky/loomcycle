@@ -11,7 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -38,7 +38,7 @@ func newMaxCtxTestServer(t *testing.T, agentMaxCtx int) (*httptest.Server, *reco
 	cfg.Env.AuthToken = ""
 	prov := &recordingProvider{}
 	sem := concurrency.New(4, 4, 100*time.Millisecond)
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "maxctx.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "maxctx.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

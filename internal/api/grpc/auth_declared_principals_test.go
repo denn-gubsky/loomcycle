@@ -18,7 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -27,7 +27,7 @@ import (
 // main.go wires them, a deployment whose only credential is a config principal
 // refuses a call with no bearer and serves the principal as itself.
 func TestGrpcAuth_DeclaredPrincipalsTurnAuthOn(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "grpc-declared.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "grpc-declared.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
