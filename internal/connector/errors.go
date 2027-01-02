@@ -188,6 +188,15 @@ var (
 	// must not become an existence oracle. Transports map to NotFound / 404.
 	ErrRunNotInFlight = errors.New("connector: no in-flight run for run_id")
 
+	// ErrRunQueued is returned by SteerRun, RetuneRun, CancelTurn and
+	// CompactRun for a run that was accepted and has not started: it waits for
+	// a run slot, or has one and is being set up. Nothing was stored or
+	// delivered, and the same call can succeed once the run has started. Only
+	// a caller that may reach the run gets it; any other still gets
+	// ErrRunNotInFlight. Transports map to FailedPrecondition / HTTP 409 with
+	// the code RunQueuedCode.
+	ErrRunQueued error = runQueuedError{}
+
 	// ErrSteerQueueFull is returned by SteerRun when the run's steer buffer is
 	// full (back-pressure against a stuck run). Transports map to
 	// ResourceExhausted / HTTP 429.
@@ -963,3 +972,15 @@ func (e *ReviewRoundError) Error() string {
 }
 
 func (e *ReviewRoundError) Unwrap() error { return ErrReviewRoundMismatch }
+
+// RunQueuedCode is the machine code of ErrRunQueued on every transport.
+const RunQueuedCode = "run_queued"
+
+type runQueuedError struct{}
+
+func (runQueuedError) Error() string {
+	return "the run has not started yet: it is queued or starting; try again once it has started"
+}
+
+// ErrorCode is read by errclassify, and through it by gRPC and MCP.
+func (runQueuedError) ErrorCode() string { return RunQueuedCode }

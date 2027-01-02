@@ -713,6 +713,8 @@ func (a *runAdmission) takeSlot() error {
 				return err
 			}
 			a.registered, a.releaseCancel = true, release
+			s.markStarting(runID, sessionID)
+			a.deferToEnd(func() { s.clearStarting(runID) })
 			if a.cb.OnQueued != nil {
 				a.cb.OnQueued()
 			}

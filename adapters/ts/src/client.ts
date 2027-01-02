@@ -855,7 +855,10 @@ export class LoomcycleClient {
    *  while a non-interactive run writes its final answer makes the run take
    *  one more turn, and that turn's answer is the run's result. Once the run
    *  has finished, a message is refused as not in flight
-   *  ({@link NotFoundError}, 404) rather than accepted and never read.
+   *  ({@link NotFoundError}, 404) rather than accepted and never read. A run
+   *  of yours that is queued, or still starting, refuses it with a 409 whose
+   *  `code` is `run_queued` (`retryable` is true): nothing was delivered, send
+   *  it again once the run has started.
    *
    *  Raises {@link UnavailableError} (503, steering off / no run),
    *  {@link AuthError} (401). A full steer queue surfaces as a 429.
@@ -916,7 +919,8 @@ export class LoomcycleClient {
    *  `setRunBreakpoints`.
    *
    *  Raises {@link NotFoundError} (404, no in-flight run — which is also what a
-   *  run belonging to another tenant returns, deliberately), and 422 when no
+   *  run belonging to another tenant returns, deliberately), a 409 with `code`
+   *  `run_queued` while the run has not started (`retryable`), and 422 when no
    *  override is supplied at all. */
   async retuneRun(
     runId: string,
@@ -1302,7 +1306,8 @@ export class LoomcycleClient {
   /**
    * Compact a run's conversation: summarize the history to free context and
    * continue from the summary. Targets the run by `runId`. A live run must be
-   * PARKED (awaiting input) — a mid-turn run rejects (RunBusyError / 409).
+   * PARKED (awaiting input) — a mid-turn run rejects (RunBusyError / 409), and
+   * so does one that has not started (409, code `run_queued`).
    * Returns `{ compacted, before_tokens, after_tokens, applied }`, where
    * `applied` is "live", "marker", or "noop". Mirrors
    * POST /v1/runs/{run_id}/compact.
@@ -2206,7 +2211,10 @@ export class LoomcycleClient {
    * them only.
    *
    * Rejects with RunBusyError (409) when the run isn't mid-turn or isn't
-   * interactive, and AgentNotFoundError (404) for an unknown / cross-tenant run.
+   * interactive (also before its first turn has begun: that turn then runs),
+   * with a 409 of code `run_queued` (`retryable`) while the run has not
+   * started, and with AgentNotFoundError (404) for an unknown / cross-tenant
+   * run.
    * Mirrors POST /v1/runs/{run_id}/cancel. (RFC BH)
    */
   async cancelTurn(

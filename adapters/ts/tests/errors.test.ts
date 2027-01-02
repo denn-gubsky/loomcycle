@@ -575,6 +575,12 @@ describe("retryable on the other classes", () => {
     expect(e.retryable).toBe(true);
   });
 
+  it("is true for a 409 run_queued, which clears when the run starts", async () => {
+    const e = await errorFor(409, { code: "run_queued", error: "the run has not started yet: it is queued or starting; try again once it has started" });
+    expect(e.constructor).toBe(LoomcycleError);
+    expect([e.code, e.retryable]).toEqual(["run_queued", true]);
+  });
+
   it("tells a volume that could not be read from one whose row is corrupt", async () => {
     const passing = await errorFor(503, { code: "volume_unavailable", error: "volume_unavailable: volume \"v\" could not be read" });
     expect(passing).toBeInstanceOf(UnavailableError);

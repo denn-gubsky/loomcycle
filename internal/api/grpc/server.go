@@ -2075,6 +2075,9 @@ func usageToProto(u *providers.Usage) *loomcyclepb.Usage {
 // package's compactErr — so the mapping stays in sync with the REST surface
 // without leaking the concrete type). Unrecognized errors map to Internal.
 func compactErrToStatus(err error) error {
+	if errors.Is(err, connector.ErrRunQueued) {
+		return runQueuedStatus(err)
+	}
 	var hse interface{ HTTPStatus() int }
 	if errors.As(err, &hse) {
 		switch hse.HTTPStatus() {

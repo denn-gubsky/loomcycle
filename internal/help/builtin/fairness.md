@@ -107,6 +107,12 @@ turns with runs, with no timeout; it is not a run, so it has no row and no
   reports `status: "queued"`, `queue_position` and `queue_reason` while
   it waits. For `user_cap` the position counts only that user's waiting
   runs, for `tenant_cap` only that tenant's on this replica.
+- Its run id is known while it waits, but it takes no steering yet: a
+  message, a retune, a turn cancel or a compaction sent to it is refused
+  with 409 `run_queued` (gRPC FAILED_PRECONDITION with that reason; MCP a
+  retryable error with that code) until it has started. Nothing was
+  applied, so make the same call again once it runs. Cancelling the whole
+  run works while it waits.
 - A run still queued when loomcycle stops is queued again at the next
   boot, under the same run id, in the order it first queued, and runs to
   its end. Its caller's connection ended with the stop: read it, or
