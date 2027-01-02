@@ -248,8 +248,9 @@ var walkRowReaders = map[string]bool{
 	"http.listWalks": true, "http.handleListWalks": true, "http.ListWalks": true,
 	"http.walkRuns": true, "http.handleListRuns": true, "http.ListWalkRuns": true,
 	"http.handleGetRun": true, "http.handleGetAgent": true, "http.GetRun": true, "http.GetRunByRunID": true,
-	"http.view":   true, // the stream of walks (walkStream)
-	"grpc.GetRun": true, "grpc.GetAgent": true, "grpc.ListWalkRuns": true, "grpc.ListWalks": true,
+	"http.walkSteps": true,
+	"http.view":      true, // the stream of walks (walkStream)
+	"grpc.GetRun":    true, "grpc.GetAgent": true, "grpc.ListWalkRuns": true, "grpc.ListWalks": true,
 }
 
 // TestWalkRead_EveryRunReaderSaysHowItTreatsAColleaguesWalk holds the list

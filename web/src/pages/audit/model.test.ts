@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isWarnType, pageInfo, payloadPretty, payloadPreview, rowTime, toRFC3339 } from "./model";
+import { PAGE_SIZE, isWarnType, pageCount, payloadPretty, payloadPreview, rowTime, toRFC3339 } from "./model";
 
 describe("rowTime", () => {
   const now = new Date(2026, 11, 3, 15, 0, 0);
@@ -39,14 +39,10 @@ describe("payloadPreview", () => {
   });
 });
 
-describe("pageInfo", () => {
-  it("counts pages and the ends", () => {
-    expect(pageInfo(0, 120, 50)).toEqual({ page: 1, pages: 3, hasPrev: false, hasNext: true });
-    expect(pageInfo(100, 120, 50)).toEqual({ page: 3, pages: 3, hasPrev: true, hasNext: false });
-  });
-  it("shows one page when there are no events", () => {
-    expect(pageInfo(0, 0, 50)).toEqual({ page: 1, pages: 1, hasPrev: false, hasNext: false });
-  });
+it("pageCount is at least one and rounds up", () => {
+  expect(pageCount(0)).toBe(1);
+  expect(pageCount(PAGE_SIZE)).toBe(1);
+  expect(pageCount(PAGE_SIZE + 1)).toBe(2);
 });
 
 describe("toRFC3339 / isWarnType", () => {
