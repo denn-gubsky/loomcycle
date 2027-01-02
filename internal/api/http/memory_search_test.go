@@ -15,6 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem/sqlmemtest"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -280,7 +281,7 @@ func seedDocumentChunk(t *testing.T, vs *searchVectorStore, mgr *sqlmem.Manager,
 // projection that swapped the fields.
 func TestMemorySearch_DocumentHitCarriesItsDocumentAndHeading(t *testing.T) {
 	s, vs := memorySearchServer(t)
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
+	mgr, err := sqlmemtest.New(sqlmem.Config{Root: t.TempDir()})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}

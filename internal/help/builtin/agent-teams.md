@@ -126,6 +126,10 @@ research, …).
   `needs_person` names the runs in the walk that wait for a person: a paused
   walk, a question, a run parked for a message, an answer held for review.
   `GET /v1/walks/stream` (MCP `stream_walks`) sends their changes live.
+  A person sees the walks they started. A rule `allow read walk:project/p-17`
+  also shows them colleagues' walks with that label, in the listing, in run
+  reads and on the stream, as rows marked `content: "withheld"`: no result, spec, draft, error or
+  held answer, and no right to act on the run.
 - **What a walk cost.** `"parent_context": {"function_key": "app:project:alpha"}`
   on `op=run` books the whole walk under that key: every model call in it, a
   member's sub-agents included. Read it with `GET /v1/_usage?group_by=function_key`.
@@ -929,7 +933,8 @@ yourself.
   role? Build it with the `agent/assistant` agent first, or declare it in the
   team itself (see "A team's own agents").
 - **Hooks.** A state may carry `hooks` / `tool_hooks`, added to every run it
-  starts; the TeamDef's own `hooks` take `run_end` for the walk. An agent
+  starts; the TeamDef's own `hooks` take `run_end` for the walk, which names
+  its team, end state, board chunk and labels in `walk`. An agent
   inside a run cannot add, change or drop them. A new team it creates has none.
   A team that has hooks, on the walk, on a state or on an agent a state runs,
   is not a run's to change at all: a run may fork it with new `colors` or

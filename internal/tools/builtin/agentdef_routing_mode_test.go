@@ -3,7 +3,6 @@ package builtin
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -14,8 +13,6 @@ import (
 // tests pin how AgentDef create/fork keep it one choice: the live incident was
 // a fork that added provider:ollama-local + a model to a tier:middle agent,
 // kept the tier, and fell back to a paid provider the author meant to leave.
-
-const pinTierRefusal = "cannot set both explicit provider/model pin and tier (pick one)"
 
 // storedRouting forks/creates through the tool and returns the stored row's
 // routing fields as the runtime reads them back (lookup.AgentFromDefRow).
@@ -37,101 +34,52 @@ func storedRouting(t *testing.T, tool *AgentDef, ctx context.Context, call strin
 	return def
 }
 
-func TestAgentDefFork_PinOverlayClearsParentTier(t *testing.T) {
+// A fork that sends one choice drops the other, which would still win when
+// the stored version is resolved. Queue-aware routing chooses among a tier's
+// candidates, so it goes with the tier. Effort qualifies either and stays.
+func TestAgentDefFork_AChoiceOfRouteReplacesTheParents(t *testing.T) {
 	tool, ctx, cleanup := agentDefFixture(t)
 	defer cleanup()
+	tool.Cfg.Agents["planner"] = config.AgentDef{Tier: "middle", Effort: "high"}
+	storedRouting(t, tool, ctx, createInput("walker", `{"tier":"middle","effort":"high","routing":{"queue_aware":true}}`))
 
-	storedRouting(t, tool, ctx, `{"op":"create","name":"walker","overlay":{"tier":"middle","system_prompt":"walk"}}`)
-	got := storedRouting(t, tool, ctx, `{"op":"fork","name":"walker","overlay":{"provider":"ollama-local","model":"qwen3:32b"}}`)
-
-	if got.Tier != "" {
-		t.Errorf("forked row kept tier %q beside the pin — the tier would still win at resolution", got.Tier)
-	}
-	if got.Provider != "ollama-local" || got.Model != "qwen3:32b" {
-		t.Errorf("forked row pin = (%q, %q), want (ollama-local, qwen3:32b)", got.Provider, got.Model)
-	}
-}
-
-// A model alone is a pin too: it must clear the tier the same way.
-func TestAgentDefFork_ModelOnlyOverlayClearsParentTier(t *testing.T) {
-	tool, ctx, cleanup := agentDefFixture(t)
-	defer cleanup()
-
-	storedRouting(t, tool, ctx, `{"op":"create","name":"walker","overlay":{"tier":"middle","effort":"high"}}`)
-	got := storedRouting(t, tool, ctx, `{"op":"fork","name":"walker","overlay":{"model":"local-medium"}}`)
-
-	if got.Tier != "" || got.Model != "local-medium" {
-		t.Errorf("forked row (model %q, tier %q), want (local-medium, \"\")", got.Model, got.Tier)
-	}
-	// effort qualifies either mode and survives the switch.
-	if got.Effort != "high" {
-		t.Errorf("effort = %q, want high (routing switch must not touch effort)", got.Effort)
-	}
-}
-
-func TestAgentDefFork_TierOverlayClearsParentPin(t *testing.T) {
-	tool, ctx, cleanup := agentDefFixture(t)
-	defer cleanup()
-
-	// "researcher" is a static agent pinned to anthropic/claude-haiku-4-5.
-	got := storedRouting(t, tool, ctx, `{"op":"fork","name":"researcher","overlay":{"tier":"low"}}`)
-
-	if got.Provider != "" || got.Model != "" {
-		t.Errorf("forked row kept pin (%q, %q) beside tier — the pin would win at resolution", got.Provider, got.Model)
-	}
-	if got.Tier != "low" {
-		t.Errorf("tier = %q, want low", got.Tier)
-	}
-}
-
-// A tier-routed STATIC agent can be pinned by a fork: the bootstrapped lineage
-// root carries the tier, and the fork's pin replaces it.
-func TestAgentDefFork_StaticTierAgentForkedToPinIsPinned(t *testing.T) {
-	tool, ctx, cleanup := agentDefFixture(t)
-	defer cleanup()
-	tool.Cfg.Agents["planner"] = config.AgentDef{
-		Tier:         "middle",
-		SystemPrompt: "plan",
-		Tools:        []string{"Read"},
-	}
-
-	got := storedRouting(t, tool, ctx, `{"op":"fork","name":"planner","overlay":{"provider":"ollama-local","model":"qwen3:32b"}}`)
-
-	if got.Tier != "" || got.Provider != "ollama-local" || got.Model != "qwen3:32b" {
-		t.Errorf("fork of tier static = (provider %q, model %q, tier %q), want (ollama-local, qwen3:32b, \"\")",
-			got.Provider, got.Model, got.Tier)
-	}
-}
-
-func TestAgentDefFork_OverlayWithPinAndTierIsRefused(t *testing.T) {
-	tool, ctx, cleanup := agentDefFixture(t)
-	defer cleanup()
-
-	for _, ov := range []string{
-		`{"provider":"ollama-local","tier":"middle"}`,
-		`{"model":"qwen3:32b","tier":"middle"}`,
+	for _, tc := range []struct {
+		what, parent, overlay         string
+		provider, model, tier, effort string
+	}{
+		{"a tier to a pin", "walker", `{"provider":"ollama-local","model":"qwen3:32b"}`, "ollama-local", "qwen3:32b", "", "high"},
+		// A model alone is a pin too.
+		{"a tier to a model", "walker", `{"model":"local-medium"}`, "", "local-medium", "", "high"},
+		{"a yaml agent's tier to a pin", "planner", `{"provider":"ollama-local","model":"qwen3:32b"}`, "ollama-local", "qwen3:32b", "", "high"},
+		// "researcher" is a yaml agent pinned to anthropic/claude-haiku-4-5.
+		{"a yaml agent's pin to a tier", "researcher", `{"tier":"low"}`, "", "", "low", ""},
 	} {
-		res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"fork","name":"researcher","overlay":`+ov+`}`))
-		if !res.IsError {
-			t.Errorf("fork overlay %s: want refusal, got %s", ov, res.Text)
-			continue
-		}
-		if !strings.Contains(res.Text, pinTierRefusal) {
-			t.Errorf("fork overlay %s: refusal %q does not carry the yaml wording", ov, res.Text)
-		}
+		t.Run(tc.what, func(t *testing.T) {
+			got := storedRouting(t, tool, ctx, `{"op":"fork","name":"`+tc.parent+`","overlay":`+tc.overlay+`}`)
+			if got.Provider != tc.provider || got.Model != tc.model || got.Tier != tc.tier || got.Effort != tc.effort || got.Routing != nil {
+				t.Errorf("stored provider %q model %q tier %q effort %q routing %+v, want %q %q %q %q and no routing",
+					got.Provider, got.Model, got.Tier, got.Effort, got.Routing, tc.provider, tc.model, tc.tier, tc.effort)
+			}
+		})
 	}
 }
 
-func TestAgentDefCreate_PinAndTierIsRefused(t *testing.T) {
+func TestAgentDef_BothRoutesAtOnceAreRefused(t *testing.T) {
 	tool, ctx, cleanup := agentDefFixture(t)
 	defer cleanup()
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"both","overlay":{"provider":"anthropic","model":"claude-haiku-4-5","tier":"middle"}}`))
-	if !res.IsError {
-		t.Fatalf("create with pin + tier: want refusal, got %s", res.Text)
-	}
-	if !strings.Contains(res.Text, pinTierRefusal) {
-		t.Errorf("refusal %q does not carry the yaml wording", res.Text)
+	const (
+		pinAndTier = "cannot set both explicit provider/model pin and tier (pick one)" // the yaml loader's wording
+		queueOnPin = "routing.queue_aware chooses among a tier's candidates"
+	)
+	for _, tc := range []struct{ op, name, overlay, mentions string }{
+		{"create", "both", `{"provider":"anthropic","model":"claude-haiku-4-5","tier":"middle"}`, pinAndTier},
+		{"fork", "researcher", `{"provider":"ollama-local","tier":"middle"}`, pinAndTier},
+		{"fork", "researcher", `{"model":"qwen3:32b","tier":"middle"}`, pinAndTier},
+		{"create", "both", `{"provider":"anthropic","model":"claude-haiku-4-5","routing":{"queue_aware":true}}`, queueOnPin},
+		// The overlay alone is fine; its parent is pinned.
+		{"fork", "researcher", `{"routing":{"queue_aware":true}}`, queueOnPin},
+	} {
+		wantRefused(t, agentDefOp(t, tool, ctx, tc.op, tc.name, tc.overlay), tc.op+" "+tc.overlay, tc.mentions)
 	}
 	if _, err := tool.Store.AgentDefGetActive(ctx, "", "both"); err == nil {
 		t.Error("a refused create still stored a row")

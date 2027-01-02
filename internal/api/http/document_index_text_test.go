@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem/sqlmemtest"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -27,7 +28,7 @@ import (
 // skipped rather than embedded as its envelope.
 func TestReembed_ChunkKeepsItsIndexTextAndImageDescription(t *testing.T) {
 	srv, newEmb, vs := vectorAdminFixture(t, true)
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
+	mgr, err := sqlmemtest.New(sqlmem.Config{Root: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +118,7 @@ func TestReembed_ChunkKeepsItsIndexTextAndImageDescription(t *testing.T) {
 // a real run re-indexes a chunk still carrying its pre-header text.
 func TestDocumentReindex_EndpointDryRunsThenFixesAnOldChunk(t *testing.T) {
 	srv, emb, vs := vectorAdminFixture(t, true)
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
+	mgr, err := sqlmemtest.New(sqlmem.Config{Root: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}

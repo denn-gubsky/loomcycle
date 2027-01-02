@@ -601,6 +601,7 @@ func lifecycleCall(h *Hook, ident Identity, info LifecycleInfo) LifecycleHookCal
 		Status: info.Status, Error: info.Error,
 		Trigger: info.Trigger, ContextTokens: info.ContextTokens, Window: info.Window,
 		BeforeTokens: info.BeforeTokens, AfterTokens: info.AfterTokens,
+		Walk: info.Walk,
 	}
 }
 
@@ -728,6 +729,9 @@ type LifecycleInfo struct {
 	Window        int
 	BeforeTokens  int
 	AfterTokens   int
+
+	// Walk is set for the end of a team walk's own run.
+	Walk *WalkInfo
 }
 
 // Stop outcomes.

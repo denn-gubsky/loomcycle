@@ -639,7 +639,9 @@ jobs:
     # length. Each is split by test name (scripts/ci/split-tests.sh deals the
     # sorted names round-robin, so every test lands in exactly one part).
     # cmd/loomcycle is split too since 2026-12-23: whole, it took 33 to 54
-    # minutes from night to night and then passed its 60. The sqlite store and
+    # minutes from night to night and then passed its 60. tools/builtin is in
+    # three since 2027-01-02: its halves took 20 minutes, three times as long as
+    # an api/http third, and a pull request waited for them. The sqlite store and
     # snapshot share a shard, and every other package runs in the last. Sized
     # from the first sharded run: api/http halves ran 381s, builtin halves 291s,
     # the rest 553s. A pull request runs only the packages its change can reach,
@@ -661,12 +663,15 @@ jobs:
           - shard: api/http 3/3
             within: ./internal/api/http/
             split: 3/3
-          - shard: tools/builtin 1/2
+          - shard: tools/builtin 1/3
             within: ./internal/tools/builtin/
-            split: 1/2
-          - shard: tools/builtin 2/2
+            split: 1/3
+          - shard: tools/builtin 2/3
             within: ./internal/tools/builtin/
-            split: 2/2
+            split: 2/3
+          - shard: tools/builtin 3/3
+            within: ./internal/tools/builtin/
+            split: 3/3
           - shard: cmd 1/3
             within: ./cmd/loomcycle/
             split: 1/3
