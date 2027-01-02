@@ -284,3 +284,13 @@ func TestAppClient_RegisteredRedirectURIIsBuiltFromTheRegistration(t *testing.T)
 		}
 	}
 }
+
+func TestAuthPolicy_ClientIsFoundByItsID(t *testing.T) {
+	p := AuthPolicy{Clients: []AppClient{{ID: "board"}, {ID: "forge"}}}
+	if c, ok := p.Client("forge"); !ok || c.ID != "forge" {
+		t.Errorf("Client(forge) = %+v, %v", c, ok)
+	}
+	if c, ok := p.Client("other"); ok {
+		t.Errorf("Client(other) = %+v, want none", c)
+	}
+}

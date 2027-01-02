@@ -104,7 +104,7 @@ func TestAuthClientBranding_ALoadRefuses(t *testing.T) {
 		{"gif named png", []byte("GIF89a\x01\x00\x01\x00"), logo, []string{notAnImage}},
 		{"html", []byte("<html><script>alert(1)</script></html>"), logo, []string{notAnImage}},
 		{"text before the svg root", []byte("hello <svg/>"), logo, []string{notAnImage}},
-		{"empty logo", []byte{}, logo, []string{"empty"}},
+		{"empty logo", []byte{}, logo, []string{"logo.png is empty"}},
 
 		// Theme colours that do not read.
 		{"text on surface", nil, theme("dark", m{"surface": "#e4e7f0"}), []string{"branding.dark", "text #e4e7f0 on surface #e4e7f0", "1.00:1", "4.5:1"}},

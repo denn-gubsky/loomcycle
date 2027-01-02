@@ -438,6 +438,12 @@ func TestLoginGates_OffersOnlyWhatABrowserCanUse(t *testing.T) {
 	if g := p.LoginGates(); len(g) != 1 || g[0].Kind != AuthGateKindToken {
 		t.Errorf("beside a bridge alone: login gates = %+v, want the token gate", g)
 	}
+	// Strict mode offers the listed gates only.
+	c := mustGateConfig(t, [3]string{"people", "oidc", ""})
+	c.Auth.Mode = AuthModeStrict
+	if g := mustResolve(t, c).LoginGates(); len(g) != 1 || g[0].Name != "people" {
+		t.Errorf("strict: login gates = %+v, want people alone", g)
+	}
 }
 
 func TestResolveAuth_PasswordGate(t *testing.T) {
