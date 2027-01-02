@@ -174,27 +174,6 @@ func TestWebFetch_DropsUnterminatedTrailingStyleAndMarksTheCut(t *testing.T) {
 	}
 }
 
-func TestStripHTML_DropsUnterminatedScriptOrStyle(t *testing.T) {
-	cases := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{"unterminated style", "before<style>x{color:red}", "before"},
-		{"unterminated script", "before<script type=\"x\">evil(", "before"},
-		{"opening tag itself cut", "before<style media=\"scr", "before"},
-		{"closed block then unterminated", "a<style>x{}</style>b<script>y(", "ab"},
-		{"custom element is not a style", "a<style-guide>keep</style-guide>b", "akeepb"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := stripHTML(tc.input); got != tc.want {
-				t.Errorf("stripHTML(%q) = %q, want %q", tc.input, got, tc.want)
-			}
-		})
-	}
-}
-
 // textPage is an HTML page carrying n bytes of plain ASCII text.
 func textPage(n int) string {
 	return "<html><body><p>" + strings.Repeat("word ", n/5) + "</p></body></html>"
@@ -318,6 +297,12 @@ func TestStripHTML(t *testing.T) {
 		{"style removed entirely", "before<style>x{}</style>after", "beforeafter"},
 		{"nested tags", "<p><b><i>x</i></b></p>", "x"},
 		{"entities", "&lt;x&gt; &amp; &quot;q&quot;", `<x> & "q"`},
+		// A page longer than the raw read is cut, which can leave a block open.
+		{"unterminated style", "before<style>x{color:red}", "before"},
+		{"unterminated script", "before<script type=\"x\">evil(", "before"},
+		{"opening tag itself cut", "before<style media=\"scr", "before"},
+		{"closed block then unterminated", "a<style>x{}</style>b<script>y(", "ab"},
+		{"custom element is not a style", "a<style-guide>keep</style-guide>b", "akeepb"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
