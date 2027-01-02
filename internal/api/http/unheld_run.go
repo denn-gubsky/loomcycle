@@ -85,6 +85,9 @@ func (s *Server) FinishRunOwnerGone(ctx context.Context, run store.Run, reason s
 	if s.store == nil {
 		return false, nil
 	}
+	if run.Status == store.RunQueued && store.WalkTeam(run.AgentID) != "" {
+		return s.cancelQueuedWalk(ctx, run, reason), nil // waiting in its group, held by no loop
+	}
 	unheld, err := s.runUnheld(ctx, run)
 	if err != nil {
 		slog.Warn("cancel: run is left as it is", "run_id", run.ID, "err", err)

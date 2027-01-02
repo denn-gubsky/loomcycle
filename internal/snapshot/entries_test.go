@@ -109,7 +109,7 @@ func TestSnapshotEntries_NeverEmbedStoreRows(t *testing.T) {
 // person adding it must decide it is safe in a PORTABLE file that leaves this
 // deployment. Do not add a key without that decision.
 var pinnedEntryKeys = map[string][]string{
-	"Sections": {"users", "token_limits", "acl", "oauth_credentials", "tenant_telemetry", "model_config", "deployment", "agent_defs", "agent_def_active", "skill_defs", "skill_def_active", "design_system_defs", "design_system_def_active", "team_defs",
+	"Sections": {"users", "token_limits", "walk_groups", "acl", "oauth_credentials", "tenant_telemetry", "model_config", "deployment", "agent_defs", "agent_def_active", "skill_defs", "skill_def_active", "design_system_defs", "design_system_def_active", "team_defs",
 		"team_def_active", "hook_defs", "hook_def_active", "mcp_server_defs", "mcp_server_def_active", "volume_defs", "workspaces",
 		"memory_backend_defs", "memory_backend_def_active", "document_source_defs", "document_source_def_active",
 		"a2a_agent_defs", "a2a_agent_def_active", "a2a_server_card_defs", "a2a_server_card_def_active",
@@ -165,6 +165,10 @@ var pinnedEntryKeys = map[string][]string{
 	// An unlinked account names a gate, the account's id there and the user it
 	// was unlinked from: it refuses a sign-in and opens none.
 	"UnlinkedAccountEntry": {"tenant_id", "gate", "issuer", "external_subject", "subject", "unlinked_at", "by_operator", "landed_by"},
+	"WalkGroupsSection":    {"version", "entries"},
+	// updated_by is a user id, as token_limits carries it.
+	"WalkGroupEntry": {"tenant_id", "name", "max_running", "updated_at", "updated_by"},
+	"WalkPlaceEntry": {"group", "chunk_scope", "chunk_id"},
 	"TokenLimitEntry": {"tenant_id", "scope", "scope_id", "soft_limit", "hard_limit", "updated_at",
 		"updated_by"},
 	// Budget state only: one total per (tenant, user). It must never gain a
@@ -350,7 +354,7 @@ var pinnedEntryKeys = map[string][]string{
 	// own settings: the caller's per-run hooks travel in both. Its secrets do
 	// not: user_bearer / user_credentials are blanked when it is stored, and
 	// the sealed copy is removed at capture (StripQueuedSecrets).
-	"QueuedRunEntry": {"run_id", "agent_id", "user_id", "user_tier", "agent", "session_id", "started_at",
+	"QueuedRunEntry": {"walk_place", "run_id", "agent_id", "user_id", "user_tier", "agent", "session_id", "started_at",
 		"tenant_id", "interactive", "operator_key_restricted", "isolated", "credentials_no_user_scope", "lend_eligible", "retention", "parent_context",
 		"idempotency_key", "delivery_alt_key", "queued_input", "secrets_dropped", "transcript_events"},
 	"TranscriptEvent": {"seq", "ts_ns", "type", "payload"},

@@ -1985,6 +1985,7 @@ type Store interface {
 	EventStore
 	UsageStore
 	TokenLimitStore
+	WalkGroupStore
 	RetentionStore
 	UserStore
 	SubjectTraceStore
@@ -2533,6 +2534,9 @@ type PendingRunStore interface {
 	// each row as it is read, with the run's ID and its Input only; its error
 	// ends the read and is returned.
 	ListQueuedRuns(ctx context.Context, replicaID string, startedBefore time.Time, check ...func(QueuedRun) error) ([]QueuedRun, error)
+	// GetQueuedRun returns one queued run with its stored request;
+	// ErrRunNotQueued when it is no longer queued, *ErrNotFound for none.
+	GetQueuedRun(ctx context.Context, runID string) (QueuedRun, error)
 	// FailQueuedRun fails a queued run a restart cannot start again: reason is
 	// the error recorded, stop_reason "restarted", and its idempotency keys
 	// are released so a caller's retry runs the work. ErrRunNotQueued when the

@@ -244,6 +244,7 @@ type RestoreResult struct {
 	ChannelDefsRefused             int      `json:"channel_defs_refused"`
 	EvaluationsRestored            int      `json:"evaluations_restored"`
 	PausedRunsRestored             int      `json:"paused_runs_restored"`
+	WalkGroupsRestored             int      `json:"walk_groups_restored"`
 	QueuedRunsRestored             int      `json:"queued_runs_restored"`
 	QueuedRunsRequeued             int      `json:"queued_runs_requeued"` // set by the caller's post-restore restart, not by Restore
 	SynthesizedSessions            int      `json:"synthesized_sessions"`
@@ -629,6 +630,9 @@ func restoreQueuedRun(ctx context.Context, s store.Store, e QueuedRunEntry, repl
 		IdempotencyKey: e.IdempotencyKey, DeliveryAltKey: e.DeliveryAltKey,
 		ReplicaID: replicaID,
 	}
+	if e.WalkPlace != nil {
+		row.ReplicaID = "" // any replica may start it
+	}
 	// As for a paused run: a key another run here already holds is dropped,
 	// and the run still comes back.
 	if keys := nonEmpty(e.IdempotencyKey, e.DeliveryAltKey); len(keys) > 0 {
@@ -673,6 +677,15 @@ func restoreQueuedRun(ctx context.Context, s store.Store, e QueuedRunEntry, repl
 			result.Warnings = append(result.Warnings, fmt.Sprintf("queued_run %s: its %d captured events were not written: %v", e.RunID, len(evs), err))
 		}
 		result.TranscriptEventsRestored += written
+	}
+	if e.WalkPlace != nil {
+		// Its group's queue starts it, in the order the envelope lists.
+		if err := s.SnapshotRestoreWalkPlace(ctx, store.WalkPlace{RunID: e.RunID, TenantID: e.TenantID,
+			Group: e.WalkPlace.Group, ChunkScope: e.WalkPlace.ChunkScope, ChunkID: e.WalkPlace.ChunkID}); err != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("queued_run %s: its place in walk group %q was not written: %v", e.RunID, e.WalkPlace.Group, err))
+		} else {
+			return
+		}
 	}
 	result.Refresh.QueuedRunIDs = append(result.Refresh.QueuedRunIDs, e.RunID)
 }
