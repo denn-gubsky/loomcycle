@@ -37,6 +37,9 @@ var providerKeyEnvNames = map[string]bool{
 // credentialEnvs (the config's own credential sources, CredentialEnvNames).
 // A name that is not a variable name is refused too.
 //
+// credentialEnvs must be the config's CredentialEnvNames: a forward-auth gate's
+// secret that is in use is refused by it alone.
+//
 // A server's own secret (a GITHUB_TOKEN for a GitHub server) is the case
 // pass_env exists for, so a secret-looking name alone is not refused: only
 // the core's credentials are.
@@ -46,8 +49,9 @@ func ValidatePassEnv(names []string, credentialEnvs map[string]bool) error {
 		switch {
 		case !envNameRe.MatchString(name):
 			return fmt.Errorf("pass_env: %q is not an environment variable name", name)
-		// By now the names in use are registered: one that only the layer scan
-		// gave was replaced by a later layer, and the caller warns about it.
+		// The names in use are registered by now (validateAccess ran), or in
+		// credentialEnvs, below. An onlyLateSecret name that is in neither was
+		// replaced by a later layer, and the caller warns about it.
 		case IsInfraSecretEnv(name) && !onlyLateSecret(name) || IsCollectorHeaderEnvName(name):
 			return fmt.Errorf("pass_env: %s is one of loomcycle's own secrets and is never passed to an MCP server", name)
 		case strings.HasPrefix(up, "LOOMCYCLE_") && IsSecretEnvName(name):

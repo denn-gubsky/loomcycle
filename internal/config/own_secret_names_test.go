@@ -1,8 +1,11 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -99,6 +102,17 @@ func TestLoad_OwnSecretNamesAreKnownBeforeExpansion(t *testing.T) {
 		"a forward-auth gate whose secret_env is a reference": {
 			[]string{yamlDefaults + scanPrincipal + proxyGate("${LOOMCYCLE_SCANTEST_NAME2}"), peerHeaders("{ B: ${" + ownGate + "} }")},
 			map[string]string{"B": "${" + ownGate + "}"}},
+		"a layer that repeats a top-level key": {
+			[]string{yamlDefaults + peerHeaders(quoted), scanPrincipal + "provider_priority: [openai]\nprovider_priority: [anthropic]\n"}, kept},
+		"a layer that repeats a principal": {
+			[]string{yamlDefaults + peerHeaders(quoted) + "principals: { q: { tenant: acme, subject: q, scopes: [], token_env: " + ownGate + " } }\n",
+				scanPrincipal + "  p: { tenant: acme }\n"}, kept},
+		"a later layer changes an anchored map": {
+			[]string{yamlDefaults + peerHeaders(quoted) + "x-common: &c { tenant: acme, scopes: [runs:read], token_env: LOOMCYCLE_SCANTEST_NONE }\n" +
+				"principals: { p: { <<: *c, subject: p } }\n", "x-common: { token_env: " + ownPrincipal + " }\n"}, kept},
+		"a later layer redefines an anchored name": {
+			[]string{yamlDefaults + peerHeaders(quoted) + "x-tok: &c LOOMCYCLE_SCANTEST_NONE\n" +
+				"principals: { p: { tenant: acme, subject: p, scopes: [], token_env: *c } }\n", "x-tok: &c " + ownPrincipal + "\n"}, kept},
 		"the same, in a later layer": {
 			[]string{yamlDefaults + scanPrincipal, peerHeaders("{ A: ${" + ownPrincipal + "} }")},
 			map[string]string{"A": "${" + ownPrincipal + "}"}},
@@ -112,7 +126,7 @@ func TestLoad_OwnSecretNamesAreKnownBeforeExpansion(t *testing.T) {
 			t.Setenv("LOOMCYCLE_SCANTEST_NAME2", ownGate)
 			t.Setenv("LOOMCYCLE_SECRET_KEY", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
 			t.Setenv(ownGate, strings.Repeat("s", 40))
-			forgetOwnSecret(t, ownPrincipal, ownGate)
+			forgetOwnSecret(t, ownPrincipal, ownGate, "LOOMCYCLE_SCANTEST_NONE")
 			if got := expandEnv("${" + ownPrincipal + "}"); got != "secret" {
 				t.Fatalf("precondition: the name expands to %q before any load knows it", got)
 			}
@@ -122,6 +136,9 @@ func TestLoad_OwnSecretNamesAreKnownBeforeExpansion(t *testing.T) {
 				paths = append(paths, writeYAML(t, dir, string(rune('a'+i))+".yaml", src))
 			}
 			cfg := loadsKeeping(t, paths, tc.want)
+			if !warned(cfg, "stay as written", "${") {
+				t.Errorf("no warning of a reference that stays as written in %q", cfg.Warnings)
+			}
 			if len(cfg.ResolvedPrincipals) == 0 {
 				t.Error("resolved no principal")
 			}
@@ -407,27 +424,112 @@ func TestExpandLayer_WritesAKeptReferenceWhereYAMLNeedsQuotes(t *testing.T) {
 	}
 }
 
-// A layer that is yaml in no form is named in a warning, without its text, and
-// the scan goes on to the next one. A value that is not a variable's name is
-// not registered, and neither is a stub.
-func TestDenyDeclaredPrincipalBearers_WarnsOfALayerItCannotRead(t *testing.T) {
+// A layer that is no yaml does not stop the scan of the next one. A value that
+// is not a variable's name is not registered, and neither is a stub.
+func TestDenyDeclaredPrincipalBearers_RegistersOnlyNames(t *testing.T) {
 	t.Setenv("LOOMCYCLE_SCANTEST_V", "not-a-name")
 	forgetOwnSecret(t, ownPrincipal, ownGate, "not-a-name")
-	got := denyDeclaredPrincipalBearers([]Layer{
+	denyDeclaredPrincipalBearers([]Layer{
 		{Name: "broken.yaml", Data: []byte(strings.Replace(scanPrincipal, ownPrincipal, ownGate, 1) + "x: ]\n")},
 		{Name: "gone-" + t.Name() + ".yaml"},
 		{Name: "refs", Data: []byte("principals: { a: { token_env: ${LOOMCYCLE_SCANTEST_V} }, b: { token_env: \"${SCANTEST_OTHER}\" } }\n")},
 		{Name: "good", Data: []byte(scanPrincipal + flowRef)},
 	})
-	if len(got) != 1 || !strings.Contains(got[0], "config layer broken.yaml:") || strings.Contains(got[0], ownGate) {
-		t.Errorf("warnings = %q, want one that names broken.yaml and nothing in it", got)
-	}
 	if !envNameDenied(ownPrincipal) {
-		t.Error("the name in the layer after it is not known")
+		t.Error("the name in the last layer is not known")
 	}
 	for _, name := range []string{"not-a-name", "${SCANTEST_OTHER}", "envref0e", "envref1e"} {
 		if envNameDenied(name) {
 			t.Errorf("%q is registered as a name", name)
 		}
+	}
+}
+
+// One line a layer, with names only, each once, and no more than the bound. A
+// comment is no setting.
+func TestKeptRefsWarning_NamesEachReferenceOnce(t *testing.T) {
+	var all, src []string
+	for i := range maxKeptNames + 2 {
+		name := "LOOMCYCLE_SCANTEST_KEPT" + string(rune('A'+i))
+		t.Setenv(name, "secret-value")
+		scannedSecretEnvs.add(name)
+		all = append(all, name)
+		src = append(src, "k"+name+": [\"${"+name+"}\", \"x ${"+name+"}\"] # ${LOOMCYCLE_AUTH_TOKEN}\n")
+	}
+	forgetOwnSecret(t, all...)
+	got := keptRefsWarning("op.yaml", expandEnv(strings.Join(src, "")+"o: \"${SCANTEST_OTHER}\"\n"))
+	if !strings.Contains(got, "op.yaml: ${"+all[0]+"}, ") || strings.Count(got, "${") != maxKeptNames || !strings.Contains(got, " and 2 more stay") {
+		t.Errorf("warning = %q", got)
+	}
+	for _, not := range []string{"secret-value", "AUTH_TOKEN", "OTHER"} {
+		if strings.Contains(got, not) {
+			t.Errorf("the warning holds %q", not)
+		}
+	}
+	if got := keptRefsWarning("op.yaml", "a: 1 # ${"+all[0]+"}\n"); got != "" {
+		t.Errorf("warning for a comment: %q", got)
+	}
+}
+
+// Every setting of the principals and the auth block that names a credential's
+// variable, found by walking the config type, is read by the scan. A setting no
+// resolver registers fails here too.
+func TestOwnSecretNamesIn_ReadsEveryCredentialSettingOfSignIn(t *testing.T) {
+	c := &Config{}
+	n := 0
+	fillStrings(reflect.ValueOf(&c.Principals).Elem(), &n)
+	fillStrings(reflect.ValueOf(&c.Auth).Elem(), &n)
+	want := c.CredentialEnvNames()
+	if len(want) < 7 {
+		t.Fatalf("the walk found %d settings, want the 7 known ones at least", len(want))
+	}
+	text, err := yaml.Marshal(map[string]any{"principals": c.Principals, "auth": c.Auth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ownSecretNamesIn(string(text))
+	read := map[string]bool{}
+	for _, name := range slices.Concat(got.early, got.late, got.forwardAuth) {
+		read[name] = true
+	}
+	for name := range want {
+		if !read[name] {
+			for _, line := range strings.Split(string(text), "\n") {
+				if strings.HasSuffix(line, ": "+name) {
+					t.Errorf("the scan does not read %s", strings.TrimSpace(line))
+				}
+			}
+		}
+	}
+	if len(read) != len(want) {
+		t.Errorf("the scan reads %d names, the config type has %d", len(read), len(want))
+	}
+}
+
+// fillStrings gives every string a text of its own, and every map and slice one
+// element.
+func fillStrings(v reflect.Value, n *int) {
+	switch v.Kind() {
+	case reflect.String:
+		*n++
+		v.SetString(fmt.Sprintf("FILL_%d", *n))
+	case reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		fillStrings(v.Elem(), n)
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() {
+				fillStrings(v.Field(i), n)
+			}
+		}
+	case reflect.Map:
+		key, elem := reflect.New(v.Type().Key()).Elem(), reflect.New(v.Type().Elem()).Elem()
+		fillStrings(key, n)
+		fillStrings(elem, n)
+		v.Set(reflect.MakeMap(v.Type()))
+		v.SetMapIndex(key, elem)
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+		fillStrings(v.Index(0), n)
 	}
 }

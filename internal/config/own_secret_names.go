@@ -10,7 +10,7 @@ import (
 
 // scannedSecretEnvs holds the own-secret names that the layer scan gives
 // earlier than principalBearerEnvs gets them (denyDeclaredPrincipalBearers):
-// those read only from a layer's stubbed or expanded text, and the client
+// those read only from a layer's stubbed or expanded text or from the merge, and the client
 // secrets, which their resolvers register while the config is checked. They are denied wherever
 // principalBearerEnvs' names are, and it is a set of its own for the yaml
 // settings that refuse a denied name at load: those were checked before such a
@@ -121,54 +121,113 @@ func parsesAsYAML(text string) bool {
 // Each layer is read three ways: as written; with its references stubbed, for a
 // layer that is valid yaml only once expanded; and expanded, for a name or a
 // block that is itself a reference. The expanded text is the one the load
-// parses (expandLayer), and is read again until it gives no new name, since
-// each new name leaves one more reference as written.
+// parses (expandLayer). The merge of the layers is read too, since it can
+// declare a name that no layer does alone: a later layer can change a map or a
+// scalar that an earlier one reuses through an anchor, and it folds a repeated
+// key that a layer's own decode refuses. The expanded layers and their merge
+// are read again until they give no new name, since each new name leaves one
+// more reference as written; the last read is then of what the load decodes.
 //
-// A layer that cannot be read is skipped: the load reports it. So is one that
-// parses in no form, with a warning for the case that the load goes on. A name
-// stays denied even when the load fails: the sets only ever widen.
+// A layer that does not read or parse is skipped: the load fails on it. A name
+// stays denied even when the load fails: the sets only ever widen. The warnings
+// name the references that stay as written for it, one line a layer.
 func denyDeclaredPrincipalBearers(layers []Layer) (warnings []string) {
-	type layerText struct{ name, raw string }
-	var texts []layerText
+	read := make([]Layer, 0, len(layers))
 	for _, l := range layers {
-		raw := l.Data
-		if raw == nil {
+		if l.Data == nil {
 			b, err := os.ReadFile(l.Name)
 			if err != nil {
 				continue
 			}
-			raw = b
+			l.Data = b
 		}
-		texts = append(texts, layerText{l.Name, string(raw)})
+		read = append(read, l)
 	}
-	for _, l := range texts {
-		for _, name := range ownSecretNamesIn(l.raw).early {
+	for _, l := range read {
+		for _, name := range ownSecretNamesIn(string(l.Data)).early {
 			if !HasEnvRef(name) {
 				principalBearerEnvs.add(name)
 			}
 		}
 	}
-	for _, l := range texts {
-		stubbed, restore := stubEnvRefs(l.raw, nil)
+	for _, l := range read {
+		stubbed, restore := stubEnvRefs(string(l.Data), nil)
 		ownSecretNamesIn(stubbed).addLate(func(name string) bool { return restore.Replace(name) == name })
 	}
 	for found := true; found; {
+		texts := []string{mergedText(read)}
+		for _, l := range read {
+			texts = append(texts, expandLayer(string(l.Data)))
+		}
 		found = false
-		for _, l := range texts {
+		for _, text := range texts {
 			// Only an expandable name matters here, and a value that is not
 			// one must not be kept: it may be a secret.
-			if ownSecretNamesIn(expandLayer(l.raw)).addLate(ExpandEnvAllowed) {
+			if ownSecretNamesIn(text).addLate(ExpandEnvAllowed) {
 				found = true
 			}
 		}
 	}
-	for _, l := range texts {
-		if stubbed, _ := stubEnvRefs(l.raw, nil); !parsesAsYAML(stubbed) && !parsesAsYAML(expandLayer(l.raw)) {
-			warnings = append(warnings, fmt.Sprintf("config layer %s: the names of loomcycle's own secrets declared in it could not be read "+
-				"before its ${...} references were expanded; write it so that it is valid yaml with each reference taken as a plain word", l.name))
+	for _, l := range read {
+		if w := keptRefsWarning(l.Name, expandLayer(string(l.Data))); w != "" {
+			warnings = append(warnings, w)
 		}
 	}
 	return warnings
+}
+
+// mergedText is the text the load decodes for a stack of layers, or "" when
+// they do not merge, which the load then reports.
+func mergedText(layers []Layer) string {
+	merged, _, err := mergeLayers(layers)
+	if err != nil {
+		return ""
+	}
+	out, err := yaml.Marshal(merged)
+	if err != nil {
+		return ""
+	}
+	return string(out)
+}
+
+// maxKeptNames bounds the names one keptRefsWarning lists.
+const maxKeptNames = 10
+
+// keptRefsWarning says which references in a layer's expanded text stay as
+// written because the variable holds one of loomcycle's own secrets, so the
+// setting holds the text and not the value. "" when there are none. It gives
+// names only, and reads values and keys, not comments.
+func keptRefsWarning(layer, expanded string) string {
+	var doc yaml.Node
+	if yaml.Unmarshal([]byte(expanded), &doc) != nil {
+		return "" // the load fails on it
+	}
+	seen := map[string]bool{}
+	var refs []string
+	var walk func(n *yaml.Node)
+	walk = func(n *yaml.Node) {
+		if n.Kind == yaml.ScalarNode {
+			for _, m := range envVarRe.FindAllStringSubmatch(n.Value, -1) {
+				if envNameDenied(m[1]) && !seen[m[1]] {
+					seen[m[1]] = true
+					refs = append(refs, m[0])
+				}
+			}
+		}
+		for _, c := range n.Content {
+			walk(c)
+		}
+	}
+	walk(&doc)
+	if len(refs) == 0 {
+		return ""
+	}
+	list := strings.Join(refs[:min(len(refs), maxKeptNames)], ", ")
+	if more := len(refs) - maxKeptNames; more > 0 {
+		list += fmt.Sprintf(" and %d more", more)
+	}
+	return fmt.Sprintf("config layer %s: %s stay as written: each names a variable that holds one of loomcycle's own secrets, which is never "+
+		"expanded, so the setting holds this text and not the value. Give the setting a variable of its own", layer, list)
 }
 
 // ownSecretNames are the variable names a layer's text declares as holding one
