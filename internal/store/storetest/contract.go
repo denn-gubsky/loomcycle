@@ -87,8 +87,7 @@ func Run(t *testing.T, factory Factory) {
 		{"GetRunEventsSince", testGetRunEventsSince},
 		{"GetLastEventOfTypesBefore", testGetLastEventOfTypesBefore},
 		// RFC CD Part C — the memory/document change-data-capture feed
-		// (append / tenant-scoped since-cursor / prune). sqlite always;
-		// Postgres when a DSN is set.
+		// (append / tenant-scoped since-cursor / prune).
 		{"MemoryChangesFeed", testMemoryChangesFeed},
 		{"MemoryListReturnsTemporalColumns", testMemoryListReturnsTemporalColumns},
 		{"MemoryGetReturnsTemporalColumns", testMemoryGetReturnsTemporalColumns},
@@ -777,8 +776,8 @@ func Run(t *testing.T, factory Factory) {
 		// agent, skill, team, hook and MCP server defs.
 		{"SnapshotExistingDefRestoreRefusesAVersionClash", testSnapshotExistingDefRestoreRefusesAVersionClash},
 		{"SessionArchiver", testSessionArchiver},
-		// RFC BM Phase 2: a PINNED session is exempt from PrunableAgedSessions
-		// (all automated retention). Fails on the pre-fix query (no exclusion).
+		{"SessionLastActivity", testSessionLastActivity},
+		// RFC BM Phase 2: a PINNED session is exempt from all automated retention.
 		{"PrunableAgedSessionsExcludesPinned", testPrunableAgedSessionsExcludesPinned},
 		// The authoring-agent dimension: only-these / all-but-these, with the two
 		// empty-set senses pinned apart. Two names + a non-zero cutoff, the
@@ -790,11 +789,6 @@ func Run(t *testing.T, factory Factory) {
 		// RFC BL P2: the watermark-authenticity lookup — tenant-confined, and
 		// "exists but unsettled" distinguishable from "no such session".
 		{"SessionSettledAt", testSessionSettledAt},
-		// RFC AF (v1.0.1): the cluster hook registry persists the
-		// authoritative tenant_id. Exercises the new column's INSERT/SELECT
-		// ordinals on a REAL backend (the go-postgres CI job) — SQLite skips
-		// (hook DB methods are Postgres-only). Guards the BUG-2 class:
-		// a shifted placeholder/scan that the SQLite path can't catch.
 	}
 	// The subtests run in parallel. Each builds its own store, and on
 	// Postgres that is a freshly migrated schema: run one after another the

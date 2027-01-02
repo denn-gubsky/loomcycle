@@ -40,6 +40,7 @@ func Route(required, method, path string) bool {
 //   - token minting (/v1/_operatortokendef), open to a tenant operator only
 //     for its own scrape tokens — escalation
 //   - budget WRITES (PUT/DELETE /v1/_limits) — cost-control bypass (GET stays open)
+//   - walk group WRITES (PUT/DELETE /v1/_walk_groups) — likewise
 //   - the memory maintenance sweeps (IsMemoryMaintenancePath) — bulk rewrites and
 //     embedder/model spend
 //   - the document maintenance passes (IsDocumentMaintenancePath) — likewise
@@ -108,6 +109,9 @@ func CarvedOut(method, path string) bool {
 	case path == "/v1/_ontology/lenses/refit":
 		return true
 	case path == "/v1/_limits" && (method == http.MethodPut || method == http.MethodDelete):
+		return true
+	// RFC JR: how many walks a group runs at once is the operator's, like a budget.
+	case path == "/v1/_walk_groups" && method != http.MethodGet:
 		return true
 	// RFC EY: who may do what is the operator's to write and to read; a
 	// member learns its own reach from /v1/_me and /v1/_authz/explain.
