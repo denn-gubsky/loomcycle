@@ -41,6 +41,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
+	"github.com/denn-gubsky/loomcycle/internal/walkaccess"
 )
 
 // Compile-time assertion that *Server satisfies connector.Connector.
@@ -642,10 +643,15 @@ func (s *Server) GetRun(ctx context.Context, agentID string) (connector.Run, err
 	if err != nil {
 		return connector.Run{}, err
 	}
-	if !runOwnershipOK(ctx, r) || !s.allowlistReachesRow(ctx, r) {
+	view := walkaccess.Of(ctx, r)
+	if view == walkaccess.Hidden || !s.allowlistReachesRow(ctx, r) {
 		return connector.Run{}, &store.ErrNotFound{Kind: "run", ID: agentID}
 	}
-	return s.singleRunToConnector(ctx, r), nil
+	out := s.singleRunToConnector(ctx, r)
+	if view != walkaccess.Full {
+		out.Withhold()
+	}
+	return out, nil
 }
 
 // GetRunByRunID is GetRun addressed by run id — the connector side of GET
@@ -661,10 +667,15 @@ func (s *Server) GetRunByRunID(ctx context.Context, runID string) (connector.Run
 	if err != nil {
 		return connector.Run{}, err
 	}
-	if !runOwnershipOK(ctx, r) || !s.allowlistReachesRow(ctx, r) {
+	view := walkaccess.Of(ctx, r)
+	if view == walkaccess.Hidden || !s.allowlistReachesRow(ctx, r) {
 		return connector.Run{}, &store.ErrNotFound{Kind: "run", ID: runID}
 	}
-	return s.singleRunToConnector(ctx, r), nil
+	out := s.singleRunToConnector(ctx, r)
+	if view != walkaccess.Full {
+		out.Withhold()
+	}
+	return out, nil
 }
 
 // singleRunToConnector adds what only a single-run read reports — the answer,
@@ -784,6 +795,9 @@ func (s *Server) ListWalkRuns(ctx context.Context, walkID string, limit int, cur
 		}
 		if r.ID == walkID {
 			c.Result = r.Result
+		}
+		if walkaccess.Of(ctx, r) != walkaccess.Full {
+			c.Withhold()
 		}
 		out = append(out, c)
 	}
@@ -1684,6 +1698,10 @@ func (s *Server) CreateSnapshot(ctx context.Context, req connector.CreateSnapsho
 		opts.SqlMem = s.sqlMem                                                 // RFC AA Phase 3e
 		opts.SqlMemMaxScopeBytes = s.cfg().Storage.SqlMemSnapshotMaxScopeBytes // 3f.2 per-scope cap
 	}
+	if !s.snapshotCreating.TryLock() {
+		return connector.SnapshotDescriptor{}, connector.ErrSnapshotInProgress
+	}
+	defer s.snapshotCreating.Unlock()
 	captured, err := snapshot.CaptureReport(ctx, s.store, opts)
 	if err != nil {
 		var tooLarge *snapshot.ErrSnapshotTooLarge

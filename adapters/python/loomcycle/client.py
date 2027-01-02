@@ -5616,6 +5616,10 @@ def _agent_to_dict(a: pb.Agent) -> Mapping[str, Any]:
         # On a team walk's run: which runs in the walk wait for a person now.
         # get_agent / get_run / list_walks only; None when nobody is needed.
         "needs_person": _needs_person_to_dict(a),
+        # "withheld" on a run another person started, shown because a rule
+        # grants reading its walk: result, spec, draft, held_review and error
+        # are left out. "" otherwise.
+        "content": a.content,
         # A walk's team and the end state it reached. list_walks only.
         "team": a.team,
         "terminal": a.terminal,
@@ -6170,6 +6174,9 @@ def _run_state_event_to_dict(e: "pb.RunStateEvent") -> Mapping[str, Any]:
         # the walk's own row when it changes ("count" 0: nobody any more).
         # None says nothing about it: keep what you had.
         "needs_person": _needs_person_to_dict(e),
+        # stream_walks only: "withheld" on a run another person started, shown
+        # because a rule grants reading its walk; error is left out.
+        "content": e.content,
     }
 
 

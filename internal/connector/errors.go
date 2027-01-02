@@ -54,6 +54,11 @@ var (
 	// max_bytes; 512 MiB when that is 0).
 	ErrSnapshotTooLarge = errors.New("connector: snapshot exceeds size cap")
 
+	// ErrSnapshotInProgress is returned by CreateSnapshot while the same
+	// replica is creating another snapshot. Transports map to 409 / Aborted;
+	// the caller tries again once that one is done.
+	ErrSnapshotInProgress = errors.New("connector: this replica is already creating a snapshot; try again when it is done")
+
 	// ErrSnapshotVersionTooNew is returned by RestoreSnapshot when a
 	// section's declared version is newer than the reader supports.
 	// Operators upgrade loomcycle before restoring.

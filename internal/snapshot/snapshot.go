@@ -23,16 +23,23 @@ const DefaultMaxBytes = 512 * 1024 * 1024
 
 // ErrSnapshotTooLarge is returned by Capture when the serialised
 // envelope exceeds CaptureOptions.MaxBytes. Operators get the
-// concrete size + cap so they can decide to raise the cap or scope
-// the capture.
+// size counted so far + cap so they can decide to raise the cap or
+// scope the capture.
 type ErrSnapshotTooLarge struct {
 	SizeBytes int64
 	MaxBytes  int64
+	// AtLeast: the capture stopped reading once it passed the cap, so
+	// SizeBytes is what it had counted, not the whole size.
+	AtLeast bool
 }
 
 func (e *ErrSnapshotTooLarge) Error() string {
-	return fmt.Sprintf("snapshot: serialised size %d bytes exceeds cap %d bytes (pass a larger max_bytes on the request, --max-bytes on the CLI, or narrow the capture scope)",
-		e.SizeBytes, e.MaxBytes)
+	size := "serialised size"
+	if e.AtLeast {
+		size = "serialised size of at least"
+	}
+	return fmt.Sprintf("snapshot: %s %d bytes exceeds cap %d bytes (pass a larger max_bytes on the request, --max-bytes on the CLI, or narrow the capture scope)",
+		size, e.SizeBytes, e.MaxBytes)
 }
 
 // CaptureOptions controls what Capture() serialises and how big the
@@ -149,6 +156,10 @@ func capture(ctx context.Context, s store.Store, opts CaptureOptions) (*store.Sn
 		maxBytes = DefaultMaxBytes
 	}
 
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	m := &sizeMeter{max: maxBytes, stop: stop}
+
 	envelope := &Envelope{
 		SchemaVersion: SchemaVersion,
 		CreatedAt:     time.Now().UTC(),
@@ -158,40 +169,44 @@ func capture(ctx context.Context, s store.Store, opts CaptureOptions) (*store.Sn
 	// into the snapshot-level JSON shape. Order matches the RFC's
 	// section dependency walk so a future restore-in-the-same-call
 	// path could write in this order naturally.
-	if err := captureUsers(ctx, s, &envelope.Sections.Users); err != nil {
+	//
+	// A section read whole is counted once it is read (m.section), so the
+	// capture goes past its cap by at most one of them; the tables that grow
+	// with use are counted row by row (m handed to the helper).
+	if err := m.section(captureUsers(ctx, s, &envelope.Sections.Users), &envelope.Sections.Users); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureTokenLimits(ctx, s, envelope.CreatedAt, &envelope.Sections.TokenLimits); err != nil {
+	if err := m.section(captureTokenLimits(ctx, s, envelope.CreatedAt, &envelope.Sections.TokenLimits), &envelope.Sections.TokenLimits); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureWalkGroups(ctx, s, &envelope.Sections.WalkGroups); err != nil {
+	if err := m.section(captureWalkGroups(ctx, s, &envelope.Sections.WalkGroups), &envelope.Sections.WalkGroups); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureACL(ctx, s, &envelope.Sections.ACL); err != nil {
+	if err := m.section(captureACL(ctx, s, &envelope.Sections.ACL), &envelope.Sections.ACL); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureOAuthCredentials(ctx, s, &envelope.Sections.OAuthCredentials); err != nil {
+	if err := m.section(captureOAuthCredentials(ctx, s, &envelope.Sections.OAuthCredentials), &envelope.Sections.OAuthCredentials); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureTenantTelemetry(ctx, s, &envelope.Sections.TenantTelemetry); err != nil {
+	if err := m.section(captureTenantTelemetry(ctx, s, &envelope.Sections.TenantTelemetry), &envelope.Sections.TenantTelemetry); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureModelConfig(ctx, s, &envelope.Sections.ModelConfig); err != nil {
+	if err := m.section(captureModelConfig(ctx, s, &envelope.Sections.ModelConfig), &envelope.Sections.ModelConfig); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureDeployment(ctx, s, &envelope.Sections.Deployment); err != nil {
+	if err := m.section(captureDeployment(ctx, s, &envelope.Sections.Deployment), &envelope.Sections.Deployment); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureAgentDefs(ctx, s, &envelope.Sections.AgentDefs); err != nil {
+	if err := m.section(captureAgentDefs(ctx, s, &envelope.Sections.AgentDefs), &envelope.Sections.AgentDefs); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureAgentDefActive(ctx, s, &envelope.Sections.AgentDefActive); err != nil {
+	if err := m.section(captureAgentDefActive(ctx, s, &envelope.Sections.AgentDefActive), &envelope.Sections.AgentDefActive); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureSkillDefs(ctx, s, &envelope.Sections.SkillDefs); err != nil {
+	if err := m.section(captureSkillDefs(ctx, s, &envelope.Sections.SkillDefs), &envelope.Sections.SkillDefs); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureSkillDefActive(ctx, s, &envelope.Sections.SkillDefActive); err != nil {
+	if err := m.section(captureSkillDefActive(ctx, s, &envelope.Sections.SkillDefActive), &envelope.Sections.SkillDefActive); err != nil {
 		return nil, nil, nil, err
 	}
 	var designs DesignSystemDefsSection
@@ -201,54 +216,59 @@ func capture(ctx context.Context, s store.Store, opts CaptureOptions) (*store.Sn
 	}
 	if len(designs.Entries) > 0 {
 		envelope.Sections.DesignSystemDefs, envelope.Sections.DesignSystemDefActive = &designs, &designActive
+		if err := m.section(nil, &designs, &designActive); err != nil {
+			return nil, nil, nil, err
+		}
 	}
-	if err := captureTeamDefs(ctx, s, &envelope.Sections.TeamDefs); err != nil {
+	if err := m.section(captureTeamDefs(ctx, s, &envelope.Sections.TeamDefs), &envelope.Sections.TeamDefs); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureTeamDefActive(ctx, s, &envelope.Sections.TeamDefActive); err != nil {
+	if err := m.section(captureTeamDefActive(ctx, s, &envelope.Sections.TeamDefActive), &envelope.Sections.TeamDefActive); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureHookDefs(ctx, s, &envelope.Sections.HookDefs); err != nil {
+	if err := m.section(captureHookDefs(ctx, s, &envelope.Sections.HookDefs), &envelope.Sections.HookDefs); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureHookDefActive(ctx, s, &envelope.Sections.HookDefActive); err != nil {
+	if err := m.section(captureHookDefActive(ctx, s, &envelope.Sections.HookDefActive), &envelope.Sections.HookDefActive); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureMCPServerDefs(ctx, s, &envelope.Sections.MCPServerDefs); err != nil {
+	if err := m.section(captureMCPServerDefs(ctx, s, &envelope.Sections.MCPServerDefs), &envelope.Sections.MCPServerDefs); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureMCPServerDefActive(ctx, s, &envelope.Sections.MCPServerDefActive); err != nil {
+	if err := m.section(captureMCPServerDefActive(ctx, s, &envelope.Sections.MCPServerDefActive), &envelope.Sections.MCPServerDefActive); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureVolumeDefs(ctx, s, &envelope.Sections.VolumeDefs); err != nil {
+	if err := m.section(captureVolumeDefs(ctx, s, &envelope.Sections.VolumeDefs), &envelope.Sections.VolumeDefs); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureWorkspaces(ctx, s, &envelope.Sections.Workspaces, surfaceMediaBound(opts.SurfaceMediaMaxBytes, maxBytes)); err != nil {
+	if err := m.section(captureWorkspaces(ctx, s, &envelope.Sections.Workspaces, surfaceMediaBound(opts.SurfaceMediaMaxBytes, maxBytes)), &envelope.Sections.Workspaces); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureMemorySources(ctx, s, &envelope.Sections); err != nil {
+	if err := m.section(captureMemorySources(ctx, s, &envelope.Sections), &envelope.Sections.MemoryBackendDefs, &envelope.Sections.MemoryBackendDefActive,
+		&envelope.Sections.DocSourceDefs, &envelope.Sections.DocSourceDefActive); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureA2A(ctx, s, &envelope.Sections); err != nil {
+	if err := m.section(captureA2A(ctx, s, &envelope.Sections), &envelope.Sections.A2AAgentDefs, &envelope.Sections.A2AAgentDefActive,
+		&envelope.Sections.A2AServerCardDefs, &envelope.Sections.A2AServerCardDefActive); err != nil {
 		return nil, nil, nil, err
 	}
 	// memory_pending is read BEFORE memory, always, paused or not. A pass that
 	// acks a row between the two reads then leaves it in both — a duplicate
 	// the target re-consolidates — where the other order would leave it in
 	// neither. See memory_pending.go.
-	if err := captureMemoryPending(ctx, s, &envelope.Sections.MemoryPending); err != nil {
+	if err := captureMemoryPending(ctx, s, m, &envelope.Sections.MemoryPending); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureMemory(ctx, s, &envelope.Sections.Memory); err != nil {
+	if err := captureMemory(ctx, s, m, &envelope.Sections.Memory); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureChannelDefs(ctx, s, &envelope.Sections.ChannelDefs); err != nil {
+	if err := m.section(captureChannelDefs(ctx, s, &envelope.Sections.ChannelDefs), &envelope.Sections.ChannelDefs); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureChannels(ctx, s, opts.Channels, &envelope.Sections.Channels); err != nil {
+	if err := captureChannels(ctx, s, m, opts.Channels, &envelope.Sections.Channels); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureWebhooks(ctx, s, &envelope.Sections.WebhookDefs, &envelope.Sections.WebhookDefActive); err != nil {
+	if err := m.section(captureWebhooks(ctx, s, &envelope.Sections.WebhookDefs, &envelope.Sections.WebhookDefActive), &envelope.Sections.WebhookDefs, &envelope.Sections.WebhookDefActive); err != nil {
 		return nil, nil, nil, err
 	}
 	var outbound OutboundWebhookDefsSection
@@ -258,17 +278,20 @@ func capture(ctx context.Context, s store.Store, opts CaptureOptions) (*store.Sn
 	}
 	if len(outbound.Entries) > 0 {
 		envelope.Sections.OutboundWebhookDefs, envelope.Sections.OutboundWebhookDefActive = &outbound, &outboundActive
+		if err := m.section(nil, &outbound, &outboundActive); err != nil {
+			return nil, nil, nil, err
+		}
 	}
-	if err := captureSchedules(ctx, s, &envelope.Sections.ScheduleDefs, &envelope.Sections.ScheduleDefActive); err != nil {
+	if err := m.section(captureSchedules(ctx, s, &envelope.Sections.ScheduleDefs, &envelope.Sections.ScheduleDefActive), &envelope.Sections.ScheduleDefs, &envelope.Sections.ScheduleDefActive); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureEvaluations(ctx, s, &envelope.Sections.Evaluations); err != nil {
+	if err := captureEvaluations(ctx, s, m, &envelope.Sections.Evaluations); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := capturePausedRuns(ctx, s, &envelope.Sections.PausedRuns); err != nil {
+	if err := capturePausedRuns(ctx, s, m, &envelope.Sections.PausedRuns); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureQueuedRuns(ctx, s, &envelope.Sections.QueuedRuns); err != nil {
+	if err := captureQueuedRuns(ctx, s, m, &envelope.Sections.QueuedRuns); err != nil {
 		return nil, nil, nil, err
 	}
 	interruptFindings, err := pausedRunInterruptFindings(ctx, s, envelope.Sections.PausedRuns.Entries)
@@ -286,7 +309,7 @@ func capture(ctx context.Context, s store.Store, opts CaptureOptions) (*store.Sn
 		envelope.Sections.InteractionHistory = hist
 	}
 	if opts.SqlMem != nil {
-		sec, err := captureSqlMem(ctx, opts.SqlMem, opts.SqlMemMaxScopeBytes)
+		sec, err := captureSqlMem(ctx, opts.SqlMem, m, opts.SqlMemMaxScopeBytes)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -294,7 +317,7 @@ func capture(ctx context.Context, s store.Store, opts CaptureOptions) (*store.Sn
 	}
 	// dirents last, as they restore: a name read after the things it names is
 	// at worst a name whose target the envelope lacks, which restore skips.
-	if err := captureDirents(ctx, s, &envelope.Sections.Dirents); err != nil {
+	if err := captureDirents(ctx, s, m, &envelope.Sections.Dirents); err != nil {
 		return nil, nil, nil, err
 	}
 
@@ -325,6 +348,16 @@ func capture(ctx context.Context, s store.Store, opts CaptureOptions) (*store.Sn
 				warnings = append(warnings, w)
 				slog.WarnContext(ctx, "snapshot capture left part of a SQL Memory scope out", "warning", w)
 			}
+		}
+	}
+
+	// A run without its events cannot be resumed, so whoever captures hears of
+	// it while the source still has the run.
+	for _, e := range envelope.Sections.PausedRuns.Entries {
+		if e.TranscriptError != "" {
+			w := fmt.Sprintf("paused run %s is in this snapshot without its transcript, so a restore of it cannot be resumed: %s", e.RunID, e.TranscriptError)
+			warnings = append(warnings, w)
+			slog.WarnContext(ctx, "snapshot capture could not read a paused run's transcript", "run_id", e.RunID, "tenant", e.TenantID, "err", e.TranscriptError)
 		}
 	}
 
@@ -666,63 +699,69 @@ func captureMCPServerDefActive(ctx context.Context, s store.Store, out *MCPServe
 // indicates a corruption/consistency issue; the snapshot must
 // fail loudly so operators investigate rather than silently
 // shipping a degraded archive.
-func captureMemory(ctx context.Context, s store.Store, out *MemorySection) error {
+func captureMemory(ctx context.Context, s store.Store, m *sizeMeter, out *MemorySection) error {
 	out.Version = SectionVersion
-	rows, err := s.SnapshotReadMemory(ctx)
+	rows, err := s.SnapshotReadMemory(ctx, metered(m, memoryEntry))
 	if err != nil {
 		return fmt.Errorf("snapshot memory: %w", err)
 	}
-	out.Entries = make([]MemoryEntry, 0, len(rows))
-	for _, r := range rows {
-		// RFC BL: capture the row's tenant + read its embedding under the same
-		// tenant partition, so a multi-tenant DB round-trips per tenant.
+	out.Entries = entriesOf(rows, memoryEntry)
+	for i, r := range rows {
+		// RFC BL: read the row's embedding under its own tenant partition, so
+		// a multi-tenant DB round-trips per tenant.
 		emb, err := captureEmbedding(ctx, s, r.TenantID, r.Scope, r.ScopeID, r.Key)
 		if err != nil {
 			return fmt.Errorf("snapshot memory embedding: %w", err)
 		}
-		entry := MemoryEntry{
-			TenantID:  r.TenantID,
-			Scope:     string(r.Scope),
-			ScopeID:   r.ScopeID,
-			Key:       r.Key,
-			Value:     r.Value,
-			CreatedAt: r.CreatedAt,
-			UpdatedAt: r.UpdatedAt,
-			Embedding: emb,
+		if emb == nil {
+			continue
 		}
-		if !r.ExpiresAt.IsZero() {
-			t := r.ExpiresAt
-			entry.ExpiresAt = &t
+		b, err := json.Marshal(emb)
+		if err != nil {
+			return fmt.Errorf("snapshot memory embedding: %w", err)
 		}
-		// Zero stays nil rather than becoming a pointer to the zero instant:
-		// undated must serialise as an absent field, not as year 1.
-		if !r.ObservedAt.IsZero() {
-			t := r.ObservedAt
-			entry.ObservedAt = &t
+		// The entry was counted with "embedding":null.
+		if err := m.addBytes(int64(len(b) - len("null"))); err != nil {
+			return fmt.Errorf("snapshot memory embedding: %w", err)
 		}
-		if !r.ValidAt.IsZero() {
-			t := r.ValidAt
-			entry.ValidAt = &t
-		}
-		if !r.InvalidAt.IsZero() {
-			t := r.InvalidAt
-			entry.InvalidAt = &t
-		}
-		out.Entries = append(out.Entries, entry)
+		out.Entries[i].Embedding = emb
 	}
-	prev, err := s.SnapshotReadMemoryPrevious(ctx)
+	prev, err := s.SnapshotReadMemoryPrevious(ctx, metered(m, memoryPreviousEntry))
 	if err != nil {
 		return fmt.Errorf("snapshot memory previous values: %w", err)
 	}
 	for _, p := range prev {
-		out.Previous = append(out.Previous, MemoryPreviousEntry{
-			TenantID: p.TenantID, Scope: string(p.Scope), ScopeID: p.ScopeID, Key: p.Key, Value: p.Value,
-			ExpiresAt: timePtr(p.ExpiresAt), CreatedAt: p.CreatedAt, SetAt: p.UpdatedAt, ReplacedAt: p.ReplacedAt, Deleted: p.Deleted,
-			Origin: p.Provenance.Origin, Class: p.Provenance.Class, SourceSessionID: p.Provenance.SourceSessionID, SourceRunID: p.Provenance.SourceRunID,
-			ObservedAt: timePtr(p.ObservedAt), ValidAt: timePtr(p.ValidAt), InvalidAt: timePtr(p.InvalidAt),
-		})
+		out.Previous = append(out.Previous, memoryPreviousEntry(p))
 	}
 	return nil
+}
+
+// memoryEntry is a memory row without its embedding. Undated times stay nil
+// rather than becoming a pointer to the zero instant: undated must serialise
+// as an absent field, not as year 1.
+func memoryEntry(r store.MemorySnapshotEntry) MemoryEntry {
+	return MemoryEntry{
+		TenantID:   r.TenantID,
+		Scope:      string(r.Scope),
+		ScopeID:    r.ScopeID,
+		Key:        r.Key,
+		Value:      r.Value,
+		CreatedAt:  r.CreatedAt,
+		UpdatedAt:  r.UpdatedAt,
+		ExpiresAt:  timePtr(r.ExpiresAt),
+		ObservedAt: timePtr(r.ObservedAt),
+		ValidAt:    timePtr(r.ValidAt),
+		InvalidAt:  timePtr(r.InvalidAt),
+	}
+}
+
+func memoryPreviousEntry(p store.MemoryPreviousSnapshotEntry) MemoryPreviousEntry {
+	return MemoryPreviousEntry{
+		TenantID: p.TenantID, Scope: string(p.Scope), ScopeID: p.ScopeID, Key: p.Key, Value: p.Value,
+		ExpiresAt: timePtr(p.ExpiresAt), CreatedAt: p.CreatedAt, SetAt: p.UpdatedAt, ReplacedAt: p.ReplacedAt, Deleted: p.Deleted,
+		Origin: p.Provenance.Origin, Class: p.Provenance.Class, SourceSessionID: p.Provenance.SourceSessionID, SourceRunID: p.Provenance.SourceRunID,
+		ObservedAt: timePtr(p.ObservedAt), ValidAt: timePtr(p.ValidAt), InvalidAt: timePtr(p.InvalidAt),
+	}
 }
 
 // timePtr is nil for the zero instant, so an absent time stays absent.
@@ -767,45 +806,18 @@ func captureChannelDefs(ctx context.Context, s store.Store, out *ChannelDefsSect
 	return nil
 }
 
-func captureChannels(ctx context.Context, s store.Store, cfg []ChannelConfigEntry, out *ChannelsSection) error {
+func captureChannels(ctx context.Context, s store.Store, m *sizeMeter, cfg []ChannelConfigEntry, out *ChannelsSection) error {
 	out.Version = SectionVersion
 	if cfg == nil {
 		out.Config = []ChannelConfigEntry{}
 	} else {
 		out.Config = cfg
 	}
-	msgs, err := s.SnapshotReadChannelMessages(ctx)
+	msgs, err := s.SnapshotReadChannelMessages(ctx, metered(m, channelMessageEntry))
 	if err != nil {
 		return fmt.Errorf("snapshot channels.messages: %w", err)
 	}
-	out.Messages = make([]ChannelMessageEntry, 0, len(msgs))
-	for _, m := range msgs {
-		entry := ChannelMessageEntry{
-			ID:                m.ID,
-			Channel:           m.Channel,
-			Scope:             string(m.Scope),
-			ScopeID:           m.ScopeID,
-			Payload:           m.Payload,
-			PublishedAt:       m.PublishedAt,
-			PublishedByUserID: m.PublishedByUserID,
-			TenantID:          m.TenantID,
-			Origin:            m.Origin,
-			HookTenant:        m.HookTenant,
-		}
-		if !m.RequestedVisibleAt.IsZero() {
-			t := m.RequestedVisibleAt
-			entry.RequestedVisibleAt = &t
-		}
-		if !m.ExpiresAt.IsZero() {
-			t := m.ExpiresAt
-			entry.ExpiresAt = &t
-		}
-		if !m.VisibleAt.IsZero() {
-			t := m.VisibleAt
-			entry.VisibleAt = &t
-		}
-		out.Messages = append(out.Messages, entry)
-	}
+	out.Messages = entriesOf(msgs, channelMessageEntry)
 	cursors, err := s.SnapshotReadChannelCursors(ctx)
 	if err != nil {
 		return fmt.Errorf("snapshot channels.cursors: %w", err)
@@ -822,38 +834,53 @@ func captureChannels(ctx context.Context, s store.Store, cfg []ChannelConfigEntr
 			UpdatedAt:  c.UpdatedAt,
 		})
 	}
-	return nil
+	return m.section(nil, &out.Config, &out.Cursors)
 }
 
-func captureEvaluations(ctx context.Context, s store.Store, out *EvaluationsSection) error {
+func channelMessageEntry(m store.ChannelMessage) ChannelMessageEntry {
+	return ChannelMessageEntry{
+		ID:                 m.ID,
+		Channel:            m.Channel,
+		Scope:              string(m.Scope),
+		ScopeID:            m.ScopeID,
+		Payload:            m.Payload,
+		PublishedAt:        m.PublishedAt,
+		PublishedByUserID:  m.PublishedByUserID,
+		TenantID:           m.TenantID,
+		Origin:             m.Origin,
+		HookTenant:         m.HookTenant,
+		RequestedVisibleAt: timePtr(m.RequestedVisibleAt),
+		ExpiresAt:          timePtr(m.ExpiresAt),
+		VisibleAt:          timePtr(m.VisibleAt),
+	}
+}
+
+func captureEvaluations(ctx context.Context, s store.Store, m *sizeMeter, out *EvaluationsSection) error {
 	out.Version = SectionVersion
-	rows, err := s.SnapshotReadEvaluations(ctx)
+	rows, err := s.SnapshotReadEvaluations(ctx, metered(m, evaluationEntry))
 	if err != nil {
 		return fmt.Errorf("snapshot evaluations: %w", err)
 	}
-	out.Entries = make([]EvaluationEntry, 0, len(rows))
-	for _, r := range rows {
-		out.Entries = append(out.Entries, EvaluationEntry{
-			EvalID:         r.EvalID,
-			RunID:          r.RunID,
-			DefID:          r.DefID,
-			Score:          r.Score,
-			Dimensions:     r.Dimensions,
-			Judgement:      r.Judgement,
-			Rationale:      r.Rationale,
-			EmitterRole:    r.EmitterRole,
-			EmitterAgentID: r.EmitterAgentID,
-			EmitterRunID:   r.EmitterRunID,
-			CreatedAt:      r.CreatedAt,
-		})
-	}
+	out.Entries = entriesOf(rows, evaluationEntry)
 	return nil
 }
 
-// capturePausedRuns reads runs with pause_state='paused' + their
-// transcript events. Each run's transcript is filtered from its
-// session transcript by run_id; the resulting events are what the
-// model sees on resume.
+func evaluationEntry(r store.EvaluationRow) EvaluationEntry {
+	return EvaluationEntry{
+		EvalID:         r.EvalID,
+		RunID:          r.RunID,
+		DefID:          r.DefID,
+		Score:          r.Score,
+		Dimensions:     r.Dimensions,
+		Judgement:      r.Judgement,
+		Rationale:      r.Rationale,
+		EmitterRole:    r.EmitterRole,
+		EmitterAgentID: r.EmitterAgentID,
+		EmitterRunID:   r.EmitterRunID,
+		CreatedAt:      r.CreatedAt,
+	}
+}
+
 // pausedRunInterruptFindings is the capture-time guard for the one table a
 // paused run could depend on that no section carries: interrupts. A pending
 // Interruption ask blocks INSIDE tool dispatch, and a pause parks a run only at
@@ -883,7 +910,9 @@ func pausedRunInterruptFindings(ctx context.Context, s store.Store, runs []Pause
 	return out, nil
 }
 
-func capturePausedRuns(ctx context.Context, s store.Store, out *PausedRunsSection) error {
+// capturePausedRuns reads runs with pause_state='paused' + their
+// transcript events, which are what the model sees on resume.
+func capturePausedRuns(ctx context.Context, s store.Store, m *sizeMeter, out *PausedRunsSection) error {
 	out.Version = SectionVersion
 	runs, err := s.ListPausedRuns(ctx)
 	if err != nil {
@@ -921,49 +950,78 @@ func capturePausedRuns(ctx context.Context, s store.Store, out *PausedRunsSectio
 			CredentialLend:         r.CredentialLend.Clone(),
 			LendEligible:           r.LendEligible,
 		}
-		// Read the session transcript and filter by run_id. Cost:
-		// O(events-in-session). For long-running sessions this is
-		// the largest single read in the snapshot; the maxBytes cap
-		// catches runaway payloads at marshal time.
-		//
+		entry.TranscriptEvents = []TranscriptEvent{}
+		if err := m.add(entry); err != nil {
+			return fmt.Errorf("snapshot paused_runs: %w", err)
+		}
+		counted := m.n
 		// Per-run transcript reads are best-effort: a single corrupt
 		// row or transient DB error MUST NOT abort the whole capture.
 		// Record the per-run error on the entry and continue with the
 		// remaining runs + sections. Operators inspecting
-		// TranscriptError can re-capture or recover manually.
-		events, terr := s.GetTranscript(ctx, r.SessionID)
+		// TranscriptError can re-capture or recover manually. A capture
+		// over its cap is no such error.
+		events, terr := captureRunEvents(ctx, s, m, r.ID)
+		var tooLarge *ErrSnapshotTooLarge
+		if errors.As(terr, &tooLarge) {
+			return fmt.Errorf("snapshot paused_runs: %w", terr)
+		}
 		if terr != nil {
 			entry.TranscriptError = terr.Error()
-			entry.TranscriptEvents = []TranscriptEvent{}
-			out.Entries = append(out.Entries, entry)
-			continue
-		}
-		entry.TranscriptEvents = make([]TranscriptEvent, 0)
-		for _, e := range events {
-			if e.RunID != r.ID {
-				continue
-			}
-			entry.TranscriptEvents = append(entry.TranscriptEvents, TranscriptEvent{
-				Seq:     e.Seq,
-				TsNs:    e.Timestamp.UnixNano(),
-				Type:    e.Type,
-				Payload: e.Payload,
-			})
+			m.n = counted // the events read before the error do not travel
+		} else {
+			entry.TranscriptEvents = events
 		}
 		out.Entries = append(out.Entries, entry)
 	}
 	return nil
 }
 
+// runEventsPage is how many of a run's events captureRunEvents reads at once.
+const runEventsPage = 500
+
+// captureRunEvents reads one run's events, in seq order, a page at a time.
+func captureRunEvents(ctx context.Context, s store.Store, m *sizeMeter, runID string) ([]TranscriptEvent, error) {
+	out := []TranscriptEvent{}
+	var after int64
+	for {
+		page, err := s.GetRunEventsSince(ctx, runID, after, runEventsPage)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range page {
+			te := TranscriptEvent{Seq: e.Seq, TsNs: e.Timestamp.UnixNano(), Type: e.Type, Payload: e.Payload}
+			if err := m.add(te); err != nil {
+				return nil, err
+			}
+			out = append(out, te)
+			after = e.Seq
+		}
+		if len(page) < runEventsPage {
+			return out, nil
+		}
+	}
+}
+
 // captureQueuedRuns reads every queued run — of every replica: a snapshot is
 // of the store — with the request it was queued with, less its sealed
 // secrets, and its events so far.
-func captureQueuedRuns(ctx context.Context, s store.Store, out *QueuedRunsSection) error {
+func captureQueuedRuns(ctx context.Context, s store.Store, m *sizeMeter, out *QueuedRunsSection) error {
 	out.Version = SectionVersion
-	rows, err := s.ListQueuedRuns(ctx, "", time.Now().Add(time.Second))
+	// Each request is counted as it is read, so the list ends at the cap; then
+	// that count is taken back, and each run counted whole below.
+	counted := m.n
+	rows, err := s.ListQueuedRuns(ctx, "", time.Now().Add(time.Second), func(q store.QueuedRun) error {
+		if len(q.Input) == 0 {
+			return nil
+		}
+		input, _ := StripQueuedSecrets(q.Input)
+		return m.section(nil, input)
+	})
 	if err != nil {
 		return fmt.Errorf("snapshot queued_runs: %w", err)
 	}
+	m.n = counted
 	out.Entries = make([]QueuedRunEntry, 0, len(rows))
 	for _, q := range rows {
 		r := q.Run
@@ -998,6 +1056,9 @@ func captureQueuedRuns(ctx context.Context, s store.Store, out *QueuedRunsSectio
 					Seq: e.Seq, TsNs: e.Timestamp.UnixNano(), Type: e.Type, Payload: e.Payload,
 				})
 			}
+		}
+		if err := m.add(entry); err != nil {
+			return fmt.Errorf("snapshot queued_runs: %w", err)
 		}
 		out.Entries = append(out.Entries, entry)
 	}

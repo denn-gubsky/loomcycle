@@ -10,6 +10,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/awaited"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/walkaccess"
 )
 
 // listWalks reads one page of team walks for the principal on ctx: walks' own
@@ -18,8 +19,10 @@ import (
 //
 // Who sees a walk is the single-run read's rule: a tenant operator sees every
 // walk of its tenant, any other person the walks they started, and a token
-// limited to certain agents those in trees it could have started. A label
-// never widens it: whoever starts a walk may write any label.
+// limited to certain agents those in trees it could have started. A rule that
+// grants `read walk:<label>/<value>` adds the walks that carry the label, as
+// rows without their content (walkaccess). A label alone never widens it:
+// whoever starts a walk may write any label.
 func (s *Server) listWalks(ctx context.Context, f connector.WalkFilter) ([]store.Run, string, error) {
 	sf, limit, err := f.ForStore()
 	if err != nil {
@@ -34,11 +37,12 @@ func (s *Server) listWalks(ctx context.Context, f connector.WalkFilter) ([]store
 			return nil, "", nil // it started nothing it could be told by
 		}
 		sf.UserID = p.Subject
+		walkaccess.Widen(ctx, &sf)
 	}
 	tree := s.runTree(ctx)
 	// Asked of every row: the store reads tenant "" as every tenant.
 	return store.CollectWalks(ctx, s.store, sf, func(r store.Run) bool {
-		return runOwnershipOK(ctx, r) && tree.ReachesKnown(runLink(r))
+		return walkaccess.Of(ctx, r) != walkaccess.Hidden && tree.ReachesKnown(runLink(r))
 	}, limit, f.Cursor)
 }
 
@@ -93,6 +97,9 @@ func (s *Server) handleListWalks(w http.ResponseWriter, r *http.Request) {
 		if pos[run.ID] > 0 {
 			a.QueuePosition, a.QueueReason = pos[run.ID], connector.QueueReasonWalkLimit
 		}
+		if walkaccess.Of(r.Context(), run) != walkaccess.Full {
+			a.withhold()
+		}
 		out = append(out, a)
 	}
 	fillAwaitedStateForRunning(r.Context(), s.store, out)
@@ -120,6 +127,9 @@ func (s *Server) ListWalks(ctx context.Context, f connector.WalkFilter) (connect
 		}
 		if pos[r.ID] > 0 {
 			c.QueuePosition, c.QueueReason = pos[r.ID], connector.QueueReasonWalkLimit
+		}
+		if walkaccess.Of(ctx, r) != walkaccess.Full {
+			c.Withhold()
 		}
 		out = append(out, c)
 	}

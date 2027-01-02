@@ -51,6 +51,9 @@ type Config struct {
 	// is set and not DSN, migrations use it, and DirectPool holds connections
 	// to it; DSN may then be a pooler in transaction mode.
 	DirectDSN string
+	// ReplicaID names this process among those that share the database: it has
+	// its own row in usage_counters. "" when it is alone.
+	ReplicaID string
 	// MaxOpenConns caps the pool size. Default 32.
 	MaxOpenConns int32
 	// MinIdleConns is the floor of warm idle connections. Default 4.
@@ -104,6 +107,9 @@ type Store struct {
 
 	// direct goes past the pooler that pool uses; nil when there is none.
 	direct *pgxpool.Pool
+
+	// replicaID is Config.ReplicaID.
+	replicaID string
 
 	// pgvectorEnabled means "vector ops are actually serviceable on this
 	// database". Open() sets it only when ALL THREE hold:
@@ -221,7 +227,7 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 		return nil, err
 	}
 
-	s := &Store{pool: pool, direct: direct, nowFn: time.Now}
+	s := &Store{pool: pool, direct: direct, replicaID: cfg.ReplicaID, nowFn: time.Now}
 
 	// v0.9.0 Vector Memory: when operator opted in via
 	// LOOMCYCLE_PGVECTOR_ENABLED=1, verify the extension actually
@@ -661,8 +667,10 @@ func (s *Store) RecordCallUsage(ctx context.Context, row store.TokenUsageRow) er
 	if row.CostCurrency != "" {
 		costArg = row.Cost
 	}
+	// One statement, so a call is in the ledger and in its month's counter
+	// (usage_counters.go) or in neither.
 	_, err = s.pool.Exec(ctx,
-		`INSERT INTO token_usage (
+		`WITH call AS (INSERT INTO token_usage (
 			run_id, session_id, tenant_id, user_id, agent_id, parent_run_id,
 			iteration, provider, model, credential_source, credential_scope_id,
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
@@ -670,7 +678,13 @@ func (s *Store) RecordCallUsage(ctx context.Context, row store.TokenUsageRow) er
 			duration_ms, ttft_ms, load_ms, prefill_ms, decode_ms, queue_ms,
 			purpose, audio_seconds, input_chars, tier, user_tier, function_key,
 			cache_write_long_tokens, origin, pieces
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)`,
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)
+			RETURNING tenant_id, COALESCE(user_id,'') AS user_id,
+				input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens AS tokens)
+		INSERT INTO usage_counters AS c (month, tenant_id, user_id, replica_id, tokens)
+		SELECT $34, tenant_id, user_id, $35, tokens FROM call WHERE tokens > 0
+		ON CONFLICT (month, tenant_id, user_id, replica_id)
+		DO UPDATE SET tokens = c.tokens + EXCLUDED.tokens, updated_at = now()`,
 		row.RunID, nullableText(row.SessionID), row.TenantID, nullableText(row.UserID),
 		nullableText(row.AgentID), nullableText(row.ParentRunID),
 		row.Iteration, row.Provider, row.Model, row.CredentialSource, row.CredentialScopeID,
@@ -680,6 +694,7 @@ func (s *Store) RecordCallUsage(ctx context.Context, row store.TokenUsageRow) er
 		nullableMs(row.PrefillMs), nullableMs(row.DecodeMs), nullableMs(row.QueueMs),
 		purpose, audioSeconds, row.InputChars, row.Tier, row.UserTier, row.FunctionKey,
 		row.CacheWriteLongTokens, row.Origin, row.Pieces,
+		usageMonth(ts), s.replicaID,
 	)
 	if err != nil {
 		return fmt.Errorf("record call usage: %w", err)
@@ -2303,12 +2318,33 @@ func (s *Store) ListWalks(ctx context.Context, f store.WalkFilter, limit int, cu
 	where := `r.walk_team IS NOT NULL`
 	var args []any
 	for _, eq := range []struct{ column, value string }{
-		{"tenant_id", f.TenantID}, {"user_id", f.UserID}, {"walk_team", f.Team},
+		{"tenant_id", f.TenantID}, {"walk_team", f.Team},
 	} {
 		if eq.value != "" {
 			args = append(args, eq.value)
 			where += fmt.Sprintf(` AND r.%s = $%d`, eq.column, len(args))
 		}
+	}
+	if f.UserID != "" {
+		args = append(args, f.UserID)
+		who := fmt.Sprintf(`r.user_id = $%d`, len(args))
+		for _, l := range f.OrLabels {
+			switch {
+			case l.Name == "":
+				who += ` OR r.walk_labels IS NOT NULL`
+			case l.Value == "":
+				args = append(args, l.Name)
+				who += fmt.Sprintf(` OR jsonb_exists(r.walk_labels, $%d)`, len(args))
+			default:
+				want, err := json.Marshal(map[string]string{l.Name: l.Value})
+				if err != nil {
+					return nil, "", err
+				}
+				args = append(args, string(want))
+				who += fmt.Sprintf(` OR r.walk_labels @> $%d::jsonb`, len(args))
+			}
+		}
+		where += ` AND (` + who + `)`
 	}
 	if len(f.Labels) > 0 {
 		want, err := json.Marshal(f.Labels)
@@ -3385,7 +3421,7 @@ func (s *Store) SnapshotReadMCPServerDefActive(ctx context.Context) ([]store.MCP
 }
 
 // SnapshotReadMemory implements store.Store. Filters expired rows.
-func (s *Store) SnapshotReadMemory(ctx context.Context) ([]store.MemorySnapshotEntry, error) {
+func (s *Store) SnapshotReadMemory(ctx context.Context, check ...func(store.MemorySnapshotEntry) error) ([]store.MemorySnapshotEntry, error) {
 	now := time.Now().UTC()
 	rows, err := s.pool.Query(ctx,
 		// The three temporal columns are part of the row's content, so a
@@ -3432,6 +3468,9 @@ func (s *Store) SnapshotReadMemory(ctx context.Context) ([]store.MemorySnapshotE
 		if invalidAt != nil {
 			e.InvalidAt = *invalidAt
 		}
+		if err := store.CheckRow(e, check); err != nil {
+			return nil, err
+		}
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -3439,7 +3478,7 @@ func (s *Store) SnapshotReadMemory(ctx context.Context) ([]store.MemorySnapshotE
 
 // SnapshotReadChannelMessages implements store.Store. Filters expired
 // rows.
-func (s *Store) SnapshotReadChannelMessages(ctx context.Context) ([]store.ChannelMessage, error) {
+func (s *Store) SnapshotReadChannelMessages(ctx context.Context, check ...func(store.ChannelMessage) error) ([]store.ChannelMessage, error) {
 	now := time.Now().UTC()
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, channel, tenant_id, scope, scope_id, payload::text, published_at, expires_at, visible_at, published_by_user_id,
@@ -3484,6 +3523,9 @@ func (s *Store) SnapshotReadChannelMessages(ctx context.Context) ([]store.Channe
 		if publishedBy != nil {
 			m.PublishedByUserID = *publishedBy
 		}
+		if err := store.CheckRow(m, check); err != nil {
+			return nil, err
+		}
 		out = append(out, m)
 	}
 	return out, rows.Err()
@@ -3516,7 +3558,7 @@ func (s *Store) SnapshotReadChannelCursors(ctx context.Context) ([]store.Channel
 
 // SnapshotReadEvaluations implements store.Store. Ordered by
 // created_at ASC so the envelope preserves submission order.
-func (s *Store) SnapshotReadEvaluations(ctx context.Context) ([]store.EvaluationRow, error) {
+func (s *Store) SnapshotReadEvaluations(ctx context.Context, check ...func(store.EvaluationRow) error) ([]store.EvaluationRow, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT eval_id, run_id, def_id, score, dimensions::text, judgement::text, rationale,
 		        emitter_role, emitter_agent_id, emitter_run_id, created_at
@@ -3565,6 +3607,9 @@ func (s *Store) SnapshotReadEvaluations(ctx context.Context) ([]store.Evaluation
 		}
 		if emitterRunID != nil {
 			r.EmitterRunID = *emitterRunID
+		}
+		if err := store.CheckRow(r, check); err != nil {
+			return nil, err
 		}
 		out = append(out, r)
 	}
@@ -6386,13 +6431,13 @@ func (s *Store) MemoryPendingTargetsAllTenants(ctx context.Context, scope store.
 
 // SnapshotReadMemoryPending returns every un-drained queue row, every tenant's
 // and target's, each target's rows in drain order.
-func (s *Store) SnapshotReadMemoryPending(ctx context.Context) ([]store.MemoryPendingRow, error) {
-	return s.readMemoryPending(ctx, `drained_at IS NULL`)
+func (s *Store) SnapshotReadMemoryPending(ctx context.Context, check ...func(store.MemoryPendingRow) error) ([]store.MemoryPendingRow, error) {
+	return s.readMemoryPending(ctx, check, `drained_at IS NULL`)
 }
 
 // readMemoryPending reads the queue rows a fixed WHERE selects, in one stable
 // order. where is never caller text.
-func (s *Store) readMemoryPending(ctx context.Context, where string, args ...any) ([]store.MemoryPendingRow, error) {
+func (s *Store) readMemoryPending(ctx context.Context, check []func(store.MemoryPendingRow) error, where string, args ...any) ([]store.MemoryPendingRow, error) {
 	// #nosec G202 -- where is a constant of this package or sqlshared; values are bound
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, tenant_id, scope, scope_id, payload::text, origin, source_session_id, source_run_id, created_at
@@ -6426,6 +6471,9 @@ func (s *Store) readMemoryPending(ctx context.Context, where string, args ...any
 		}
 		if srcRun != nil {
 			r.SourceRunID = *srcRun
+		}
+		if err := store.CheckRow(r, check); err != nil {
+			return nil, err
 		}
 		out = append(out, r)
 	}

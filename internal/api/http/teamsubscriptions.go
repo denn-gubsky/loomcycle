@@ -3,15 +3,19 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/coord"
+	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -53,12 +57,16 @@ type teamSubscription struct {
 }
 
 // SweepTeamSubscriptions runs one tick: drive every promoted team whose entry
-// state is a Starter and whose source has messages waiting.
+// state is a Starter and whose source has messages waiting. The walks run side
+// by side, within the bounds of subscriptionDrives.
 //
-// Returns how many walks it started, for the caller's log. An error is returned
-// only for a failure that stopped the sweep itself — a single team failing is
-// logged and the sweep continues, because one broken workflow must not stop
-// every other one from running.
+// Returns once the walks it started have ended, with their number, for the
+// caller's log. A walk may take hours, so the caller starts the next tick
+// without waiting: a team an earlier sweep still drives is passed over.
+//
+// An error is returned only for a failure that stopped the sweep itself — a
+// single team failing is logged and the sweep continues, because one broken
+// workflow must not stop every other one from running.
 func (s *Server) SweepTeamSubscriptions(ctx context.Context) (started int, err error) {
 	if s.store == nil {
 		return 0, nil
@@ -67,23 +75,78 @@ func (s *Server) SweepTeamSubscriptions(ctx context.Context) (started int, err e
 	// requests. A definition's owner, when it has one, is compiled per team
 	// and stamps that tenant's mode over this (subscriptionOwnerCtx).
 	ctx = authz.WithMode(ctx, authz.ModeCompat)
+	var (
+		walks   sync.WaitGroup
+		counted atomic.Int64
+	)
+	err = s.startSubscriptionDrives(ctx, &walks, &counted)
+	walks.Wait()
+	return int(counted.Load()), err
+}
+
+// startSubscriptionDrives looks for teams with work and starts a goroutine for
+// each, which waits its turn and then walks the team.
+func (s *Server) startSubscriptionDrives(ctx context.Context, walks *sync.WaitGroup, started *atomic.Int64) error {
+	if !s.subDrives.listing.TryLock() {
+		return nil // the last tick is still looking
+	}
+	defer s.subDrives.listing.Unlock()
 	subs, err := s.listTeamSubscriptions(ctx)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	for _, sub := range subs {
-		ran, rerr := s.driveTeamSubscription(ctx, sub)
-		if rerr != nil {
+		if !s.subBackoff.ready(sub.DefID) {
+			continue // failing; not yet time to try again
+		}
+		// Looked at before the team takes its turn, so an idle team never
+		// waits for one. driveTeamSubscription looks again under the lock.
+		has, err := s.sourceHasWork(ctx, sub)
+		if err != nil {
 			// Logged, not returned: a team whose channel is undeclared or
 			// whose def stopped parsing must not silence the rest.
-			slog.Warn("team-subscriptions: subscription failed", "tenant", sub.TenantID, "team", sub.Name, "err", rerr)
+			slog.Warn("team-subscriptions: subscription failed", "tenant", sub.TenantID, "team", sub.Name, "err", err)
 			continue
 		}
-		if ran {
-			started++
+		if !has || !s.subDrives.claim(sub) {
+			continue
 		}
+		walks.Add(1)
+		safego.Go(ctx, "team_subscriptions.drive", func() {
+			defer walks.Done()
+			defer s.subDrives.done(sub)
+			ran, err := s.driveInTurn(ctx, sub)
+			if err != nil {
+				slog.Warn("team-subscriptions: subscription failed", "tenant", sub.TenantID, "team", sub.Name, "err", err)
+			} else if ran {
+				started.Add(1)
+			}
+		})
 	}
-	return started, nil
+	return nil
+}
+
+// driveInTurn drives one team once there is a place for its walk. The wait may
+// be long, so a team retired, re-versioned or promoted by somebody else
+// meanwhile is left to the next tick, which reads it afresh.
+func (s *Server) driveInTurn(ctx context.Context, sub teamSubscription) (bool, error) {
+	release, ok := s.subDrives.place(ctx, sub.TenantID)
+	if !ok {
+		return false, nil // shutting down
+	}
+	defer release()
+	now, err := s.store.TeamDefGetActive(ctx, sub.TenantID, sub.Name)
+	var gone *store.ErrNotFound
+	if errors.As(err, &gone) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the active version: %w", err)
+	}
+	if now.DefID != sub.DefID || now.Retired || !reflect.DeepEqual(now.ActivePromoter, sub.Promoter) {
+		return false, nil
+	}
+	return s.driveTeamSubscription(ctx, sub)
 }
 
 // listTeamSubscriptions enumerates the promoted teams that are driveable.
@@ -167,6 +230,7 @@ func (s *Server) driveTeamSubscription(ctx context.Context, sub teamSubscription
 			return err
 		}
 		started = true
+		slog.Info("team-subscriptions: starting a walk", "tenant", sub.TenantID, "team", sub.Name)
 		return s.runSubscribedTeam(c, sub)
 	}
 	// No cluster coordinator = single process; drive it directly. A
@@ -470,6 +534,10 @@ func (s *Server) runSubscribedTeam(ctx context.Context, sub teamSubscription) er
 		s.subBackoff.record(sub.DefID, err)
 		return err
 	}
+	// The walk returns only once every run below it has ended, so its place, its
+	// team and the lock are still held while a cancelled one winds down.
+	walkCtx, stopLimit := s.subDrives.limitWalk(walkCtx, sub)
+	defer stopLimit()
 	res, err := s.TeamDef(walkCtx, input)
 	if err != nil {
 		s.subBackoff.record(sub.DefID, err)

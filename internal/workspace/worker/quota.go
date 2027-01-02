@@ -294,7 +294,7 @@ func walkTree(v *fsops.VolumeFS, dir *os.Root, prefix string, fn func(parent *os
 
 // cleanWork removes what a worker killed mid-op left in its workspaces: the
 // work folder (put's temporary files, staging folders) of each, and the
-// quota files of workspaces no longer there. Run at start, before any op.
+// quota files and parked marks of workspaces no longer there. Run at start, before any op.
 func (w *worker) cleanWork() {
 	held, err := w.held()
 	if err != nil {
@@ -329,6 +329,9 @@ func (w *worker) cleanWork() {
 	for _, e := range ents {
 		name := strings.TrimSuffix(e.Name(), ".tmp")
 		id, ok := strings.CutSuffix(name, quotaSuffix)
+		if !ok {
+			id, ok = strings.CutSuffix(name, parkedSuffix)
+		}
 		if ok && !e.IsDir() && workspace.ValidID(id) && (!keep[id] || name != e.Name()) {
 			_ = os.Remove(filepath.Join(w.opt.Root, e.Name()))
 		}

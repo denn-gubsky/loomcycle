@@ -55,6 +55,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/useraddr"
+	"github.com/denn-gubsky/loomcycle/internal/walkaccess"
 )
 
 // Server implements loomcyclepb.LoomcycleServer. The metadata RPCs
@@ -345,11 +346,12 @@ func (s *Server) GetAgent(ctx context.Context, req *loomcyclepb.GetAgentRequest)
 	// an existence oracle, and the reply carries the run's prompt and result.
 	// A token limited to certain agents reads only runs in trees it could have
 	// started; any other is the same NotFound.
-	if p, ok := auth.PrincipalFromContext(ctx); !auth.OwnedRowVisible(p, ok, run.TenantID, run.UserID) || !s.runTree(ctx).ReachesKnown(runLink(run)) {
+	view := walkaccess.Of(ctx, run)
+	if view == walkaccess.Hidden || !s.runTree(ctx).ReachesKnown(runLink(run)) {
 		return nil, status.Errorf(codes.NotFound, "no run found for agent_id %q", agentID)
 	}
 	_, live := s.cancelReg.Get(agentID)
-	return s.singleRunProto(ctx, run, live), nil
+	return withholdUnless(view, s.singleRunProto(ctx, run, live)), nil
 }
 
 // GetRun mirrors HTTP's GET /v1/runs/{run_id}: GetAgent addressed by the run
@@ -375,10 +377,11 @@ func (s *Server) GetRun(ctx context.Context, req *loomcyclepb.GetRunRequest) (*l
 	}
 	// The same fold as GetAgent: another tenant's run, or for a member
 	// another user's, is the NotFound a missing run gets.
-	if p, ok := auth.PrincipalFromContext(ctx); !auth.OwnedRowVisible(p, ok, run.TenantID, run.UserID) || !s.runTree(ctx).ReachesKnown(runLink(run)) {
+	view := walkaccess.Of(ctx, run)
+	if view == walkaccess.Hidden || !s.runTree(ctx).ReachesKnown(runLink(run)) {
 		return nil, status.Errorf(codes.NotFound, "no run found for run_id %q", runID)
 	}
-	return s.singleRunProto(ctx, run, s.runLive(run)), nil
+	return withholdUnless(view, s.singleRunProto(ctx, run, s.runLive(run))), nil
 }
 
 // runLive reports whether THIS run is in flight. The injected check (HTTP's
@@ -390,6 +393,17 @@ func (s *Server) runLive(run store.Run) bool {
 	}
 	e, ok := s.cancelReg.Get(run.AgentID)
 	return ok && e.RunID == run.ID
+}
+
+// withholdUnless leaves out what was said in a run the caller may not read in
+// full: one another person started, shown because a rule grants its walk.
+func withholdUnless(view walkaccess.View, a *loomcyclepb.Agent) *loomcyclepb.Agent {
+	if view != walkaccess.Full {
+		a.Result, a.Spec, a.Draft, a.HeldReview, a.Error = nil, nil, nil, nil, ""
+		a.StopReason = store.WithheldStopReason(store.RunStatus(a.Status), a.StopReason)
+		a.Content = walkaccess.Withheld
+	}
+	return a
 }
 
 // singleRunProto builds the single-run read for a run the caller has already
@@ -633,7 +647,6 @@ func (s *Server) ListWalkRuns(ctx context.Context, req *loomcyclepb.ListWalkRuns
 	if s.store == nil {
 		return nil, status.Errorf(codes.NotFound, "no walk found for walk_id %q (no store configured)", walkID)
 	}
-	p, ok := auth.PrincipalFromContext(ctx)
 	walk, err := s.store.GetRun(ctx, walkID)
 	if err != nil {
 		var nf *store.ErrNotFound
@@ -646,7 +659,7 @@ func (s *Server) ListWalkRuns(ctx context.Context, req *loomcyclepb.ListWalkRuns
 	// started; members are in the walk's tree, so the per-row check below
 	// passes them from what the tree has already read.
 	tree := s.runTree(ctx)
-	if !auth.OwnedRowVisible(p, ok, walk.TenantID, walk.UserID) || !tree.ReachesKnown(runLink(walk)) {
+	if walkaccess.Of(ctx, walk) == walkaccess.Hidden || !tree.ReachesKnown(runLink(walk)) {
 		return nil, status.Errorf(codes.NotFound, "no walk found for walk_id %q", walkID)
 	}
 	queryTenant, allTenants := grpcTenantScope(ctx)
@@ -659,7 +672,8 @@ func (s *Server) ListWalkRuns(ctx context.Context, req *loomcyclepb.ListWalkRuns
 	}
 	out := &loomcyclepb.ListWalkRunsResponse{Agents: make([]*loomcyclepb.Agent, 0, len(runs)), NextCursor: next}
 	for _, r := range runs {
-		if !auth.OwnedRowVisible(p, ok, r.TenantID, r.UserID) || !tree.ReachesKnown(runLink(r)) {
+		view := walkaccess.Of(ctx, r)
+		if view == walkaccess.Hidden || !tree.ReachesKnown(runLink(r)) {
 			continue
 		}
 		a := runToProto(r, s.runLive(r))
@@ -667,7 +681,7 @@ func (s *Server) ListWalkRuns(ctx context.Context, req *loomcyclepb.ListWalkRuns
 		if r.ID == walkID {
 			a.Result = r.Result
 		}
-		out.Agents = append(out.Agents, a)
+		out.Agents = append(out.Agents, withholdUnless(view, a))
 	}
 	return out, nil
 }
@@ -759,11 +773,12 @@ func (s *Server) ListWalks(ctx context.Context, req *loomcyclepb.ListWalksReques
 			return out, nil // it started nothing it could be told by
 		}
 		f.UserID = p.Subject
+		walkaccess.Widen(ctx, &f)
 	}
 	tree := s.runTree(ctx)
 	// Asked of every row: the store reads tenant "" as every tenant.
 	runs, next, err := store.CollectWalks(ctx, s.store, f, func(r store.Run) bool {
-		return auth.OwnedRowVisible(p, ok, r.TenantID, r.UserID) && tree.ReachesKnown(runLink(r))
+		return walkaccess.Of(ctx, r) != walkaccess.Hidden && tree.ReachesKnown(runLink(r))
 	}, limit, req.GetCursor())
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "store: %v", err)
@@ -778,7 +793,7 @@ func (s *Server) ListWalks(ctx context.Context, req *loomcyclepb.ListWalksReques
 		if s.teamProgress != nil {
 			a.TeamProgress = teamProgressToProto(s.teamProgress(ctx, r))
 		}
-		out.Walks = append(out.Walks, a)
+		out.Walks = append(out.Walks, withholdUnless(walkaccess.Of(ctx, r), a))
 	}
 	s.fillWalkQueuePositions(ctx, out.Walks...)
 	return out, nil
