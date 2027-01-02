@@ -4,14 +4,18 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,13 +43,17 @@ type options struct {
 	turnMax  time.Duration
 	maxTTFT  time.Duration
 	maxGap   time.Duration
+	then     time.Duration
+	flat     time.Duration
+	cpu      []cpuSource
+	logs     []string
 	seedDocs int
 	fleet
 }
 
 func parseFlags() options {
 	var o options
-	var bases, steps string
+	var bases, steps, cpu, logs string
 	flag.StringVar(&bases, "base-url", "http://127.0.0.1:8787", "replicas, comma-separated; each turn goes to one of them at random")
 	flag.StringVar(&o.token, "token", os.Getenv("LOOMCYCLE_AUTH_TOKEN"), "bearer (default $LOOMCYCLE_AUTH_TOKEN)")
 	flag.IntVar(&o.runs, "runs", 50, "users working at once, each with one turn in progress")
@@ -60,12 +68,16 @@ func parseFlags() options {
 	flag.IntVar(&o.idle, "idle", 0, "idle interactive chats held open")
 	flag.IntVar(&o.stalled, "stalled", 0, "clients that stop reading their answer")
 	flag.IntVar(&o.tokens, "tokens", 500, "deltas in an answer; must match the server's LOOMCYCLE_MOCK_STREAM_TOKENS")
-	flag.StringVar(&o.pgDSN, "pg-dsn", os.Getenv("LOOMCYCLE_PG_DSN"), "the store's Postgres, to report its commits, WAL and connections (default $LOOMCYCLE_PG_DSN)")
+	flag.StringVar(&o.pgDSN, "pg-dsn", cmp.Or(os.Getenv("LOOMCYCLE_PG_DIRECT_DSN"), os.Getenv("LOOMCYCLE_PG_DSN")), "the store's Postgres, to report its commits, WAL and connections and to compare stored answers (default $LOOMCYCLE_PG_DIRECT_DSN, else $LOOMCYCLE_PG_DSN)")
 	flag.StringVar(&o.out, "out", "", "directory for report.json (default results/<time>)")
 	flag.DurationVar(&o.sample, "sample", 5*time.Second, "how often to read /metrics and Postgres")
 	flag.DurationVar(&o.turnMax, "turn-timeout", 3*time.Minute, "a turn that takes longer has failed; a frozen server then ends the test instead of holding it")
 	flag.DurationVar(&o.maxTTFT, "max-ttft-p95", 250*time.Millisecond, "pass: time added to the first token, 95th percentile")
 	flag.DurationVar(&o.maxGap, "max-gap-p99", 100*time.Millisecond, "pass: time added between tokens, 99th percentile")
+	flag.DurationVar(&o.then, "then", 0, "go on this long after the measured time, for disturbances: failed requests are reported, and must have stopped by its last fifth")
+	flag.DurationVar(&o.flat, "memory-flat-after", 0, "pass: from this long into the measured time on, heap and goroutines grow by less than 10%; 0 does not check")
+	flag.StringVar(&cpu, "cpu", "", "parts whose processor time to report, name=path comma-separated; a path is a cgroup's cpu.stat or a file holding a process id")
+	flag.StringVar(&logs, "logs", "", "the replicas' logs, comma-separated, to count lost leases in")
 	flag.IntVar(&o.seedDocs, "seed-documents", 0, "write a document for each of this many of the seeded users, and do nothing else; needs an admin's bearer")
 	flag.IntVar(&o.users, "users", 10000, "with --sign-in and --seed-documents: the seeder's --users")
 	flag.IntVar(&o.tenants, "tenants", 20, "with --sign-in and --seed-documents: the seeder's --tenants")
@@ -75,7 +87,14 @@ func parseFlags() options {
 			o.bases = append(o.bases, b)
 		}
 	}
-	for _, f := range strings.FieldsFunc(steps, func(r rune) bool { return r == ',' }) {
+	comma := func(r rune) bool { return r == ',' }
+	o.logs = strings.FieldsFunc(logs, comma)
+	var err error
+	if o.cpu, err = parseCPUSources(cpu); err != nil {
+		fmt.Fprintln(os.Stderr, "scale:", err)
+		os.Exit(2)
+	}
+	for _, f := range strings.FieldsFunc(steps, comma) {
 		n, err := strconv.Atoi(strings.TrimSpace(f))
 		if err != nil || len(o.steps) > 0 && n <= o.steps[len(o.steps)-1] {
 			fmt.Fprintln(os.Stderr, "scale: --steps must be rising numbers of users")
@@ -99,6 +118,10 @@ func parseFlags() options {
 	if o.out == "" {
 		o.out = filepath.Join("results", time.Now().UTC().Format("20060102T150405Z"))
 	}
+	if err := os.MkdirAll(o.out, 0o750); err != nil {
+		fmt.Fprintln(os.Stderr, "scale:", err)
+		os.Exit(2)
+	}
 	return o
 }
 
@@ -107,10 +130,20 @@ type report struct {
 	Seconds float64        `json:"seconds"`
 	Options map[string]any `json:"options"`
 	measured
-	Steps    []stepReport   `json:"steps,omitempty"`
-	Tenants  []tenantReport `json:"tenants,omitempty"`
-	AllWaits summary        `json:"wait_of_all_turns"`
-	Outages  []outage       `json:"replica_outages,omitempty"`
+	Steps []stepReport `json:"steps,omitempty"`
+	// The time after the measured one, and its last fifth.
+	After    *measured     `json:"after,omitempty"`
+	AfterEnd *measured     `json:"after_end,omitempty"`
+	Stored   *storedReport `json:"stored,omitempty"`
+	Leases   *leaseReport  `json:"leases,omitempty"`
+	Memory   *memoryReport `json:"memory,omitempty"`
+	// Cores each part used on average over the measured time.
+	Cores        map[string]float64 `json:"cores,omitempty"`
+	PoolWaits    float64            `json:"pool_waits"`
+	PoolWaitSecs float64            `json:"pool_wait_seconds"`
+	Tenants      []tenantReport     `json:"tenants,omitempty"`
+	AllWaits     summary            `json:"wait_of_all_turns"`
+	Outages      []outage           `json:"replica_outages,omitempty"`
 	// From a turn lost with its replica to the chat's next answer.
 	Recovery summary       `json:"chat_back_after_a_lost_replica"`
 	Idle     int64         `json:"idle_chats_parked"`
@@ -122,9 +155,12 @@ type report struct {
 
 // stepReport is what one number of users came to, its arrivals left out.
 type stepReport struct {
-	Users int `json:"users"`
+	Users int       `json:"users"`
+	From  time.Time `json:"from"`
+	To    time.Time `json:"to"`
 	measured
-	Failures []string `json:"failures"`
+	Cores    map[string]float64 `json:"cores,omitempty"`
+	Failures []string           `json:"failures"`
 }
 
 func main() {
@@ -175,6 +211,10 @@ func main() {
 		}
 	})
 	rep.Steps = l.climb(ctx, &users, stop)
+	if o.then > 0 && ctx.Err() == nil {
+		all, end := l.goOn(ctx)
+		rep.After, rep.AfterEnd = &all, &end
+	}
 	close(stop)
 	users.Wait()
 	rep.Seconds = time.Since(rep.Started).Seconds()
@@ -192,7 +232,21 @@ func main() {
 	if o.signedIn && len(o.steps) == 1 {
 		rep.Tenants = l.tenantReports()
 	}
+	if len(rep.Steps) > 0 {
+		rep.inspect(o)
+	}
 	rep.Failures = judge(o, rep)
+	if o.pgDSN != "" {
+		// A test that was interrupted is still worth checking.
+		sctx, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+		defer done()
+		if got, err := checkStored(sctx, o.pgDSN, rep.Started, l.answers.kept); err != nil {
+			rep.Failures = append(rep.Failures, fmt.Sprintf("the stored answers were not compared: %v", err))
+		} else {
+			rep.Stored = &got
+			rep.Failures = append(rep.Failures, got.judge()...)
+		}
+	}
 	if err := write(o.out, rep); err != nil {
 		fmt.Fprintln(os.Stderr, "scale:", err)
 		os.Exit(2)
@@ -203,6 +257,29 @@ func main() {
 	}
 }
 
+// inspect works out of the samples and the logs what the measured time came to.
+func (r *report) inspect(o options) {
+	from, to := r.Steps[0].From, r.Steps[len(r.Steps)-1].To
+	for i, s := range r.Steps {
+		r.Steps[i].Cores = cores(within(r.Samples, s.From, s.To))
+		r.Steps[i].Failures = append(s.Failures, judgeCores(r.Steps[i].Cores)...)
+	}
+	all := within(r.Samples, from, to)
+	r.Cores = cores(all)
+	r.PoolWaits = grown(all, len(o.bases), func(s sample) float64 { return s.PoolWaits })
+	r.PoolWaitSecs = grown(all, len(o.bases), func(s sample) float64 { return s.PoolWaitSecs })
+	if o.flat > 0 {
+		r.Memory = memory(within(r.Samples, from.Add(o.flat), to))
+	}
+	if len(o.logs) > 0 {
+		got, err := readLeases(o.logs, from, to)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "scale:", err)
+		}
+		r.Leases = &got
+	}
+}
+
 // judge holds the report to the pass criteria this program can check.
 func judge(o options, r report) []string {
 	if r.Turns == 0 {
@@ -210,7 +287,7 @@ func judge(o options, r report) []string {
 	}
 	var out []string
 	if len(r.Steps) < 2 {
-		out = r.judge(o)
+		out = append(r.judge(o), judgeCores(r.Cores)...)
 	} else {
 		for _, s := range r.Steps {
 			for _, f := range s.Failures {
@@ -219,6 +296,20 @@ func judge(o options, r report) []string {
 		}
 	}
 	out = append(out, judgeTenants(r.Tenants, r.AllWaits)...)
+	if o.flat > 0 {
+		out = append(out, r.Memory.judge()...)
+	}
+	if r.Leases != nil && r.Leases.Lost > 0 {
+		out = append(out, fmt.Sprintf("%d leases lost while held", r.Leases.Lost))
+	}
+	if r.After != nil {
+		if r.After.Broken > 0 {
+			out = append(out, fmt.Sprintf("after the measured time: %d answers with missing or repeated tokens", r.After.Broken))
+		}
+		if n := len(r.AfterEnd.Errors); n > 0 || r.AfterEnd.Turns == 0 {
+			out = append(out, fmt.Sprintf("at the end of the time after: %d turns, %d kinds of error; want turns and no errors", r.AfterEnd.Turns, n))
+		}
+	}
 	if n := len(r.Outages); n > o.mayDie {
 		out = append(out, fmt.Sprintf("a replica stopped answering %d times, over %d", n, o.mayDie))
 	}
@@ -272,7 +363,28 @@ func print(o options, r report) {
 	if o.stalled > 0 {
 		fmt.Printf("\nclients that stopped reading: %d, their runs finished: %d, not finished: %d\n", r.Stalled.Clients, r.Stalled.Finished, r.Stalled.Unfinished)
 	}
+	if a := r.After; a != nil {
+		fmt.Printf("\nafter the measured time: %d turns, %d lost with a replica, errors %v; in its last fifth %d turns, errors %v\n",
+			a.Turns, a.Lost, a.Errors, r.AfterEnd.Turns, r.AfterEnd.Errors)
+	}
 	printSamples(r.Samples)
+	if len(r.Cores) > 0 {
+		fmt.Printf("cores used, of %d:", runtime.NumCPU())
+		for _, name := range slices.Sorted(maps.Keys(r.Cores)) {
+			fmt.Printf(" %s %.1f;", name, r.Cores[name])
+		}
+		fmt.Println()
+	}
+	fmt.Printf("waits for a database connection: %.0f, %.1f s in all\n", r.PoolWaits, r.PoolWaitSecs)
+	if m := r.Memory; m != nil {
+		fmt.Printf("memory from %s on: heap %.0f to %.0f MiB, goroutines %.0f to %.0f\n", m.From.Format(time.TimeOnly), m.HeapStart/(1<<20), m.HeapEnd/(1<<20), m.GoStart, m.GoEnd)
+	}
+	if n := r.Leases; n != nil {
+		fmt.Printf("leases: %d lost while held, %d renewals failed\n", n.Lost, n.Renewals)
+	}
+	if s := r.Stored; s != nil {
+		fmt.Printf("stored: %d answers compared, %d different; two runs at once on a chat %d times; %d runs left running\n", s.Compared, s.Different, s.Overlaps, s.Running)
+	}
 	for msg, n := range r.Errors {
 		fmt.Printf("error ×%d: %s\n", n, msg)
 	}

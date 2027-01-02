@@ -87,6 +87,7 @@ type frame struct {
 	Type      string `json:"type"`
 	Text      string `json:"text"`
 	Error     string `json:"error"`
+	RunID     string `json:"run_id"`
 	AgentID   string `json:"agent_id"`
 	SessionID string `json:"session_id"`
 	IsError   bool   `json:"is_error"`
@@ -127,14 +128,16 @@ func frames(r *bufio.Reader, fn func(event string, f frame) bool) error {
 
 type turnResult struct {
 	session   string
+	run       string
+	text      strings.Builder
 	answer    answer
 	queued    bool
 	queueWait time.Duration
 }
 
 // turn sends one message and reads its answer to the end.
-func (c *client) turn(ctx context.Context, base, agent string, who identity, session string, gap func(time.Duration)) (turnResult, error) {
-	t := turnResult{session: session, answer: answer{sent: time.Now()}}
+func (c *client) turn(ctx context.Context, base, agent string, who identity, session string, gap func(time.Duration)) (*turnResult, error) {
+	t := &turnResult{session: session, answer: answer{sent: time.Now()}}
 	body, err := c.open(ctx, c.http, base, agent, who, session, false)
 	if err != nil {
 		return t, err
@@ -145,7 +148,8 @@ func (c *client) turn(ctx context.Context, base, agent string, who identity, ses
 	err = frames(bufio.NewReader(body), func(event string, f frame) bool {
 		switch event {
 		case "agent":
-			t.session = f.SessionID
+			// A sub-agent's events are not in its parent's stream: this is the turn's own run.
+			t.session, t.run = f.SessionID, f.RunID
 		case "queued":
 			t.queued = true
 		case "admitted":
@@ -160,6 +164,7 @@ func (c *client) turn(ctx context.Context, base, agent string, who identity, ses
 			}
 		case "text":
 			t.answer.feed(f.Text, time.Now(), gap)
+			t.text.WriteString(f.Text)
 		case "error":
 			failed = fmt.Errorf("run: %s", f.Error)
 		case "done":

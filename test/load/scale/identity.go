@@ -39,6 +39,8 @@ func (f fleet) spread(i, n int) int { return i * f.users / n }
 // signIn mints a token for each user the load needs, good for a day. The
 // harness's bearer must be an admin's.
 func (l *load) signIn(ctx context.Context) error {
+	ctx, done := context.WithTimeout(ctx, 5*time.Minute) // a frozen server must end the test
+	defer done()
 	var mu sync.Mutex
 	l.tokens = map[int]string{}
 	run := time.Now().UnixNano() // a token's name can be used once

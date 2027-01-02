@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -18,16 +20,23 @@ type load struct {
 	tokens  map[int]string // by user; nil when nobody signs in
 
 	whole *measure
+	after atomic.Pointer[measure] // set once the disturbances may begin
 	step  atomic.Pointer[measure] // nil while users arrive
 
 	waits              []hist // by tenant: every turn's wait for a slot
 	allWaits, recovery hist
 	parked, idleLost   atomic.Int64
+	answers            keeper
 }
 
-// record gives what happened to the whole run and to its present step.
+// record gives what happened to the whole run, or to the time after it, and to
+// its present step.
 func (l *load) record(fn func(*measure)) {
-	fn(l.whole)
+	if m := l.after.Load(); m != nil {
+		fn(m)
+	} else {
+		fn(l.whole)
+	}
 	if m := l.step.Load(); m != nil {
 		fn(m)
 	}
@@ -102,7 +111,8 @@ func (l *load) oneTurn(ctx context.Context, who identity, agent string, c *chat)
 			c.lostAt = time.Time{}
 		}
 		c.turns++
-		if l.step.Load() != nil { // not while users arrive
+		l.answers.add(t.run, t.text.String(), l.after.Load() != nil)
+		if l.step.Load() != nil && l.after.Load() == nil { // not while users arrive
 			l.waits[who.tenant].add(t.queueWait)
 			l.allWaits.add(t.queueWait)
 		}
@@ -164,9 +174,13 @@ func (l *load) climb(ctx context.Context, wg *sync.WaitGroup, stop <-chan struct
 		}
 		m := newMeasure()
 		l.step.Store(m)
+		from := time.Now()
+		if users == l.o.steps[0] {
+			l.announce()
+		}
 		whole := sleep(ctx, l.o.duration)
 		l.step.Store(nil)
-		r := stepReport{Users: users, measured: m.report()}
+		r := stepReport{Users: users, From: from, To: time.Now(), measured: m.report()}
 		r.Failures = r.judge(l.o)
 		out = append(out, r)
 		if !whole || len(l.o.steps) > 1 && len(r.Failures) > 0 {
@@ -174,6 +188,31 @@ func (l *load) climb(ctx context.Context, wg *sync.WaitGroup, stop <-chan struct
 		}
 	}
 	return out
+}
+
+// announce tells run.sh that the measured time begins: its disturbances count
+// from here.
+func (l *load) announce() {
+	if l.o.out == "" {
+		return
+	}
+	if err := os.WriteFile(filepath.Join(l.o.out, "measuring"), nil, 0o600); err != nil {
+		fmt.Fprintln(os.Stderr, "scale:", err)
+	}
+}
+
+// goOn keeps the users at work for --then, in which things may break. It
+// returns what happened in all of it, and in its last fifth, by when the
+// service must be well again.
+func (l *load) goOn(ctx context.Context) (all, end measured) {
+	a := newMeasure()
+	l.after.Store(a)
+	sleep(ctx, l.o.then*4/5)
+	e := newMeasure()
+	l.step.Store(e)
+	sleep(ctx, l.o.then/5)
+	l.step.Store(nil)
+	return a.report(), e.report()
 }
 
 func sleep(ctx context.Context, d time.Duration) bool {

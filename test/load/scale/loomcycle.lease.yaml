@@ -1,0 +1,6 @@
+# test/load/scale: what a build from before these keys existed refuses, so it is
+# layered on by run.sh --lease only.
+cluster:
+  session_lock: lease
+storage:
+  sqlmem_max_connections: ${LOOMCYCLE_SCALE_SQLMEM_POOL}

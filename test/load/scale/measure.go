@@ -56,7 +56,7 @@ func (m *measure) fail(err error) {
 	m.errs[msg]++
 }
 
-func (m *measure) turn(agent string, t turnResult, want int) {
+func (m *measure) turn(agent string, t *turnResult, want int) {
 	switch {
 	case t.answer.next == 0:
 	case agent == "load-chat":

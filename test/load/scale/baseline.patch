@@ -1,0 +1,59 @@
+diff --git a/internal/providers/mock/stream.go b/internal/providers/mock/stream.go
+index 7795fad..9d5790a 100644
+--- a/internal/providers/mock/stream.go
++++ b/internal/providers/mock/stream.go
+@@ -70,9 +70,10 @@ func streamScript(req providers.Request) []providers.Event {
+ 	case "mock-docwrite":
+ 		return []providers.Event{
+ 			toolEvent("Document", map[string]any{
+-				"op": "create_document", "scope": "user",
+-				// The tool-use id is unique, so the path is too.
+-				"title": "load " + mintToolUseID(), "body": "written by the load test",
++				// Not create_document, which takes no text. The tool-use id is
++				// unique, so the title, and the path made from it, is too.
++				"op": "import_md", "scope": "user",
++				"markdown": "# load " + mintToolUseID() + "\n\nWritten by the load test.",
+ 			}),
+ 			{Type: providers.EventDone, StopReason: "tool_use"},
+ 		}
+diff --git a/internal/sqlmem/postgres.go b/internal/sqlmem/postgres.go
+index 9200f39..8651c44 100644
+--- a/internal/sqlmem/postgres.go
++++ b/internal/sqlmem/postgres.go
+@@ -104,6 +104,7 @@ type postgresBackend struct {
+ 	provisioned map[string]bool        // schema names provisioned in THIS process
+ 	provLocks   map[string]*sync.Mutex // per-schema provisioning lock (parallelize distinct scopes)
+ 	scopes      map[string]*scopeConn  // per-scope connection pools, keyed by role name
++	adopting    chan struct{}          // a place for each move of document tables under way
+ 	clock       uint64
+ 
+ 	// names derives scope names: the installation id and the names version,
+@@ -241,6 +242,7 @@ func newPostgresBackend(ctx context.Context, cfg Config) (*postgresBackend, erro
+ 		provisioned:   make(map[string]bool),
+ 		provLocks:     make(map[string]*sync.Mutex),
+ 		scopes:        make(map[string]*scopeConn),
++		adopting:      make(chan struct{}, pgAdminMaxConns/2),
+ 		names:         pgNamer{installation: inst.id, version: inst.namesVersion},
+ 		markerID:      markerID,
+ 		markerHost:    host,
+diff --git a/internal/sqlmem/postgres_planes.go b/internal/sqlmem/postgres_planes.go
+index 6bbc5e5..89aaf88 100644
+--- a/internal/sqlmem/postgres_planes.go
++++ b/internal/sqlmem/postgres_planes.go
+@@ -101,6 +101,16 @@ func (b *postgresBackend) adoptTables(ctx context.Context, key ScopeKey, tables
+ 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pgAdoptTimeout)
+ 	defer cancel()
+ 
++	// The lock holds an admin connection throughout, and the move needs more of
++	// them. Unbounded, as many moves as the pool has connections would each hold
++	// one and wait for another until their time is up, and everything else that
++	// uses the pool with them.
++	select {
++	case b.adopting <- struct{}{}:
++		defer func() { <-b.adopting }()
++	case <-ctx.Done():
++		return fmt.Errorf("sqlmem: move document tables: %w", ctx.Err())
++	}
+ 	lock, err := b.admin.Conn(ctx)
+ 	if err != nil {
+ 		return fmt.Errorf("sqlmem: move document tables: %w", err)
