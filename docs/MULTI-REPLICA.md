@@ -44,7 +44,7 @@ LB: round-robin or least-connections, any HTTP load balancer. **No sticky sessio
 | **Session-continuation lock** | `pg_try_advisory_lock(hash(session_id))` on a pinned conn, or a renewed row in `cluster_leases` with `cluster.session_lock: lease` ([Session locks](#session-locks)) | **v0.12.5**; leases after **v1.197.0** |
 | **Cross-replica steering + turn cancel** | `loomcycle.steer` / `loomcycle.turncancel` LISTEN/NOTIFY, routed to the replica that owns the run; same ack timeout as cancel | **v0.26.1**; every steering surface since **v1.100.0** |
 | **Token-limit ceilings** | each replica re-reads the `token_limits` rows every minute, so a budget written on one replica (`PUT /v1/_limits`, a gate's new-user budget) is enforced on all | **v1.142.0** |
-| **Token-limit usage** | each replica counts its own calls at once, and every minute raises its counters to the month's total in the shared usage ledger, for the tenants that have a budget; a budget can be passed by what the other replicas spent in about the last minute | **v1.196.0** |
+| **Token-limit usage** | each replica counts its own calls at once, and every minute raises its counters to the month's total of all replicas (the `usage_counters` rows that each ledger insert adds to; every 10 minutes one replica compares them with the ledger), for the tenants that have a budget; a budget can be passed by what the other replicas spent in about the last minute | **v1.196.0** |
 | **Audit trail** | `audit_events`: one hash chain per tenant, appended by every replica through the store under a lock on the chain's head, so replicas never fork a chain (`docs/CONFIGURATION.md`, Audit trail) | **v1.142.0** |
 
 ## What stays per-replica

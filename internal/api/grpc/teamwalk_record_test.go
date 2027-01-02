@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -30,7 +30,7 @@ const grpcSoloTeam = `{"entry":"a","states":[` +
 // GetRun of a walk's run carries the team version the walk ran in its spec,
 // against the REAL HTTP server as the connector, which is what records it.
 func TestGrpcGetRun_AWalkRunCarriesTheTeamVersionItRan(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "grpc-walk-record.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "grpc-walk-record.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,7 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/pause"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -101,7 +101,7 @@ func assertResumeCarriesRunClock(t *testing.T, park func(gate *pauseGate, ctx co
 	cfg.Env.AuthToken = ""
 
 	prov := &clockProvider{}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "runclock.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "runclock.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func assertResumeCarriesRunClock(t *testing.T, park func(gate *pauseGate, ctx co
 // Parked by a runtime pause is waiting too: a run whose budget is active time
 // does not spend it while the runtime is paused, nor its lifetime.
 func TestPauseGatePark_ParksTheRunClock(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestPauseGatePark_ParksTheRunClock(t *testing.T) {
 // iteration boundary is: the pause does not count against its lifetime, and
 // what it has spent is recorded for a snapshot taken at the barrier.
 func TestPauseGatePauseIdle_ParksTheRunClock(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

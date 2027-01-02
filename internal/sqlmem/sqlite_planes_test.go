@@ -610,7 +610,7 @@ func TestSqlmem_AdoptQuarantinesRowsWrittenToTheAgentFileAfterTheSplit(t *testin
 // pageStats reads a file's page counts on a connection of the test's own.
 func pageStats(t *testing.T, path string) (pages, free int64) {
 	t.Helper()
-	db, err := openScopeDB(path)
+	db, err := openScopeDB(path, true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,8 +13,8 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -24,7 +24,7 @@ func agentCredFixture(t *testing.T) (*CredentialDef, context.Context) {
 	t.Helper()
 	c, base := credFixture(t, "alice", testKEK())
 	c.AuthConfigured = func(context.Context) bool { return true }
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	must(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	by := func(subject, class, promoter string) store.DefPromoter {

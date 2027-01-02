@@ -11,7 +11,7 @@ import (
 
 const sessionActivityJob = "sessions_last_activity"
 
-// sessionActivityJobs fill sessions.last_activity_at (migration 0205) for the
+// sessionActivityJobs fill sessions.last_activity_at (migration 0207) for the
 // chats older than the column, and build the indexes that list by it.
 var sessionActivityJobs = []onlineJob{
 	{name: sessionActivityJob, run: fillSessionActivity},

@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -55,7 +55,7 @@ func TestInteractiveTerminal_EndToEnd(t *testing.T) {
 	sem := concurrency.New(4, 4, 100*time.Millisecond)
 	// A real store so openOrCreateSessionAndRun mints a run_id (the steer
 	// registry keys on it — without a store, steering can't be wired).
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "interactive.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "interactive.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

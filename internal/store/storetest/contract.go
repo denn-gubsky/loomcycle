@@ -87,8 +87,7 @@ func Run(t *testing.T, factory Factory) {
 		{"GetRunEventsSince", testGetRunEventsSince},
 		{"GetLastEventOfTypesBefore", testGetLastEventOfTypesBefore},
 		// RFC CD Part C — the memory/document change-data-capture feed
-		// (append / tenant-scoped since-cursor / prune). sqlite always;
-		// Postgres when a DSN is set.
+		// (append / tenant-scoped since-cursor / prune).
 		{"MemoryChangesFeed", testMemoryChangesFeed},
 		{"MemoryListReturnsTemporalColumns", testMemoryListReturnsTemporalColumns},
 		{"MemoryGetReturnsTemporalColumns", testMemoryGetReturnsTemporalColumns},
@@ -748,6 +747,7 @@ func Run(t *testing.T, factory Factory) {
 		// are read, a restored row lands un-drained with its identity intact and
 		// is drainable, and a row already on the id stands (drained or not).
 		{"SnapshotMemoryPendingRestoreKeepsLiveRow", testSnapshotMemoryPendingRestoreKeepsLiveRow},
+		{"SnapshotReadStopsAtACheckError", testSnapshotReadStopsAtACheckError},
 		// Snapshot read/restore of the Path tree: every tree's entries read
 		// back in order, both timestamps kept, and an entry already on the
 		// coordinate stands (DirentCreate is an upsert and would re-point it).

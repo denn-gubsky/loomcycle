@@ -25,7 +25,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providerbuild"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	_ "github.com/denn-gubsky/loomcycle/internal/providers/anthropic" // registers the driver
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -110,7 +110,7 @@ func runAndScan(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := storesqlite.Open(filepath.Join(dir, "runs.db"))
+	st, err := teststore.Open(t, filepath.Join(dir, "runs.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

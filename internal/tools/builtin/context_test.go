@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/help"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -734,7 +734,7 @@ func TestContextTool_MalformedJSON(t *testing.T) {
 // shenanigans.
 func substrateFixture(t *testing.T) (*Context, store.Store, context.Context, string, string, string) {
 	t.Helper()
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -932,7 +932,7 @@ func TestContextTool_LineageUnknownDefID(t *testing.T) {
 // depth) so a high-fan-out lineage doesn't blow up the response.
 // Seed > maxDescendants children and verify truncated=true.
 func TestContextTool_LineageTruncatesAtNodeCap(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

@@ -21,7 +21,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -74,7 +74,7 @@ func resumedTenantRunTools(t *testing.T, trigger func(t *testing.T, srv *Server,
 	ctx := context.Background()
 
 	// globex's def lives on the target, which is where the resumed run looks.
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "target.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "target.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

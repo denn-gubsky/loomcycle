@@ -310,6 +310,10 @@ var layers = []layer{
 			// identity rows (RFC ID): the Git tool's commit author and the
 			// OIDC email claim share it.
 			"internal/useraddr",
+			// What a caller may see of a walk somebody else started (RFC JQ):
+			// the ownership rule plus the rules on the walk's labels, over the
+			// store's rows. The connector and both transports ask it.
+			"internal/walkaccess",
 		},
 	},
 	{

@@ -11,7 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	loommcp "github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 )
@@ -89,7 +89,7 @@ func registerActiveMCPServer(t *testing.T, st store.Store, reg *loommcp.DynamicR
 // the boundary that keeps tenant A from ever seeing — let alone dialing —
 // tenant B's MCP tools.
 func TestDynamicTools_TenantScopedAdvertising(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -158,7 +158,7 @@ func TestDynamicTools_TenantScopedAdvertising(t *testing.T) {
 // would not compile against the old ctx-only enumerator, and semantically
 // would advertise "" not T).
 func TestDynamicTools_AdvertisesExplicitTenantWithoutPrincipalOnCtx(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

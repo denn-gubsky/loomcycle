@@ -19,7 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -28,7 +28,7 @@ import (
 // last admin token must close both, not open them.
 func TestAuth_LastAdminTokenGoneClosesGRPCAndA2A(t *testing.T) {
 	ctx := context.Background()
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "grpc-lost.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "grpc-lost.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

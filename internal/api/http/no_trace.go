@@ -281,7 +281,7 @@ func (t *traceFilterStore) withoutNoTraceChildResult(ctx context.Context, payloa
 func (t *traceFilterStore) FinishRun(ctx context.Context, runID string, status store.RunStatus, stopReason string, usage store.Usage, errMsg string) error {
 	t.deltas.End(ctx, runID)
 	if t.modes.noTrace(ctx, t.Store, runID) {
-		stopReason = safeStopReason(stopReason)
+		stopReason = store.SafeStopReason(stopReason)
 		usage.Result = notRetainedResult(usage.Result)
 		errMsg = safeErrorText(errMsg)
 	}
@@ -350,7 +350,7 @@ func eventMarker(eventType string, payload []byte) []byte {
 	if json.Unmarshal(payload, &ev) == nil {
 		m.IsError = ev.IsError
 		m.Usage = ev.Usage
-		m.StopReason = safeStopReason(ev.StopReason)
+		m.StopReason = store.SafeStopReason(ev.StopReason)
 		if tu := ev.ToolUse; tu != nil {
 			m.Tool = safeName(tu.Name)
 			m.ToolUse = &markerToolUse{ID: safeName(tu.ID), Name: m.Tool, Input: markerInput(tu.Input)}
@@ -399,17 +399,6 @@ func safeName(s string) string {
 	return ""
 }
 
-// stopReasonRe is what a stop reason from the runtime's own list looks like.
-// A cancel can carry a reason somebody typed; that one is replaced.
-var stopReasonRe = regexp.MustCompile(`^[a-z0-9_]{1,48}$`)
-
-func safeStopReason(s string) string {
-	if s == "" || stopReasonRe.MatchString(s) {
-		return s
-	}
-	return "other"
-}
-
 // notRetainedResult is the result record of a no-trace run: that it ended,
 // the walk state it ended in if it was a walk, and that its content was not
 // kept.
@@ -432,6 +421,9 @@ func notRetainedResult(result json.RawMessage) json.RawMessage {
 // noTraceErrorPrefix marks an error text as already reduced to its class.
 const noTraceErrorPrefix = "error class: "
 
+// errorClassRe is what an error's class looks like.
+var errorClassRe = regexp.MustCompile(`^[a-z0-9_]{1,48}$`)
+
 // noTraceErrorText is what is stored for a no-trace run's error: the class of
 // the error and none of its text. A provider's error can carry kilobytes of
 // its own response, and that response can quote the prompt.
@@ -440,7 +432,7 @@ func noTraceErrorText(err error) string {
 		return ""
 	}
 	class := "unclassified"
-	if info, ok := errclassify.CategoryOf(err); ok && stopReasonRe.MatchString(string(info.Category)) {
+	if info, ok := errclassify.CategoryOf(err); ok && errorClassRe.MatchString(string(info.Category)) {
 		class = string(info.Category)
 	}
 	return noTraceErrorPrefix + class
@@ -454,7 +446,7 @@ func safeErrorText(msg string) string {
 	if msg == "" {
 		return ""
 	}
-	if rest, ok := cutPrefix(msg, noTraceErrorPrefix); ok && stopReasonRe.MatchString(rest) {
+	if rest, ok := cutPrefix(msg, noTraceErrorPrefix); ok && errorClassRe.MatchString(rest) {
 		return msg
 	}
 	return noTraceErrorPrefix + "unclassified"

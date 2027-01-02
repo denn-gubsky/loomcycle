@@ -17,7 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // newStubProviderServer wires a server whose only provider is p. A bare
@@ -30,7 +30,7 @@ func newStubProviderServer(t *testing.T, p providers.Provider) (*Server, store.S
 		Agents:      map[string]config.AgentDef{"default": {Model: "stub-model"}},
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -471,6 +471,10 @@ as it always has.
   `loomcycle_tool_call_duration_seconds{tool}`; an MCP tool is
   `mcp:<server>`, a client tool `client`, a name the run was not given
   `unknown`.
+- **API requests:** `loomcycle_http_requests_total{route,status}` (`route` is
+  a class: runs, llm, mcp, a2a, webhook, exposure, admin, api, ui, health or
+  other; a stream counts when it closes) and
+  `loomcycle_grpc_requests_total{method,code}`.
 - **Substrate gauges:** `loomcycle_db_pool_open|in_use|idle{db}`,
   `loomcycle_db_pool_wait_total`, `loomcycle_db_pool_wait_duration_seconds_total`,
   `loomcycle_memory_consolidation_lag_seconds{backend}` (now minus the latest

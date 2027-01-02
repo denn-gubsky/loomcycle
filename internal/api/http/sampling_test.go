@@ -11,7 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -38,7 +38,7 @@ func TestHandleRuns_PerRunSamplingOverridesAgent(t *testing.T) {
 	cfg.Env.AuthToken = ""
 	prov := &recordingProvider{}
 	sem := concurrency.New(4, 4, 100*time.Millisecond)
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "sampling.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "sampling.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestHandleRuns_AgentSamplingWhenNoOverride(t *testing.T) {
 	cfg.Env.AuthToken = ""
 	prov := &recordingProvider{}
 	sem := concurrency.New(4, 4, 100*time.Millisecond)
-	st, _ := storesqlite.Open(filepath.Join(t.TempDir(), "sampling2.db"))
+	st, _ := teststore.Open(t, filepath.Join(t.TempDir(), "sampling2.db"))
 	defer func() { _ = st.Close() }()
 	srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{}, sem, st)
 	ts := httptest.NewServer(srv.Mux())

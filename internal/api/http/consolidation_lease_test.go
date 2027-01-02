@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // TestReleaseConsolidationLease covers the server-side half of the fix: the hook
@@ -16,7 +16,7 @@ import (
 // point is the SQL predicate (release by owner alone, across targets), and a
 // double that records the call would pass whatever the predicate did.
 func TestReleaseConsolidationLease(t *testing.T) {
-	base, err := sqlite.Open(":memory:")
+	base, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

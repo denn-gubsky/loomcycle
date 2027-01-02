@@ -10,7 +10,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/awaited"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 type walkFixture struct {
@@ -20,7 +20,7 @@ type walkFixture struct {
 
 func newWalkFixture(t *testing.T) walkFixture {
 	t.Helper()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "p.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "p.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

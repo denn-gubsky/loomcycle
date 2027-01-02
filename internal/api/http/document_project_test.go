@@ -20,7 +20,7 @@ import (
 func projectFixture(t *testing.T, supportsVectors bool) (*Server, *builtin.Document, context.Context) {
 	t.Helper()
 	srv, emb, vs := vectorAdminFixture(t, supportsVectors)
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,7 +12,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/worker"
@@ -270,7 +270,7 @@ func TestLinkNotices_TwoReplicasMarkingLostPublishOnce(t *testing.T) {
 
 // agedStore reads every workspace as made an hour ago: the dispatcher marks
 // lost at attach only a row older than its grace.
-type agedStore struct{ *storesqlite.Store }
+type agedStore struct{ teststore.Store }
 
 func (s agedStore) WorkspaceListByWorker(ctx context.Context, workerID string, states ...store.WorkspaceState) ([]store.WorkspaceRow, error) {
 	rows, err := s.Store.WorkspaceListByWorker(ctx, workerID, states...)
@@ -283,7 +283,7 @@ func (s agedStore) WorkspaceListByWorker(ctx context.Context, workerID string, s
 // A worker that comes back without a linked workspace's directory marks it
 // lost at its attach (dispatch's markAbsentLost), and the run is told lost.
 func TestLinkNotices_AWorkerBackWithoutTheDirectoryTellsTheRunLost(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "ws.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

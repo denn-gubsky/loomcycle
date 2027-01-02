@@ -19,23 +19,16 @@ func cutSummaryCtx(t *testing.T, p *cutStreamProvider) context.Context {
 	return ctx
 }
 
-// A summary call whose stream the cancelled ctx closed returned the partial
-// text with a nil error, which every caller took for a finished summary.
-func TestSummarize_StreamCutByCancelledCtxReturnsTheCtxError(t *testing.T) {
-	p := &cutStreamProvider{streamed: make(chan struct{})}
-	summary, err := Summarize(cutSummaryCtx(t, p), p, "m", distillableConvo(), 10)
-	if !errors.Is(err, context.Canceled) || summary != "" {
-		t.Fatalf("Summarize = (%q, %v), want no summary and context.Canceled", summary, err)
-	}
-}
-
-// A driver's error frame racing the cancel is the cancel too, not a provider
-// fault.
-func TestSummarize_ErrorFrameUnderCancelledCtxReturnsTheCtxError(t *testing.T) {
-	p := &cutStreamProvider{errFrame: true, streamed: make(chan struct{})}
-	summary, err := Summarize(cutSummaryCtx(t, p), p, "m", distillableConvo(), 10)
-	if !errors.Is(err, context.Canceled) || summary != "" {
-		t.Fatalf("Summarize = (%q, %v), want no summary and context.Canceled", summary, err)
+// A summary call the ctx cut has no summary. It used to return the partial
+// text with a nil error, which every caller took for a finished one. A
+// driver's error frame racing the cancel is the cancel too.
+func TestSummarize_CutByCancelledCtxReturnsTheCtxError(t *testing.T) {
+	for _, errFrame := range []bool{false, true} {
+		p := &cutStreamProvider{errFrame: errFrame, streamed: make(chan struct{})}
+		summary, err := Summarize(cutSummaryCtx(t, p), p, "m", distillableConvo(), 10)
+		if !errors.Is(err, context.Canceled) || summary != "" {
+			t.Errorf("error frame %v: Summarize = (%q, %v), want no summary and context.Canceled", errFrame, summary, err)
+		}
 	}
 }
 

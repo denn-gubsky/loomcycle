@@ -4,14 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // A schedule restored from a snapshot without its literal credentials comes
@@ -75,99 +75,81 @@ func forkResult(t *testing.T, tool *ScheduleDef, ctx context.Context, input stri
 
 func enabledOf(d mergedScheduleDef) bool { return d.Enabled == nil || *d.Enabled }
 
-// V2b: a fork that re-supplies every stripped key and sets enabled:true
-// re-enables the schedule — and starts at the parent's count, not zero, so a
-// max_fires:5 schedule that fired 3 times has 2 left.
-func TestScheduleDefTool_ForkOfCaptureDisabledDefInheritsFireCount(t *testing.T) {
-	tool, ctx, cleanup := scheduleDefFixture(t)
-	defer cleanup()
-	plantCaptureDisabled(t, tool.Store, "digest", []string{"jobs", "slack"}, 3)
-	allowEnvCredential(t, tool.Cfg, "LOOMCYCLE_SLACK")
+// Every new version of a marked def follows one rule, whichever op writes it:
+// the marker keeps the keys that version itself did not supply, the schedule
+// stays disabled while one is left, whatever the overlay says, and the spent
+// fires carry over, so re-enabling never hands back the max_fires budget.
+func TestScheduleDefTool_OnlySupplyingEveryStrippedKeyReEnables(t *testing.T) {
+	const (
+		jobs  = `"user_credentials":{"jobs":"j-new"}`
+		slack = `"user_credentials_from_env":{"slack":"LOOMCYCLE_SLACK"}`
+		whole = `"agent":"job-search-batch","schedule":"0 6 * * *","max_fires":5,"enabled":true,`
+	)
+	fork := func(overlay string) string { return `{"op":"fork","name":"digest","overlay":{` + overlay + `}}` }
+	for _, tc := range []struct {
+		rule     string
+		stripped []string
+		call     string
+		missing  []string
+	}{
+		{"fork supplying all", []string{"jobs", "slack"}, fork(`"enabled":true,` + jobs + `,` + slack), nil},
+		{"fork supplying one of two", []string{"jobs", "slack"}, fork(`"enabled":true,` + jobs), []string{"slack"}},
+		// The parent reads telegram from the environment, but was authored
+		// to fire with the literal.
+		{"the parent's own env source is no supply", []string{"telegram"}, fork(`"enabled":true`), []string{"telegram"}},
+		{"an overlay cannot clear the marker", []string{"jobs"}, fork(`"enabled":true,"capture_disabled":{"stripped_credentials":[]}`), []string{"jobs"}},
+		{"create supplying all", []string{"jobs", "slack"}, createInput("digest", `{`+whole+jobs+`,`+slack+`}`), nil},
+		{"create supplying one of two", []string{"jobs", "slack"}, createInput("digest", `{`+whole+jobs+`}`), []string{"slack"}},
+		{"a hook edit supplies nothing", []string{"jobs"}, `{"op":"add_hook","def_id":"sd_restored_digest","hook":{"kind":"memory.set","scope":"user","key":"k"}}`, []string{"jobs"}},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			tool, ctx, cleanup := scheduleDefFixture(t)
+			defer cleanup()
+			plantCaptureDisabled(t, tool.Store, "digest", tc.stripped, 3)
+			allowEnvCredential(t, tool.Cfg, "LOOMCYCLE_SLACK")
 
-	_, def, count := forkResult(t, tool, ctx, `{"op":"fork","name":"digest","overlay":{"enabled":true,
-		"user_credentials":{"jobs":"j-new"},"user_credentials_from_env":{"slack":"LOOMCYCLE_SLACK"}}}`)
-	if def.CaptureDisabled != nil {
-		t.Errorf("marker = %+v, want cleared (every stripped key re-supplied)", def.CaptureDisabled)
-	}
-	if !enabledOf(def) {
-		t.Error("fork is disabled; with every key re-supplied the overlay's enabled:true stands")
-	}
-	if count != 3 {
-		t.Errorf("fork fire_count = %d, want 3 (inherited; re-enabling must not reset max_fires)", count)
+			_, def, count := forkResult(t, tool, ctx, tc.call)
+			var missing []string
+			if def.CaptureDisabled != nil {
+				missing = def.CaptureDisabled.StrippedCredentials
+			}
+			if !slices.Equal(missing, tc.missing) {
+				t.Errorf("marker lists %v, want %v", missing, tc.missing)
+			}
+			if enabledOf(def) != (tc.missing == nil) {
+				t.Errorf("enabled = %v with %v missing", enabledOf(def), tc.missing)
+			}
+			if count != 3 {
+				t.Errorf("fire_count = %d, want the 3 already spent", count)
+			}
+		})
 	}
 }
 
-// A fork that re-supplies only SOME keys stays disabled — whatever its overlay
-// says — keeps the marker minus the keys it supplied, and still inherits the
-// count; a later fork supplying the rest clears it, again at the same count.
-func TestScheduleDefTool_PartialResupplyStaysDisabledAndKeepsMarker(t *testing.T) {
+// What one fork supplied is kept for the next, which supplies the rest.
+func TestScheduleDefTool_StrippedKeysMayBeSuppliedInTwoForks(t *testing.T) {
 	tool, ctx, cleanup := scheduleDefFixture(t)
 	defer cleanup()
 	plantCaptureDisabled(t, tool.Store, "digest", []string{"jobs", "slack"}, 3)
 
-	_, def, count := forkResult(t, tool, ctx, `{"op":"fork","name":"digest","overlay":{"enabled":true,"user_credentials":{"jobs":"j-new"}}}`)
-	if def.CaptureDisabled == nil || !reflect.DeepEqual(def.CaptureDisabled.StrippedCredentials, []string{"slack"}) {
-		t.Fatalf("marker = %+v, want [slack] (jobs was re-supplied)", def.CaptureDisabled)
-	}
-	if enabledOf(def) {
-		t.Error("a partially re-supplied fork is enabled; it must stay disabled until every key is back")
-	}
-	if count != 3 {
-		t.Errorf("partial fork fire_count = %d, want 3", count)
-	}
-
-	_, def, count = forkResult(t, tool, ctx, `{"op":"fork","name":"digest","overlay":{"enabled":true,"user_credentials":{"slack":"s-new"}}}`)
-	if def.CaptureDisabled != nil || !enabledOf(def) {
-		t.Errorf("second fork: marker %+v enabled %v, want cleared and enabled", def.CaptureDisabled, enabledOf(def))
+	forkResult(t, tool, ctx, `{"op":"fork","name":"digest","overlay":{"enabled":true,"user_credentials":{"jobs":"j-new"}}}`)
+	_, def, count := forkResult(t, tool, ctx, `{"op":"fork","name":"digest","overlay":{"enabled":true,"user_credentials":{"slack":"s-new"}}}`)
+	if def.CaptureDisabled != nil || !enabledOf(def) || count != 3 {
+		t.Errorf("second fork: marker %+v enabled %v fire_count %d, want cleared, enabled, 3", def.CaptureDisabled, enabledOf(def), count)
 	}
 	if def.UserCredentials["jobs"] != "j-new" || def.UserCredentials["slack"] != "s-new" {
-		t.Errorf("credentials = %v, want both re-supplied values", def.UserCredentials)
-	}
-	if count != 3 {
-		t.Errorf("second fork fire_count = %d, want 3", count)
+		t.Errorf("credentials = %v, want both supplied values", def.UserCredentials)
 	}
 }
 
-// An env source the parent ALREADY had does not count as re-supplying a
-// stripped literal: the parent was authored to fire with the literal.
-func TestScheduleDefTool_ParentEnvSourceDoesNotClearMarker(t *testing.T) {
+// The marker and the spent fires are the server's: a create on a free name
+// gets neither, also when its overlay names the marker.
+func TestScheduleDefTool_CreateOnAFreeNameStartsUnmarkedAtZero(t *testing.T) {
 	tool, ctx, cleanup := scheduleDefFixture(t)
 	defer cleanup()
-	plantCaptureDisabled(t, tool.Store, "digest", []string{"telegram"}, 1)
-
-	_, def, _ := forkResult(t, tool, ctx, `{"op":"fork","name":"digest","overlay":{"enabled":true}}`)
-	if def.CaptureDisabled == nil || enabledOf(def) {
-		t.Errorf("marker %+v enabled %v; the parent's own env source must not clear the marker", def.CaptureDisabled, enabledOf(def))
-	}
-}
-
-// The marker is server authority: an overlay can neither set it on create nor
-// clear it on fork.
-func TestScheduleDefTool_OverlayCannotSetOrClearCaptureDisabled(t *testing.T) {
-	tool, ctx, cleanup := scheduleDefFixture(t)
-	defer cleanup()
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"fresh","overlay":{"agent":"job-search-batch","schedule":"0 6 * * *",
-		"capture_disabled":{"stripped_credentials":["x"]}}}`))
-	if res.IsError {
-		t.Fatalf("create: %s", res.Text)
-	}
-	row, err := tool.Store.ScheduleDefGetActive(context.Background(), "", "fresh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var created mergedScheduleDef
-	if err := json.Unmarshal(row.Definition, &created); err != nil {
-		t.Fatal(err)
-	}
-	if created.CaptureDisabled != nil {
-		t.Errorf("create stored an overlay-supplied marker %+v", created.CaptureDisabled)
-	}
-
-	plantCaptureDisabled(t, tool.Store, "digest", []string{"jobs"}, 2)
-	_, def, _ := forkResult(t, tool, ctx, `{"op":"fork","name":"digest","overlay":{"enabled":true,"capture_disabled":{"stripped_credentials":[]}}}`)
-	if def.CaptureDisabled == nil || enabledOf(def) {
-		t.Errorf("an overlay cleared the marker: %+v enabled %v", def.CaptureDisabled, enabledOf(def))
+	_, def, count := forkResult(t, tool, ctx, createInput("fresh", `{"agent":"job-search-batch","schedule":"0 6 * * *","capture_disabled":{"stripped_credentials":["x"]}}`))
+	if def.CaptureDisabled != nil || count != 0 {
+		t.Errorf("marker %+v fire_count %d, want none and 0", def.CaptureDisabled, count)
 	}
 }
 
@@ -194,28 +176,11 @@ func TestScheduleDefTool_OrdinaryForkStartsAtZero(t *testing.T) {
 	}
 }
 
-// A hook edit is a new version too. On a marked def it keeps the marker (it
-// supplies no credentials) and must carry the count, or a hook edit would be a
-// way to reset the budget.
-func TestScheduleDefTool_HookEditOfCaptureDisabledDefKeepsCountAndMarker(t *testing.T) {
-	tool, ctx, cleanup := scheduleDefFixture(t)
-	defer cleanup()
-	parentID := plantCaptureDisabled(t, tool.Store, "digest", []string{"jobs"}, 4)
-
-	_, def, count := forkResult(t, tool, ctx, `{"op":"add_hook","def_id":"`+parentID+`","hook":{"kind":"memory.set","scope":"user","key":"k"}}`)
-	if def.CaptureDisabled == nil || enabledOf(def) {
-		t.Errorf("hook edit: marker %+v enabled %v, want kept and disabled", def.CaptureDisabled, enabledOf(def))
-	}
-	if count != 4 {
-		t.Errorf("hook edit fire_count = %d, want 4", count)
-	}
-}
-
 // V2b end to end: a schedule with a literal credential is captured, restored
 // onto another store, and re-enabled there by a fork that re-supplies the key.
 // The fork starts at the source's count, fires, and is disabled no more.
 func TestScheduleDefTool_SnapshotRestoredDefReEnabledByForkKeepsCount(t *testing.T) {
-	src, err := sqlite.Open(filepath.Join(t.TempDir(), "src.db"))
+	src, err := teststore.Open(t, filepath.Join(t.TempDir(), "src.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,55 +240,5 @@ func TestScheduleDefTool_UnpromotedForkOfCaptureDisabledDefStillCarriesCount(t *
 	st, err := tool.Store.ScheduleRunStateGet(context.Background(), forkID)
 	if err != nil || st.FireCount != 2 {
 		t.Errorf("after a later seed fire_count = %d (err %v), want 2", st.FireCount, err)
-	}
-}
-
-// A create on a name whose current def is capture-disabled writes a new
-// version of it, so it follows the fork's rules: a create supplying only some
-// stripped keys stays disabled with the rest listed, and it inherits the fire
-// count — create is not a way around either.
-func TestScheduleDefTool_CreateOverCaptureDisabledPartialStaysDisabled(t *testing.T) {
-	tool, ctx, cleanup := scheduleDefFixture(t)
-	defer cleanup()
-	plantCaptureDisabled(t, tool.Store, "digest", []string{"jobs", "slack"}, 3)
-
-	_, def, count := forkResult(t, tool, ctx, `{"op":"create","name":"digest","overlay":{"agent":"job-search-batch",
-		"schedule":"0 6 * * *","max_fires":5,"enabled":true,"user_credentials":{"jobs":"j-new"}}}`)
-	if def.CaptureDisabled == nil || !reflect.DeepEqual(def.CaptureDisabled.StrippedCredentials, []string{"slack"}) {
-		t.Fatalf("marker = %+v, want [slack] still missing", def.CaptureDisabled)
-	}
-	if enabledOf(def) {
-		t.Error("a create that supplied only some stripped keys is enabled")
-	}
-	if count != 3 {
-		t.Errorf("create fire_count = %d, want 3 (inherited from the superseded def)", count)
-	}
-}
-
-func TestScheduleDefTool_CreateOverCaptureDisabledFullClearsAndKeepsCount(t *testing.T) {
-	tool, ctx, cleanup := scheduleDefFixture(t)
-	defer cleanup()
-	plantCaptureDisabled(t, tool.Store, "digest", []string{"jobs", "slack"}, 3)
-	allowEnvCredential(t, tool.Cfg, "LOOMCYCLE_SLACK")
-
-	_, def, count := forkResult(t, tool, ctx, `{"op":"create","name":"digest","overlay":{"agent":"job-search-batch",
-		"schedule":"0 6 * * *","max_fires":5,"enabled":true,
-		"user_credentials":{"jobs":"j-new"},"user_credentials_from_env":{"slack":"LOOMCYCLE_SLACK"}}}`)
-	if def.CaptureDisabled != nil || !enabledOf(def) {
-		t.Errorf("marker %+v enabled %v; want cleared and enabled (every key supplied)", def.CaptureDisabled, enabledOf(def))
-	}
-	if count != 3 {
-		t.Errorf("create fire_count = %d, want 3 (re-enabling must not reset max_fires)", count)
-	}
-}
-
-// An ordinary create — no marked def on the name — starts at zero as before.
-func TestScheduleDefTool_CreateOverUnmarkedNameStartsAtZero(t *testing.T) {
-	tool, ctx, cleanup := scheduleDefFixture(t)
-	defer cleanup()
-	_, def, count := forkResult(t, tool, ctx, `{"op":"create","name":"digest","overlay":{"agent":"job-search-batch",
-		"schedule":"0 6 * * *","max_fires":5,"enabled":true}}`)
-	if def.CaptureDisabled != nil || count != 0 {
-		t.Errorf("marker %+v fire_count %d; want no marker and 0", def.CaptureDisabled, count)
 	}
 }

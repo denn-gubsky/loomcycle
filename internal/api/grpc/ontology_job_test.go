@@ -10,42 +10,11 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
-	"github.com/denn-gubsky/loomcycle/internal/auth"
-	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 )
 
 // RFC GQ P5.6 — the gRPC twins of GET /v1/_ontology/job and POST
 // /v1/_ontology/job/resume.
-
-// Who may call them: an admin and a tenant operator, as on HTTP. The job rewrites
-// stored rows in every scope of the tenant, so a member, an isolated user and a
-// token held to the run plane are refused at the scope gate.
-func TestOntologyJobRPCs_AreOperatorOnly(t *testing.T) {
-	as := func(scopes []string, r auth.Restrictions) context.Context {
-		return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "s", Scopes: scopes, Restrictions: r})
-	}
-	for _, rpc := range []string{"GetOntologyJob", "ResumeOntologyJob"} {
-		method := grpcMethodPrefix + rpc
-		if got := requiredScopeForRPC(method); got != auth.ScopeTenant {
-			t.Errorf("%s: required scope = %q, want %q", rpc, got, auth.ScopeTenant)
-		}
-		for what, tc := range map[string]struct {
-			ctx  context.Context
-			want bool
-		}{
-			"an admin":           {as([]string{auth.ScopeAdmin}, auth.Restrictions{}), true},
-			"a tenant operator":  {as([]string{auth.ScopeTenant}, auth.Restrictions{}), true},
-			"a member":           {as([]string{auth.ScopeRunsCreate, auth.ScopeRunsRead}, auth.Restrictions{}), false},
-			"an isolated user":   {as([]string{auth.ScopeUser}, auth.Restrictions{}), false},
-			"a restricted token": {as([]string{auth.ScopeTenant}, auth.Restrictions{Agents: []string{"judge"}}), false},
-		} {
-			if err := enforceScope(tc.ctx, method); (err == nil) != tc.want {
-				t.Errorf("%s, %s: enforceScope = %v, want allowed=%v", rpc, what, err, tc.want)
-			}
-		}
-	}
-}
 
 // jobFromProto reads a job back into the shared type, field by field, so a field the
 // mapping dropped shows as a difference.

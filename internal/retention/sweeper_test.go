@@ -18,7 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // fakeStore embeds store.Store (nil) and overrides only the two methods the
@@ -149,7 +149,7 @@ func TestSweeper_ModeOffIsNoOp(t *testing.T) {
 // non-active, beyond-keep-N versions must be deleted.
 func TestSweeper_KeepLastNAndActiveExclusionHonored(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -204,7 +204,7 @@ func TestSweeper_KeepLastNAndActiveExclusionHonored(t *testing.T) {
 // purgeable versions per def-type without deleting.
 func TestSweeper_DryRunCountsReportsPerType(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestSweeper_DryRunCountsReportsPerType(t *testing.T) {
 // deletes it, and the active version survives.
 func TestSweeper_HookDefsReportedExportedAndPruned(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -311,7 +311,7 @@ func boolPtr(b bool) *bool { return &b }
 
 // seedCompletedChatSession creates a session with one completed run (with an
 // event) — the aged-chat unit the chats sub-sweep prunes. Returns the session id.
-func seedCompletedChatSession(t *testing.T, st *sqlite.Store, agentID string) string {
+func seedCompletedChatSession(t *testing.T, st teststore.Store, agentID string) string {
 	t.Helper()
 	ctx := context.Background()
 	sess, err := st.CreateSession(ctx, "t", "default", "")
@@ -340,7 +340,7 @@ func futureHour() time.Time { return time.Now().Add(time.Hour) }
 // sessions.agent — the same column #839's consolidation + History exclusions
 // use — not on the run's agent_id, which seedCompletedChatSession varies while
 // pinning every session to "default".
-func seedChatSessionForAgent(t *testing.T, st *sqlite.Store, sessionAgent string) string {
+func seedChatSessionForAgent(t *testing.T, st teststore.Store, sessionAgent string) string {
 	t.Helper()
 	ctx := context.Background()
 	sess, err := st.CreateSession(ctx, "t", sessionAgent, "u1")
@@ -384,7 +384,7 @@ func internalChatsConfig(at time.Time) Config {
 // next to real chat retention rather than being summed into it.
 func TestSweeper_ChatsInternalAgentSessionPrunedAtShortAge(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -420,7 +420,7 @@ func TestSweeper_ChatsInternalAgentSessionPrunedAtShortAge(t *testing.T) {
 // real chats accumulating forever — silently, since nothing else would fail.
 func TestSweeper_ChatsNormalSessionPrunedAtGlobalAge(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -447,7 +447,7 @@ func TestSweeper_ChatsNormalSessionPrunedAtGlobalAge(t *testing.T) {
 // old, and its transcripts have to still be there.
 func TestSweeper_ChatsInternalSessionYoungerThanShortAgeSurvives(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -475,7 +475,7 @@ func TestSweeper_ChatsInternalSessionYoungerThanShortAgeSurvives(t *testing.T) {
 // per-chat override exists.
 func TestSweeper_ChatsPinnedInternalSessionSurvivesAnyAge(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -510,7 +510,7 @@ func TestSweeper_ChatsPinnedInternalSessionSurvivesAnyAge(t *testing.T) {
 // value was short-term debugging.
 func TestSweeper_ChatsInternalSessionNeverExported(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -556,7 +556,7 @@ func TestSweeper_ChatsInternalSessionNeverExported(t *testing.T) {
 // delete every internal chat on the first tick.
 func TestSweeper_ChatsInternalZeroAgeInheritsGlobalAge(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -596,7 +596,7 @@ func TestSweeper_ChatsInternalZeroAgeInheritsGlobalAge(t *testing.T) {
 // and both keys are always present so the report shape is stable.
 func TestSweeper_ChatsDryRunCountsSplitByInternal(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -654,7 +654,7 @@ func TestSweeper_ChatsDryRunCountsSplitByInternal(t *testing.T) {
 // session IS pruned. Drives the whole stack against a real sqlite store.
 func TestSweeper_ChatsPinnedSessionNotPruned(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -686,7 +686,7 @@ func TestSweeper_ChatsPinnedSessionNotPruned(t *testing.T) {
 // cascade-deletes it.
 func TestSweeper_ChatsDryRunDeletesNothing(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -711,7 +711,7 @@ func TestSweeper_ChatsDryRunDeletesNothing(t *testing.T) {
 // interrupts and evaluations) before it is deleted with them.
 func TestSweeper_ChatsExportPruneWritesBundleThenDeletes(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -770,7 +770,7 @@ func TestSweeper_ChatsExportPruneWritesBundleThenDeletes(t *testing.T) {
 // ExportDir is a no-op (never delete a session we can't export).
 func TestSweeper_ChatsExportPruneWithoutExportDirDisabled(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -797,7 +797,7 @@ func TestSweeper_ChatsExportPruneWithoutExportDirDisabled(t *testing.T) {
 
 func newTestSqlMem(t *testing.T) *sqlmem.Manager {
 	t.Helper()
-	m, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	m, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}
@@ -807,7 +807,7 @@ func newTestSqlMem(t *testing.T) *sqlmem.Manager {
 
 // seedRetiredAgent creates n versions of (tenant, name) and retires all of them
 // (LiveVersionCount == 0). seedLiveAgent leaves the version live.
-func seedRetiredAgent(t *testing.T, st *sqlite.Store, tenant, name string, n int) {
+func seedRetiredAgent(t *testing.T, st teststore.Store, tenant, name string, n int) {
 	t.Helper()
 	ctx := context.Background()
 	for i := 0; i < n; i++ {
@@ -822,7 +822,7 @@ func seedRetiredAgent(t *testing.T, st *sqlite.Store, tenant, name string, n int
 	}
 }
 
-func seedLiveAgent(t *testing.T, st *sqlite.Store, tenant, name string) {
+func seedLiveAgent(t *testing.T, st teststore.Store, tenant, name string) {
 	t.Helper()
 	id := tenant + "-" + name + "-live"
 	row := store.AgentDefRow{DefID: id, Name: name, TenantID: tenant, Definition: json.RawMessage(`{"model":"x"}`)}
@@ -844,7 +844,7 @@ func seedAgentSQLScope(t *testing.T, sm *sqlmem.Manager, tenant, name string) {
 	}
 }
 
-func seedAgentDirent(t *testing.T, st *sqlite.Store, tenant, name string) {
+func seedAgentDirent(t *testing.T, st teststore.Store, tenant, name string) {
 	t.Helper()
 	_, err := st.DirentCreate(context.Background(), store.DirentRow{
 		TenantID: tenant, Scope: "agent", ScopeID: name,
@@ -855,7 +855,7 @@ func seedAgentDirent(t *testing.T, st *sqlite.Store, tenant, name string) {
 	}
 }
 
-func direntCount(t *testing.T, st *sqlite.Store, tenant, name string) int {
+func direntCount(t *testing.T, st teststore.Store, tenant, name string) int {
 	t.Helper()
 	rows, err := st.DirentListUnder(context.Background(), tenant, "agent", name, "/")
 	if err != nil {
@@ -878,7 +878,7 @@ func sqlScopeExists(t *testing.T, sm *sqlmem.Manager, tenant, name string) bool 
 	return false
 }
 
-func memKeyCount(t *testing.T, st *sqlite.Store, name string) int {
+func memKeyCount(t *testing.T, st teststore.Store, name string) int {
 	t.Helper()
 	entries, _, err := st.MemoryList(context.Background(), "", store.MemoryScopeAgent, name, "", 1000)
 	if err != nil {
@@ -891,7 +891,7 @@ func memKeyCount(t *testing.T, st *sqlite.Store, name string) int {
 // scope, dirents, and base-memory k/v are all reclaimed; a live agent's are not.
 func TestSweeper_MemReclaimsRetiredAgent(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -950,7 +950,7 @@ func TestSweeper_MemReclaimsRetiredAgent(t *testing.T) {
 // are untouched.
 func TestSweeper_MemBaseMemoryOnlyDroppedWhenGloballyDead(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -1000,7 +1000,7 @@ func TestSweeper_MemBaseMemoryOnlyDroppedWhenGloballyDead(t *testing.T) {
 func TestSweeper_MemExportThenDelete(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -1062,7 +1062,7 @@ func readMemExport(t *testing.T, dir, kind, prefix string) []byte {
 func TestSweeper_MemExportsOfCollidingNamesAreSeparateFiles(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -1170,7 +1170,7 @@ func (*boomErr) Error() string { return "boom" }
 // scope skips BOTH the scope drop and the dirent delete for that agent.
 func TestSweeper_MemExportFailureSkipsDrop(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -1200,7 +1200,7 @@ func TestSweeper_MemExportFailureSkipsDrop(t *testing.T) {
 // without deleting anything.
 func TestSweeper_MemDryRunCounts(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -1242,7 +1242,7 @@ func TestSweeper_MemDryRunCounts(t *testing.T) {
 // rank 201 — outside the cap. The reclaim must still happen.
 func TestSweeper_MemBaseMemoryReclaimedBeyondScopeIDsCap(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -1288,7 +1288,7 @@ func TestSweeper_MemBaseMemoryReclaimedBeyondScopeIDsCap(t *testing.T) {
 // longer find it, orphaning its base memory forever.
 func TestSweeper_MemRunsBeforeDefsPurge(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -1321,7 +1321,7 @@ func TestSweeper_MemRunsBeforeDefsPurge(t *testing.T) {
 
 // memKeyCountTenant counts base-memory keys under (tenant, scope=agent, name) —
 // the per-tenant variant of memKeyCount (which reads only the "" partition).
-func memKeyCountTenant(t *testing.T, st *sqlite.Store, tenant, name string) int {
+func memKeyCountTenant(t *testing.T, st teststore.Store, tenant, name string) int {
 	t.Helper()
 	entries, _, err := st.MemoryList(context.Background(), tenant, store.MemoryScopeAgent, name, "", 1000)
 	if err != nil {
@@ -1337,7 +1337,7 @@ func memKeyCountTenant(t *testing.T, st *sqlite.Store, tenant, name string) int 
 // stranded tenants A and B.
 func TestRetentionSweep_PerTenantFanout(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -1381,7 +1381,7 @@ func TestRetentionSweep_PerTenantFanout(t *testing.T) {
 // "not retained" means no copy is made of it, markers included.
 func TestSweeper_ANoTraceChatIsDeletedAndNeverExported(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -1426,7 +1426,7 @@ func TestSweeper_ANoTraceChatIsDeletedAndNeverExported(t *testing.T) {
 // past the 100 an evaluation list defaults to, and past one export page.
 func TestSweeper_ChatsExportHoldsEveryRowTheDeleteTakes(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}

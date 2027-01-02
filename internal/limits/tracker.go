@@ -45,6 +45,20 @@ type MonthToDateStore interface {
 	UsageCarryForMonth(ctx context.Context, month time.Time) ([]store.UsageCarryRow, error)
 }
 
+// UsageCounterStore is a store whose ledger writes also keep the month's totals,
+// so that a reload reads those instead of adding up the ledger.
+// RaiseUsageCounters compares the totals with the ledger, unless a replica did
+// so less than every ago, and raises those that are behind.
+type UsageCounterStore interface {
+	UsageCounterTotals(ctx context.Context, month time.Time, tenants []string) ([]store.UsageCounterTotal, error)
+	RaiseUsageCounters(ctx context.Context, month time.Time, every time.Duration) (bool, error)
+}
+
+// counterCheckInterval is how often a cluster compares the counters with the
+// ledger. They differ for the calls from before the counters existed and, while
+// a cluster is upgraded, for those an older binary records.
+const counterCheckInterval = 10 * time.Minute
+
 // UsageKey is one (tenant, user) pair; UserID is "" for runs with no user.
 type UsageKey struct {
 	TenantID string
@@ -138,13 +152,35 @@ func monthToDate(ctx context.Context, st MonthToDateStore, month time.Time, tena
 		}
 		aggs = append(aggs, got...)
 	}
-	carried, err := st.UsageCarryForMonth(ctx, month)
+	spent := make(map[UsageKey]int64, len(aggs))
+	for _, a := range aggs {
+		spent[UsageKey{a.TenantID, a.UserID}] += tokensOf(a)
+	}
+	return addCarried(ctx, st, month, spent)
+}
+
+// countedToDate is monthToDate from the counters. A failed comparison with the
+// ledger is logged: the counters then lack what only the ledger has.
+func countedToDate(ctx context.Context, st MonthToDateStore, counters UsageCounterStore, month time.Time, tenants []string) (map[UsageKey]int64, error) {
+	if _, err := counters.RaiseUsageCounters(ctx, month, counterCheckInterval); err != nil {
+		slog.WarnContext(ctx, "limits: could not compare the usage counters with the ledger", "err", err)
+	}
+	totals, err := counters.UsageCounterTotals(ctx, month, tenants)
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[UsageKey]int64, len(aggs)+len(carried))
-	for _, a := range aggs {
-		out[UsageKey{a.TenantID, a.UserID}] += tokensOf(a)
+	spent := make(map[UsageKey]int64, len(totals))
+	for _, t := range totals {
+		spent[UsageKey{t.TenantID, t.UserID}] += t.Tokens
+	}
+	return addCarried(ctx, st, month, spent)
+}
+
+// addCarried adds the usage a restore carried in, and drops the zero totals.
+func addCarried(ctx context.Context, st MonthToDateStore, month time.Time, out map[UsageKey]int64) (map[UsageKey]int64, error) {
+	carried, err := st.UsageCarryForMonth(ctx, month)
+	if err != nil {
+		return nil, err
 	}
 	for _, c := range carried {
 		out[UsageKey{c.TenantID, c.UserID}] += c.Tokens + c.Estimated
@@ -245,11 +281,11 @@ func (t *Tracker) ReloadLimits(ctx context.Context) error {
 	return nil
 }
 
-// ReloadUsage re-reads the month-to-date usage from the ledger, which every
-// replica writes, and raises the counters to it. It is how a call made through
-// another replica comes to count here.
+// ReloadUsage re-reads the month-to-date usage every replica recorded, from the
+// store's counters or else its ledger, and raises the counters here to it. It
+// is how a call made through another replica comes to count here.
 //
-// It only raises. The ledger read misses a call recorded here while it ran,
+// It only raises. The read misses a call recorded here while it ran,
 // and one whose ledger write failed; the counter holds both, and lowering it
 // would forget them. The price is that usage erased from the ledger keeps
 // counting until a restart, as it did before.
@@ -267,7 +303,13 @@ func (t *Tracker) ReloadUsage(ctx context.Context) error {
 		return nil
 	}
 	month := MonthStart(t.now())
-	mtd, err := monthToDate(ctx, t.store, month, tenants)
+	var mtd map[UsageKey]int64
+	var err error
+	if counters, ok := t.store.(UsageCounterStore); ok {
+		mtd, err = countedToDate(ctx, t.store, counters, month, tenants)
+	} else {
+		mtd, err = monthToDate(ctx, t.store, month, tenants)
+	}
 	if err != nil {
 		return err
 	}

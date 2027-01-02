@@ -45,7 +45,7 @@ type SqlMemSnapshotter interface {
 // one runaway scope can't sink the whole snapshot or blow the envelope cap. A scope
 // that takes too long to read, or holds a value JSON cannot, is excluded the same
 // way: its agent wrote it so, and would otherwise stop every later capture.
-func captureSqlMem(ctx context.Context, snap SqlMemSnapshotter, maxScopeBytes int64) (*SqlMemSection, error) {
+func captureSqlMem(ctx context.Context, snap SqlMemSnapshotter, m *sizeMeter, maxScopeBytes int64) (*SqlMemSection, error) {
 	keys, err := snap.ListScopes(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot sqlmem: list scopes: %w", err)
@@ -97,6 +97,9 @@ func captureSqlMem(ctx context.Context, snap SqlMemSnapshotter, maxScopeBytes in
 		if maxScopeBytes > 0 && int64(len(b)) > maxScopeBytes {
 			leave("", int64(len(b)))
 			continue
+		}
+		if err := m.addBytes(int64(len(b))); err != nil {
+			return nil, fmt.Errorf("snapshot sqlmem: %w", err)
 		}
 		sec.Scopes = append(sec.Scopes, sc)
 	}

@@ -14,7 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -68,7 +68,7 @@ func TestInteractiveRun_NoContextReportBeforeTheFirstTurn(t *testing.T) {
 	cfg.Env.AuthToken = "" // open mode
 
 	sem := concurrency.New(4, 4, 100*time.Millisecond)
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "ctxreport.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "ctxreport.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

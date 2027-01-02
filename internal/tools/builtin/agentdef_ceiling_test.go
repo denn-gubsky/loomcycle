@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,7 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/skillmatch"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -29,7 +30,7 @@ func operatorPlane(ctx context.Context) context.Context {
 // caller. It holds no other policy; each case adds the one it narrows by.
 func ceilingFixture(t *testing.T) (*AgentDef, context.Context) {
 	t.Helper()
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -597,4 +598,61 @@ func TestAgentDefCreate_OnlyLocalSkillRefsGrantNoGlobalSkill(t *testing.T) {
 	}
 	denyAll := tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Skill = tools.SkillPolicyValue{Granted: true, Patterns: []string{"-*"}} })
 	wantRefused(t, agentDefOp(t, tool, denyAll, "create", "sdlc/new2", `{"skills":["./x"]}`), "deny-all author", "skills:")
+}
+
+// A grant that lists what the agent may do: an in-run author hands out only
+// what its own run holds, plus what the version it forks already had.
+func TestAgentDefCreate_ListGrantCeiling(t *testing.T) {
+	for _, g := range []struct {
+		field, a, b string
+		with        string
+		hold        func(rp *tools.RunPolicy, held ...string)
+	}{
+		{field: "git_remote", a: "fetch", b: "push", hold: func(rp *tools.RunPolicy, held ...string) {
+			rp.GitRemote = tools.GitRemotePolicyValue{Fetch: true, Push: slices.Contains(held, "push")}
+		}},
+		{field: "webhooks", a: "deploy", b: "billing", hold: func(rp *tools.RunPolicy, held ...string) {
+			rp.Webhooks = tools.WebhookGrant{Names: held}
+		}},
+		{field: "statement_methods", a: "rule", b: "extractor", with: `"provider":"code-js",`, hold: func(rp *tools.RunPolicy, held ...string) {
+			rp.StatementMethods = held
+		}},
+	} {
+		t.Run(g.field, func(t *testing.T) {
+			tool, nothing := ceilingFixture(t)
+			holding := func(held ...string) context.Context {
+				return tools.UpdateRunPolicy(nothing, func(rp *tools.RunPolicy) { g.hold(rp, held...) })
+			}
+			operator := tools.UpdateRunPolicy(operatorPlane(authz.WithMode(context.Background(), authz.ModeCompat)),
+				func(rp *tools.RunPolicy) { rp.AgentDef = tools.AgentDefPolicyValue{Scopes: []string{"any"}} })
+			unset := `{` + g.with + `"history_scope":["user"]}`
+			list := func(granted ...string) string {
+				b, _ := json.Marshal(append([]string{}, granted...))
+				return strings.TrimSuffix(unset, "}") + `,"` + g.field + `":` + string(b) + `}`
+			}
+			for _, step := range []struct {
+				what              string
+				author            context.Context
+				op, name, overlay string
+				refused           string // the entry the refusal names
+			}{
+				{"unset", nothing, "create", "unset", unset, ""},
+				{"an empty list", nothing, "create", "empty", list(), ""},
+				{"one the author does not hold", nothing, "create", "x", list(g.a), g.a},
+				{"one the author holds", holding(g.a), "create", "one", list(g.a), ""},
+				{"one of two held", holding(g.a), "create", "x", list(g.a, g.b), g.b},
+				{"both held", holding(g.a, g.b), "create", "both", list(g.a, g.b), ""},
+				{"an operator's", operator, "create", "given", list(g.a, g.b), ""},
+				{"a fork keeping what its version held", nothing, "fork", "given", `{"system_prompt":"again"}`, ""},
+				{"a fork adding one", holding(g.a), "fork", "one", list(g.a, g.b), g.b},
+			} {
+				res := agentDefOp(t, tool, step.author, step.op, "sdlc/"+step.name, step.overlay)
+				if step.refused != "" {
+					wantRefused(t, res, step.what, g.field+":", `"`+step.refused+`"`)
+				} else if res.IsError {
+					t.Errorf("%s: refused: %s", step.what, res.Text)
+				}
+			}
+		})
+	}
 }

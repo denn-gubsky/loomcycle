@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -129,41 +130,48 @@ func makePending(n int, delayMs int) []providers.ToolUse {
 	return out
 }
 
-// TestParallelDispatch_RunsConcurrently_NotSerial pins the headline
-// behaviour: 3 tool_calls with 100 ms each must finish in roughly
-// 100 ms (not 300 ms). A serial dispatch would force ~300 ms.
-func TestParallelDispatch_RunsConcurrently_NotSerial(t *testing.T) {
-	pending := makePending(3, 100)
+// runSlow runs one turn of pending Slow calls under the given parallelism and
+// returns the tool, the provider and how long the run took.
+func runSlow(t *testing.T, ctx context.Context, pending []providers.ToolUse, parallelism int) (*slowTool, *scriptedProvider, time.Duration, error) {
+	t.Helper()
 	tool := newSlowTool()
 	prov := &scriptedProvider{toolCalls: pending}
-	disp := tools.NewDispatcher([]tools.Tool{tool})
-
-	t0 := time.Now()
-	res, err := Run(context.Background(), RunOptions{
+	start := time.Now()
+	_, err := Run(ctx, RunOptions{
 		Provider:        prov,
 		Model:           "x",
 		Tools:           []tools.Tool{tool},
-		Dispatcher:      disp,
+		Dispatcher:      tools.NewDispatcher([]tools.Tool{tool}),
 		Segments:        []PromptSegment{{Role: "user", Content: []PromptContentBlock{{Type: "trusted-text", Text: "go"}}}},
-		ToolParallelism: 8,
+		ToolParallelism: parallelism,
 	})
-	elapsed := time.Since(t0)
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if res.StopReason != "end_turn" {
-		t.Errorf("stop = %q, want end_turn", res.StopReason)
-	}
-	// Wall-clock budget: 100 ms each tool, fully parallel = ~100 ms.
-	// Allow generous slack (300 ms) to absorb scheduler noise on CI;
-	// a serial dispatch would be ≥ 300 ms even after slack.
-	if elapsed > 300*time.Millisecond {
-		t.Errorf("dispatch took %v, want < 300ms (serial would be ≥ 300ms; parallelism appears broken)", elapsed)
-	}
-	// Peak in-flight must reach 3 (all three running together at
-	// some moment); a serial dispatch would peak at 1.
-	if tool.maxLive < 3 {
-		t.Errorf("peak concurrent tools = %d, want ≥ 3 (parallel dispatch did not engage)", tool.maxLive)
+	return tool, prov, time.Since(start), err
+}
+
+// The calls of one turn run side by side, up to the cap; a cap of one is
+// strictly serial, for debugging and for users who want deterministic order.
+func TestParallelDispatch_RunsUpToTheCapAtOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		parallelism int
+		calls, peak int
+		took        time.Duration
+	}{
+		{"all at once under the cap", 8, 3, 3, 100 * time.Millisecond},
+		{"no more than the cap", 2, 4, 2, 200 * time.Millisecond},
+		{"one at a time", 1, 3, 1, 300 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				tool, _, took, err := runSlow(t, t.Context(), makePending(tc.calls, 100), tc.parallelism)
+				if err != nil {
+					t.Fatalf("Run: %v", err)
+				}
+				if tool.maxLive != tc.peak || took != tc.took {
+					t.Errorf("%d calls of 100ms: peak %d in %s, want peak %d in %s", tc.calls, tool.maxLive, took, tc.peak, tc.took)
+				}
+			})
+		})
 	}
 }
 
@@ -174,163 +182,69 @@ func TestParallelDispatch_RunsConcurrently_NotSerial(t *testing.T) {
 // on turn 2 (the one carrying the tool_result content blocks),
 // captured by scriptedProvider.requests.
 func TestParallelDispatch_PreservesMessageOrdering(t *testing.T) {
-	// Tool 0 medium, tool 1 slowest, tool 2 fastest → completion
-	// order [2, 0, 1] differs from tool_call order [0, 1, 2]. The
-	// indexed-slot write in executePendingTools must restore the
-	// original ordering before the message is appended.
-	pending := []providers.ToolUse{
-		{ID: "call_0", Name: "Slow", Input: json.RawMessage(`{"id":"call_0","ms":50}`)},
-		{ID: "call_1", Name: "Slow", Input: json.RawMessage(`{"id":"call_1","ms":80}`)},
-		{ID: "call_2", Name: "Slow", Input: json.RawMessage(`{"id":"call_2","ms":10}`)},
-	}
-	tool := newSlowTool()
-	prov := &scriptedProvider{toolCalls: pending}
-	disp := tools.NewDispatcher([]tools.Tool{tool})
+	synctest.Test(t, func(t *testing.T) {
+		// Tool 0 medium, tool 1 slowest, tool 2 fastest → completion
+		// order [2, 0, 1] differs from tool_call order [0, 1, 2]. The
+		// indexed-slot write in executePendingTools must restore the
+		// original ordering before the message is appended.
+		pending := []providers.ToolUse{
+			{ID: "call_0", Name: "Slow", Input: json.RawMessage(`{"id":"call_0","ms":50}`)},
+			{ID: "call_1", Name: "Slow", Input: json.RawMessage(`{"id":"call_1","ms":80}`)},
+			{ID: "call_2", Name: "Slow", Input: json.RawMessage(`{"id":"call_2","ms":10}`)},
+		}
+		tool, prov, _, err := runSlow(t, t.Context(), pending, 8)
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		// The premise: the calls did end out of order.
+		if f := tool.finishes; !f["call_2"].Before(f["call_0"]) || !f["call_0"].Before(f["call_1"]) {
+			t.Fatalf("finish times %v, want call_2, call_0, call_1", f)
+		}
 
-	_, err := Run(context.Background(), RunOptions{
-		Provider:        prov,
-		Model:           "x",
-		Tools:           []tools.Tool{tool},
-		Dispatcher:      disp,
-		Segments:        []PromptSegment{{Role: "user", Content: []PromptContentBlock{{Type: "trusted-text", Text: "go"}}}},
-		ToolParallelism: 8,
-	})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
+		// Pull turn 2's request — that's the one carrying the user
+		// message with all three tool_result blocks.
+		prov.mu.Lock()
+		defer prov.mu.Unlock()
+		if len(prov.requests) < 2 {
+			t.Fatalf("turn 2 not captured (got %d Call invocations)", len(prov.requests))
+		}
+		turn2 := prov.requests[1]
 
-	// Sanity guard: the test only exercises the reorder path when
-	// finish times actually separate as planned. If scheduler noise
-	// produces a different finish order on this run, skip rather
-	// than report a misleading pass.
-	tool.mu.Lock()
-	if !(tool.finishes["call_2"].Before(tool.finishes["call_0"]) &&
-		tool.finishes["call_0"].Before(tool.finishes["call_1"])) {
-		tool.mu.Unlock()
-		t.Skipf("scheduler did not separate finish times this run "+
-			"(call_2=%v call_0=%v call_1=%v); cannot assert reordering",
-			tool.finishes["call_2"], tool.finishes["call_0"], tool.finishes["call_1"])
-	}
-	tool.mu.Unlock()
-
-	// Pull turn 2's request — that's the one carrying the user
-	// message with all three tool_result blocks.
-	prov.mu.Lock()
-	defer prov.mu.Unlock()
-	if len(prov.requests) < 2 {
-		t.Fatalf("turn 2 not captured (got %d Call invocations)", len(prov.requests))
-	}
-	turn2 := prov.requests[1]
-
-	// Find the user message containing tool_results and pull their
-	// IDs in wire order. We expect three blocks correlated to
-	// call_0/call_1/call_2 in that exact order.
-	var ids []string
-	for _, msg := range turn2.Messages {
-		for _, c := range msg.Content {
-			if c.Type == "tool_result" {
-				ids = append(ids, c.ToolUseID)
+		// Find the user message containing tool_results and pull their
+		// IDs in wire order. We expect three blocks correlated to
+		// call_0/call_1/call_2 in that exact order.
+		var ids []string
+		for _, msg := range turn2.Messages {
+			for _, c := range msg.Content {
+				if c.Type == "tool_result" {
+					ids = append(ids, c.ToolUseID)
+				}
 			}
 		}
-	}
-	want := []string{"call_0", "call_1", "call_2"}
-	if len(ids) != len(want) {
-		t.Fatalf("tool_result block count = %d, want %d (got %v)", len(ids), len(want), ids)
-	}
-	for i, got := range ids {
-		if got != want[i] {
-			t.Errorf("tool_result[%d] = %q, want %q (full order %v; reorder bug — "+
-				"results slice was written in completion order, not tool_call order)",
-				i, got, want[i], ids)
+		want := []string{"call_0", "call_1", "call_2"}
+		if len(ids) != len(want) {
+			t.Fatalf("tool_result block count = %d, want %d (got %v)", len(ids), len(want), ids)
 		}
-	}
-}
-
-// TestParallelDispatch_RespectsParallelismCap pins that the bound
-// is honoured: with parallelism=2 and 4 pending tools, peak
-// in-flight is exactly 2.
-func TestParallelDispatch_RespectsParallelismCap(t *testing.T) {
-	pending := makePending(4, 60)
-	tool := newSlowTool()
-	prov := &scriptedProvider{toolCalls: pending}
-	disp := tools.NewDispatcher([]tools.Tool{tool})
-
-	_, err := Run(context.Background(), RunOptions{
-		Provider:        prov,
-		Model:           "x",
-		Tools:           []tools.Tool{tool},
-		Dispatcher:      disp,
-		Segments:        []PromptSegment{{Role: "user", Content: []PromptContentBlock{{Type: "trusted-text", Text: "go"}}}},
-		ToolParallelism: 2,
+		for i, got := range ids {
+			if got != want[i] {
+				t.Errorf("tool_result[%d] = %q, want %q (full order %v; reorder bug — "+
+					"results slice was written in completion order, not tool_call order)",
+					i, got, want[i], ids)
+			}
+		}
 	})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if tool.maxLive > 2 {
-		t.Errorf("peak concurrent tools = %d, want ≤ 2 (cap leaked)", tool.maxLive)
-	}
-	if tool.maxLive < 2 {
-		t.Errorf("peak concurrent tools = %d, want = 2 (cap underused; parallelism not engaging at all)", tool.maxLive)
-	}
 }
 
-// TestParallelDispatch_SerialFallbackWhenCapIsOne pins that
-// parallelism=1 produces strict serial behaviour — useful for debug
-// and as a back-stop for users who want deterministic ordering.
-func TestParallelDispatch_SerialFallbackWhenCapIsOne(t *testing.T) {
-	pending := makePending(3, 30)
-	tool := newSlowTool()
-	prov := &scriptedProvider{toolCalls: pending}
-	disp := tools.NewDispatcher([]tools.Tool{tool})
-
-	_, err := Run(context.Background(), RunOptions{
-		Provider:        prov,
-		Model:           "x",
-		Tools:           []tools.Tool{tool},
-		Dispatcher:      disp,
-		Segments:        []PromptSegment{{Role: "user", Content: []PromptContentBlock{{Type: "trusted-text", Text: "go"}}}},
-		ToolParallelism: 1,
-	})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if tool.maxLive != 1 {
-		t.Errorf("peak concurrent tools = %d, want = 1 (serial fallback failed)", tool.maxLive)
-	}
-}
-
-// TestParallelDispatch_ContextCancelPropagates pins that a parent
-// cancellation tears down all in-flight tool goroutines, not just
-// the next one to start. Without ctx-aware semaphore acquisition,
-// goroutines waiting on a saturated cap would leak past cancel.
+// A cancelled run tears down all in-flight tool goroutines, not just the next
+// one to start. Without ctx-aware semaphore acquisition, goroutines waiting on
+// a saturated cap would leak past cancel.
 func TestParallelDispatch_ContextCancelPropagates(t *testing.T) {
-	pending := makePending(8, 500)
-	tool := newSlowTool()
-	prov := &scriptedProvider{toolCalls: pending}
-	disp := tools.NewDispatcher([]tools.Tool{tool})
-
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		cancel()
-	}()
-
-	t0 := time.Now()
-	_, _ = Run(ctx, RunOptions{
-		Provider:        prov,
-		Model:           "x",
-		Tools:           []tools.Tool{tool},
-		Dispatcher:      disp,
-		Segments:        []PromptSegment{{Role: "user", Content: []PromptContentBlock{{Type: "trusted-text", Text: "go"}}}},
-		ToolParallelism: 2,
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		// Eight 500ms calls, two at a time, would take 2s.
+		if _, _, took, _ := runSlow(t, ctx, makePending(8, 500), 2); took != 50*time.Millisecond {
+			t.Errorf("the run ended after %s, want at its cancel after 50ms", took)
+		}
 	})
-	elapsed := time.Since(t0)
-
-	// 8 tools × 500 ms each, parallelism 2 → ~2 s if cancel didn't
-	// propagate to in-flight tools. If cancel propagates, we should
-	// finish well under 1 s (the in-flight tools see ctx.Done() and
-	// return early via their select).
-	if elapsed > 1*time.Second {
-		t.Errorf("Run took %v after 50ms cancel; goroutines did not observe ctx.Done()", elapsed)
-	}
 }

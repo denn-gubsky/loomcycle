@@ -9,7 +9,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
@@ -21,9 +21,9 @@ const surfaceTree = `{"rev":1,"root":{"id":"s1","type":"screen","children":[
 
 // surfaceHarness is a workspace whose declaration holds a surface's four
 // channels and one of the agent's own, with the surface check on.
-func surfaceHarness(t *testing.T, tree string) (*Handler, *sqlite.Store, store.WorkspaceRow) {
+func surfaceHarness(t *testing.T, tree string) (*Handler, teststore.Store, store.WorkspaceRow) {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func surfaceHarness(t *testing.T, tree string) (*Handler, *sqlite.Store, store.W
 	return h, st, store.WorkspaceRow{ID: "ws1", TenantID: "acme", Name: "game", State: store.WorkspaceReady, Channels: &decl}
 }
 
-func stored(t *testing.T, st *sqlite.Store, channel string) int {
+func stored(t *testing.T, st teststore.Store, channel string) int {
 	t.Helper()
 	msgs, err := st.ChannelPeek(context.Background(), "acme", wsspec.StoredName("ws1", channel), store.MemoryScopeTenant, "", "", 50)
 	if err != nil {

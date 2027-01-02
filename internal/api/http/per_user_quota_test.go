@@ -16,7 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -30,7 +30,7 @@ func TestPerUserQuota_Refuses5thRunFromSameUser(t *testing.T) {
 	prov := &pausableProvider{release: make(chan struct{}), finalText: "ok"}
 	cfg := makeBaseConfig()
 	dbPath := filepath.Join(t.TempDir(), "peruser.db")
-	st, err := storesqlite.Open(dbPath)
+	st, err := teststore.Open(t, dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestPerUserQuota_Disabled_NoBehaviorChange(t *testing.T) {
 	prov := &pausableProvider{release: make(chan struct{}), finalText: "ok"}
 	cfg := makeBaseConfig()
 	dbPath := filepath.Join(t.TempDir(), "noperuser.db")
-	st, err := storesqlite.Open(dbPath)
+	st, err := teststore.Open(t, dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestPerUserQuota_Disabled_NoBehaviorChange(t *testing.T) {
 func TestPerUserQuota_TriggerRunCountsUnderItsOwnTenant(t *testing.T) {
 	prov := &pausableProvider{release: make(chan struct{}), finalText: "ok"}
 	cfg := makeBaseConfig()
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "trigger.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "trigger.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

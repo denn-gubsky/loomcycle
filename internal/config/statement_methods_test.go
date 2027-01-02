@@ -33,10 +33,7 @@ func TestLoad_StatementMethodsReachACodeJSAgent(t *testing.T) {
 		{"both", "    statement_methods: [rule, extractor]\n", "rule,extractor"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := loadYAMLString(t, statementMethodsCodeJSHead+tc.field)
-			if err != nil {
-				t.Fatal(err)
-			}
+			cfg := mustLoadYAML(t, statementMethodsCodeJSHead+tc.field)
 			if got := strings.Join(cfg.Agents["linker"].StatementMethods, ","); got != tc.want {
 				t.Errorf("StatementMethods = %q, want %q", got, tc.want)
 			}
@@ -47,19 +44,9 @@ func TestLoad_StatementMethodsReachACodeJSAgent(t *testing.T) {
 // A model-driven agent may not hold the grant: a rule: stamp claims code made
 // the relation, and a model is not code. Refused at load, naming the agent.
 func TestLoad_RefusesStatementMethodsOnAModelAgent(t *testing.T) {
-	_, err := loadYAMLString(t, statementMethodsModelHead+"    statement_methods: [rule]\n")
-	if err == nil {
-		t.Fatal("a model-driven agent with statement_methods loaded")
-	}
-	for _, w := range []string{`"writer"`, "statement_methods", "code-js"} {
-		if !strings.Contains(err.Error(), w) {
-			t.Errorf("error does not mention %q: %v", w, err)
-		}
-	}
+	refuseYAML(t, statementMethodsModelHead+"    statement_methods: [rule]\n", `"writer"`, "statement_methods", "code-js")
 	// An empty list grants nothing, so it is no claim.
-	if _, err := loadYAMLString(t, statementMethodsModelHead+"    statement_methods: []\n"); err != nil {
-		t.Errorf("an empty statement_methods on a model agent was refused: %v", err)
-	}
+	mustLoadYAML(t, statementMethodsModelHead+"    statement_methods: []\n")
 }
 
 // An MD-declared code-js agent carries the grant too, and an MD model agent is
@@ -84,80 +71,48 @@ func TestLoad_StatementMethodsFromAgentMarkdown(t *testing.T) {
 		t.Errorf("MD StatementMethods = %q, want rule", got)
 	}
 	writeAgentMD(t, agentsDir, "writer", "---\nname: writer\nmodel: claude-sonnet-4-6\nstatement_methods: [rule]\n---\nbody\n")
-	if _, err := Load(yamlPath); err == nil || !strings.Contains(err.Error(), "statement_methods") {
-		t.Errorf("an MD model agent with statement_methods loaded: %v", err)
-	}
+	_, err = Load(yamlPath)
+	wantError(t, err, `"writer"`, "statement_methods", "code-js")
 }
 
-func TestValidateStatementMethods_RefusesAnUnknownOrRepeatedMethod(t *testing.T) {
+func TestValidateStatementMethods_RefusesUnknownRepeatedAndCodeOnlyMethods(t *testing.T) {
+	const codeOnly = "is honoured only for provider: code-js"
 	for _, tc := range []struct {
 		provider string
 		in       []string
-		ok       bool
+		want     string // "" = accepted
 	}{
-		{"code-js", nil, true},
-		{"code-js", []string{}, true},
-		{"code-js", []string{"rule"}, true},
-		{"code-js", []string{"extractor", "rule"}, true},
-		{"code-js", []string{"judge"}, true},
-		{"code-js", []string{"rule", "extractor", "judge"}, true},
-		{"code-js", []string{"judge", "judge"}, false},
-		{"anthropic", []string{"judge"}, false},
-		{"code-js", []string{"manual"}, false},
-		{"code-js", []string{"Rule"}, false},
-		{"code-js", []string{"rule", "rule"}, false},
-		{"anthropic", []string{"rule"}, false},
-		{"", []string{"extractor"}, false},
-		{"anthropic", nil, true},
+		{"code-js", nil, ""},
+		{"code-js", []string{}, ""},
+		{"code-js", []string{"rule"}, ""},
+		{"code-js", []string{"extractor", "rule"}, ""},
+		{"code-js", []string{"rule", "extractor", "judge"}, ""},
+		{"code-js", []string{"judge", "judge"}, `statement_methods[1]: "judge" is listed twice`},
+		{"code-js", []string{"manual"}, `statement_methods[0]: unknown method "manual"`},
+		{"code-js", []string{"Rule"}, `unknown method "Rule"`},
+		{"anthropic", []string{"rule"}, codeOnly},
+		{"anthropic", []string{"judge"}, codeOnly},
+		{"", []string{"extractor"}, codeOnly},
+		{"anthropic", nil, ""},
 		// link and remember stamp no method and claim no code: any agent may hold them.
-		{"anthropic", []string{"link"}, true},
-		{"anthropic", []string{"remember", "link"}, true},
-		{"code-js", []string{"rule", "link", "remember"}, true},
-		{"anthropic", []string{"link", "rule"}, false},
-		{"anthropic", []string{"link", "link"}, false},
+		{"anthropic", []string{"link"}, ""},
+		{"anthropic", []string{"remember", "link"}, ""},
+		{"code-js", []string{"rule", "link", "remember"}, ""},
+		{"anthropic", []string{"link", "rule"}, codeOnly},
+		{"anthropic", []string{"link", "link"}, `statement_methods[1]: "link" is listed twice`},
 		// annotate writes what every reader is shown about a document: code-js only.
-		{"code-js", []string{"annotate"}, true},
-		{"code-js", []string{"annotate", "rule"}, true},
-		{"anthropic", []string{"annotate"}, false},
+		{"code-js", []string{"annotate", "rule"}, ""},
+		{"anthropic", []string{"annotate"}, codeOnly},
+		// ontology (RFC GQ P6.2) lets a run read every scope's ontology signals and
+		// hold the ontologist lease: code-js only.
+		{"code-js", []string{"ontology", "annotate"}, ""},
+		{"anthropic", []string{"ontology"}, codeOnly},
+		{"", []string{"ontology"}, codeOnly},
+		{"anthropic", []string{"link", "ontology"}, codeOnly},
 	} {
-		if err := ValidateStatementMethods(tc.provider, tc.in); (err == nil) != tc.ok {
-			t.Errorf("ValidateStatementMethods(%q, %v) = %v, want ok=%v", tc.provider, tc.in, err, tc.ok)
-		}
+		checkRefusal(t, ValidateStatementMethods(tc.provider, tc.in), tc.want)
 	}
-}
-
-// TestStatementMethods_OntologyIsCodeOnly — ontology (RFC GQ P6.2) lets a run read
-// every scope's ontology signals and hold the ontologist lease, so only a code-js
-// definition may hold it: refused on a model agent and on one with no provider.
-func TestStatementMethods_OntologyIsCodeOnly(t *testing.T) {
-	if !StatementMethodKnown("ontology") || !StatementMethodCodeOnly("ontology") {
-		t.Fatalf("ontology: known=%v code-only=%v, want both", StatementMethodKnown("ontology"), StatementMethodCodeOnly("ontology"))
-	}
-	for _, tc := range []struct {
-		provider string
-		in       []string
-		ok       bool
-	}{
-		{"code-js", []string{"ontology"}, true},
-		{"code-js", []string{"ontology", "annotate"}, true},
-		{"code-js", []string{"ontology", "ontology"}, false},
-		{"code-js", []string{"Ontology"}, false},
-		{"anthropic", []string{"ontology"}, false},
-		{"", []string{"ontology"}, false},
-		{"anthropic", []string{"link", "ontology"}, false},
-	} {
-		if err := ValidateStatementMethods(tc.provider, tc.in); (err == nil) != tc.ok {
-			t.Errorf("ValidateStatementMethods(%q, %v) = %v, want ok=%v", tc.provider, tc.in, err, tc.ok)
-		}
-	}
-	if _, err := loadYAMLString(t, statementMethodsModelHead+"    statement_methods: [ontology]\n"); err == nil || !strings.Contains(err.Error(), "code-js") {
-		t.Errorf("a model agent granted ontology loaded: %v", err)
-	}
-	cfg, err := loadYAMLString(t, statementMethodsCodeJSHead+"    statement_methods: [ontology]\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Join(cfg.Agents["linker"].StatementMethods, ","); got != "ontology" {
-		t.Errorf("StatementMethods = %q, want ontology", got)
+	if !StatementMethodKnown("ontology") || !StatementMethodCodeOnly("ontology") || StatementMethodCodeOnly("link") {
+		t.Error("ontology must be known and code-only, link not code-only")
 	}
 }

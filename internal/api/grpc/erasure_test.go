@@ -19,7 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/erasure"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -57,7 +57,7 @@ func TestErasureExecute_AnUnevaluableLockIsUnavailable(t *testing.T) {
 // records an HTTP erasure writes. Before the audit moved into the connector
 // path, a gRPC erasure deleted the subject and recorded nothing.
 func TestErasureExecute_WritesTheEraseAuditPair(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "grpc-erasure.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "grpc-erasure.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

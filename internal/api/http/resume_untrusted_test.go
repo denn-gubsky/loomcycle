@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/providers/codejs"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -58,7 +58,7 @@ function run(input) {
 	cfg.Agents = map[string]config.AgentDef{
 		"orch": {Provider: "code-js", Model: "code-js", Tools: []string{"Probe"}},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "resume.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "resume.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

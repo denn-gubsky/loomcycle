@@ -11,7 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // userReadStore records every user-row read prompt assembly makes.
@@ -38,7 +38,7 @@ func (r *userReadStore) userReads() []string {
 // which staff contains; globex has a different alice under the same subject.
 func identityInjectFixture(t *testing.T, status string) *userReadStore {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

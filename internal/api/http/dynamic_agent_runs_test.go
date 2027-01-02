@@ -14,7 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -41,7 +41,7 @@ func TestDynamicAgent_RegisteredThenRun(t *testing.T) {
 		{Type: providers.EventText, Text: "hello-dynamic"},
 		{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{InputTokens: 1, OutputTokens: 1}},
 	}}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "dyn.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "dyn.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

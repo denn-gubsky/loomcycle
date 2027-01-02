@@ -36,16 +36,13 @@ func entryNames(c *Config) []string {
 // TestDecisionConfig_LoadsFromYaml — every field of the block round-trips, and
 // the entries are the listed models with the default among them.
 func TestDecisionConfig_LoadsFromYaml(t *testing.T) {
-	cfg, err := Load(writeCfg(t, decisionCfg(`
+	cfg := mustLoadYAML(t, decisionCfg(`
 decision:
   default: decide
   models: [decide-deep, nimble-lit]
   provider: ollama-local
   timeout_ms: 20000
-`)))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
+`))
 	want := DecisionConfig{Default: "decide", Models: []string{"decide-deep", "nimble-lit"},
 		Provider: "ollama-local", TimeoutMs: 20000}
 	if !reflect.DeepEqual(cfg.Decision, want) {
@@ -56,20 +53,8 @@ decision:
 	if got := cfg.DecisionEntries(); !reflect.DeepEqual(got, wantEntries) {
 		t.Errorf("entries = %+v, want %+v", got, wantEntries)
 	}
-	if got := kindWarnings(cfg); len(got) != 0 {
+	if got := warningsSaying(cfg, "declares no kind"); len(got) != 0 {
 		t.Errorf("warnings = %q, want none: every alias is tagged and a plain name is never checked", got)
-	}
-}
-
-// TestDecisionConfig_AbsentMeansOff — no block, no decision models, whatever
-// aliases are tagged.
-func TestDecisionConfig_AbsentMeansOff(t *testing.T) {
-	cfg, err := Load(writeCfg(t, decisionCfg("")))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Decision.Configured() || len(cfg.DecisionEntries()) != 0 {
-		t.Errorf("no decision block, yet configured: %+v entries %v", cfg.Decision, entryNames(cfg))
 	}
 }
 
@@ -77,7 +62,7 @@ func TestDecisionConfig_AbsentMeansOff(t *testing.T) {
 // may name every alias tagged kind: decision, and no other. (The tagged aliases
 // that could not be built are left out of this fixture; see the refusals.)
 func TestDecisionConfig_ModelsOmittedMeansTheTaggedAliases(t *testing.T) {
-	cfg, err := Load(writeCfg(t, `
+	cfg := mustLoadYAML(t, `
 defaults: { provider: anthropic, model: claude-sonnet-4-6 }
 providers:
   ollama-local: { driver: ollama, base_url: "http://ollama.test:11434" }
@@ -88,23 +73,21 @@ models:
   talker:      { provider: ollama-local, model: qwen3.6:latest, kind: chat }
 decision:
   default: decide-deep
-`))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
+`)
 	if got := entryNames(cfg); !reflect.DeepEqual(got, []string{"decide", "decide-deep"}) {
 		t.Errorf("entries = %v, want the two tagged aliases and neither the untagged nor the chat one", got)
+	}
+	// No block, no decision models, whatever aliases are tagged.
+	if cfg := mustLoadYAML(t, decisionCfg("")); cfg.Decision.Configured() || len(cfg.DecisionEntries()) != 0 {
+		t.Errorf("no decision block, yet configured: %+v entries %v", cfg.Decision, entryNames(cfg))
 	}
 }
 
 // TestDecisionConfig_AnUntaggedAliasLoadsAndWarns — an alias written before the
 // tag existed still loads in the block, named in an advisory with the tag to add.
 func TestDecisionConfig_AnUntaggedAliasLoadsAndWarns(t *testing.T) {
-	cfg, err := Load(writeCfg(t, decisionCfg("decision:\n  default: plain\n  models: [plain]\n")))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	got := kindWarnings(cfg)
+	cfg := mustLoadYAML(t, decisionCfg("decision:\n  default: plain\n  models: [plain]\n"))
+	got := warningsSaying(cfg, "declares no kind")
 	if len(got) != 1 || !strings.Contains(got[0], "decision.default") || !strings.Contains(got[0], "models.plain") ||
 		!strings.Contains(got[0], "`kind: decision`") {
 		t.Errorf("warnings = %q, want one naming decision.default, models.plain and kind: decision", got)
@@ -138,43 +121,16 @@ func TestDecisionConfig_RejectsABlockThatCouldNotBeBuilt(t *testing.T) {
 			if !strings.Contains(body, "models:") {
 				body += "\n  models: []"
 			}
-			_, err := Load(writeCfg(t, decisionCfg("decision:\n  "+body+"\n")))
-			if err == nil {
-				t.Fatal("the config loaded; want a refusal")
-			}
-			for _, w := range c.want {
-				if !strings.Contains(err.Error(), w) {
-					t.Errorf("err = %q, want it to contain %q", err, w)
-				}
-			}
+			refuseYAML(t, decisionCfg("decision:\n  "+body+"\n"), c.want...)
 		})
 	}
-}
-
-// TestDecisionConfig_AnUnbuildableTaggedAliasFailsLoadWhenNoListIsWritten — with
-// no list every tagged alias is allowed, so every one must be buildable, and the
-// refusal says why an entry nobody wrote is being checked.
-func TestDecisionConfig_AnUnbuildableTaggedAliasFailsLoadWhenNoListIsWritten(t *testing.T) {
-	_, err := Load(writeCfg(t, decisionCfg("decision:\n  default: decide\n")))
-	if err == nil || !strings.Contains(err.Error(), "no models listed") || !strings.Contains(err.Error(), "kind: decision") {
-		t.Errorf("err = %v, want a refusal explaining that every tagged alias is allowed", err)
-	}
-}
-
-// TestDecisionConfig_AnUndeclaredAliasProviderFailsLoad — the provider an alias
-// names must be one this deployment declares: a built-in id passes the alias's
-// own check without being declared, and the block could not be built on it.
-func TestDecisionConfig_AnUndeclaredAliasProviderFailsLoad(t *testing.T) {
-	_, err := Load(writeCfg(t, `
-defaults: { provider: anthropic, model: claude-sonnet-4-6 }
-models:
-  decide: { provider: ollama-local, model: nimble, kind: decision }
-decision:
-  default: decide
-`))
-	if err == nil || !strings.Contains(err.Error(), `provider "ollama-local", which is not declared in providers`) {
-		t.Errorf("err = %v, want a refusal naming the undeclared provider", err)
-	}
+	// With no list every tagged alias is allowed, so every one must be
+	// buildable, and the refusal says why an entry nobody wrote is being checked.
+	refuseYAML(t, decisionCfg("decision:\n  default: decide\n"), "no models listed", "kind: decision")
+	// A built-in provider id passes the alias's own check without being declared,
+	// and the block could not be built on it.
+	refuseYAML(t, yamlDefaults+"models:\n  decide: { provider: ollama-local, model: nimble, kind: decision }\ndecision:\n  default: decide\n",
+		`provider "ollama-local", which is not declared in providers`)
 }
 
 // TestDecisionConfig_MergesAcrossLayers — the block layers like any other: a
@@ -202,7 +158,5 @@ decision:
 	}
 	// The unknown-key check holds on the layered path too.
 	_, err = LoadLayers(Layer{Name: "base", Data: base}, Layer{Name: "operator", Data: []byte("decision:\n  modles: [decide]\n")})
-	if err == nil || !strings.Contains(err.Error(), `unknown key "modles"`) {
-		t.Errorf("layered unknown key: err = %v, want a refusal", err)
-	}
+	wantError(t, err, `decision: unknown key "modles"`)
 }

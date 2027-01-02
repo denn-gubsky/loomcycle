@@ -13,7 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 func TestReloadConfig_TheTenantModelPolicyAppliesWithoutARestart(t *testing.T) {
@@ -30,7 +30,7 @@ func TestReloadConfig_TheTenantModelPolicyAppliesWithoutARestart(t *testing.T) {
 // An alias taken out of the yaml fails the runs of a tenant whose own tier names
 // it, and the reload says so, the dry run included.
 func TestReloadConfig_WarnsOfTheTenantsItBreaks(t *testing.T) {
-	st, err := storesqlite.Open(t.TempDir() + "/models.db")
+	st, err := teststore.Open(t, t.TempDir()+"/models.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestReloadConfig_WarnsOfTheTenantsItBreaks(t *testing.T) {
 // host cannot read is refused until someone replaces or removes them.
 func TestRestoreSnapshot_TheRestoredModelConfigurationIsInForceAtOnce(t *testing.T) {
 	ctx := context.Background()
-	src, err := storesqlite.Open(t.TempDir() + "/src.db")
+	src, err := teststore.Open(t, t.TempDir()+"/src.db")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,7 +9,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // These drive a schedule restored from a snapshot through the real sweeper:
@@ -18,7 +18,7 @@ import (
 
 func openSQLite(t *testing.T, name string) store.Store {
 	t.Helper()
-	s, err := sqlite.Open(filepath.Join(t.TempDir(), name))
+	s, err := teststore.Open(t, filepath.Join(t.TempDir(), name))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

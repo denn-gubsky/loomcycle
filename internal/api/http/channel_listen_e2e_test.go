@@ -17,7 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -39,7 +39,7 @@ func newListenServer(t *testing.T, enabled bool) *listenServer {
 	cfg.Tiers = map[string][]config.TierCandidate{"middle": {{Provider: "primary", Model: "model-a"}}}
 	cfg.ChannelListen = config.ChannelListenConfig{Enabled: enabled}
 	prov := &recordingScriptedProvider{defaultS: endTurn()}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "listen.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "listen.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

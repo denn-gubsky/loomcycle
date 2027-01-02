@@ -20,7 +20,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -62,7 +62,7 @@ func callerCancelGRPC(t *testing.T) (loomcyclepb.LoomcycleClient, store.Store, *
 // test server's own.
 func providerGRPC(t *testing.T, p providers.Provider, opts ...googlegrpc.ServerOption) (loomcyclepb.LoomcycleClient, store.Store, *lchttp.Server) {
 	t.Helper()
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "grpc-caller-cancel.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "grpc-caller-cancel.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

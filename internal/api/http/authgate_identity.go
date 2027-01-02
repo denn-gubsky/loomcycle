@@ -702,11 +702,7 @@ func (s *Server) syncGroupsWith(ctx context.Context, g config.AuthGate, tenant, 
 	if err != nil {
 		return nil, nil, false, err
 	}
-	groups := make([]identity.Group, len(all))
-	for i, r := range all {
-		groups[i] = identity.Group{TenantID: r.TenantID, Name: r.Name, ExternalID: r.ExternalID, Description: r.Description, CreatedBy: r.CreatedBy}
-	}
-	plan := identity.SyncPlan(g.Name, tenant, m, asserted, groups, current)
+	plan := identity.SyncPlan(g.Name, tenant, m, asserted, identityGroups(all), current)
 	if held != "" {
 		// Every join, one of a group whose lists only deny included: the
 		// lists do not say all that a group's name opens (an exemption, a
@@ -814,6 +810,15 @@ func (s *Server) syncGroupsWith(ctx context.Context, g config.AuthGate, tenant, 
 		}
 	}
 	return added, removed, len(made) > 0, nil
+}
+
+// identityGroups is the tenant's groups as a sync plan reads them.
+func identityGroups(all []store.GroupRow) []identity.Group {
+	groups := make([]identity.Group, len(all))
+	for i, r := range all {
+		groups[i] = identity.Group{TenantID: r.TenantID, Name: r.Name, ExternalID: r.ExternalID, Description: r.Description, CreatedBy: r.CreatedBy}
+	}
+	return groups
 }
 
 // groupStillGates re-reads a group the plan adds to: the plan was made from a

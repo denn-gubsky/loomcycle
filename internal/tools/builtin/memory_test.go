@@ -8,7 +8,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -18,7 +18,7 @@ import (
 // they want to exercise specific gates.
 func memoryFixture(t *testing.T) (*Memory, context.Context, func()) {
 	t.Helper()
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -359,7 +359,7 @@ func TestMemoryTool_NoStore(t *testing.T) {
 // Compile-time guard: every store the test fixture uses satisfies
 // store.Store. (Just a smoke check; the SQLite adapter is well-tested
 // already.)
-var _ store.Store = (*sqlite.Store)(nil)
+var _ store.Store = (teststore.Store)(nil)
 
 // mustMarshal is a tiny helper for building input JSON in tests.
 func mustMarshal(t *testing.T, v any) json.RawMessage {

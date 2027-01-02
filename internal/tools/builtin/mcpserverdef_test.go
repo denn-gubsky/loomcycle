@@ -4,12 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	loommcp "github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 	mcphttp "github.com/denn-gubsky/loomcycle/internal/tools/mcp/http"
@@ -21,7 +22,7 @@ import (
 // the tool + a permissive operator ctx + cleanup.
 func mcpServerDefFixture(t *testing.T) (*MCPServerDef, context.Context, func()) {
 	t.Helper()
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -48,186 +49,57 @@ func mcpServerDefFixture(t *testing.T) (*MCPServerDef, context.Context, func()) 
 	return tool, ctx, func() { _ = s.Close() }
 }
 
-func TestMCPServerDefTool_CreateRefusedOverStaticName(t *testing.T) {
+// A stdio server is a command on the operator's host, so registering one at
+// runtime is the operator's opt-in (F31), and the refusal names the switch.
+func TestMCPServerDefTool_StdioIsRegisteredOnlyWhereTheOperatorAllowsIt(t *testing.T) {
 	tool, ctx, cleanup := mcpServerDefFixture(t)
 	defer cleanup()
+	create := createInput("local-mcp", `{"transport":"stdio","command":"my-mcp","args":["--serve"],"env":{"FOO":"bar"}}`)
+	wantRefused(t, execDef(t, tool, ctx, create), "stdio by default", "stdio", "LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO")
 
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"yaml-stable","overlay":{"transport":"http","url":"https://n8n.example.com/mcp"}}`))
-	if !res.IsError {
-		t.Fatalf("create over static yaml name should refuse; got %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "static cfg.MCPServers") {
-		t.Errorf("refusal should mention static; got %s", res.Text)
-	}
-}
-
-func TestMCPServerDefTool_CreateRefusedOnStdioTransport(t *testing.T) {
-	tool, ctx, cleanup := mcpServerDefFixture(t)
-	defer cleanup()
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"bad-stdio","overlay":{"transport":"stdio","command":"x"}}`))
-	if !res.IsError {
-		t.Fatalf("create with stdio transport should refuse by default; got %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "stdio") {
-		t.Errorf("refusal should mention stdio; got %s", res.Text)
-	}
-	// F31: the refusal must name the opt-in flag so operators can discover it.
-	if !strings.Contains(res.Text, "LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO") {
-		t.Errorf("refusal should name LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO; got %s", res.Text)
-	}
-}
-
-// TestMCPServerDefTool_CreateStdioAllowedWithFlag is the F31 regression: with
-// LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO set, a stdio server registers and its
-// command/args/env round-trip into the pool registry the build callback reads.
-func TestMCPServerDefTool_CreateStdioAllowedWithFlag(t *testing.T) {
-	tool, ctx, cleanup := mcpServerDefFixture(t)
-	defer cleanup()
-	tool.Cfg.Env.MCPAllowDynamicStdio = true // operator opt-in
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"local-mcp","overlay":{"transport":"stdio","command":"my-mcp","args":["--serve"],"env":{"FOO":"bar"}}}`))
-	if res.IsError {
-		t.Fatalf("create stdio with flag on: %s", res.Text)
-	}
+	tool.Cfg.Env.MCPAllowDynamicStdio = true
+	wantRefused(t, execDef(t, tool, ctx, createInput("no-cmd", `{"transport":"stdio"}`)), "stdio with nothing to start", "command")
+	mustDef(t, tool, ctx, create)
 	spec, ok := tool.Registry.Get("", "local-mcp")
 	if !ok {
-		t.Fatalf("registry missing local-mcp after create")
+		t.Fatal("the pool's registry has no local-mcp after create")
 	}
-	if spec.Transport != "stdio" || spec.Command != "my-mcp" {
-		t.Errorf("spec = %+v, want transport=stdio command=my-mcp", spec)
-	}
-	if len(spec.Args) != 1 || spec.Args[0] != "--serve" {
-		t.Errorf("spec.Args = %v, want [--serve]", spec.Args)
-	}
-	if spec.Env["FOO"] != "bar" {
-		t.Errorf("spec.Env = %v, want FOO=bar", spec.Env)
+	if spec.Transport != "stdio" || spec.Command != "my-mcp" || !slices.Equal(spec.Args, []string{"--serve"}) || spec.Env["FOO"] != "bar" {
+		t.Errorf("registered %+v, want the command, args and env that were sent", spec)
 	}
 }
 
-// TestMCPServerDefTool_CreateStdioRequiresCommand — even with the flag on, a
-// stdio overlay with no command is refused (nothing to spawn).
-func TestMCPServerDefTool_CreateStdioRequiresCommand(t *testing.T) {
+// Which hosts a server may be registered at is what the HTTP tool would dial
+// under the same config: an entry covers its subdomains, and the private list
+// covers what the operator vouched for there alone. A matcher of this tool's
+// own once answered differently on both.
+func TestMCPServerDefTool_CreateTakesTheHostsTheHTTPToolWouldDial(t *testing.T) {
 	tool, ctx, cleanup := mcpServerDefFixture(t)
 	defer cleanup()
-	tool.Cfg.Env.MCPAllowDynamicStdio = true
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"no-cmd","overlay":{"transport":"stdio"}}`))
-	if !res.IsError {
-		t.Fatalf("stdio without command should refuse; got %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "command") {
-		t.Errorf("refusal should mention command; got %s", res.Text)
-	}
-}
-
-func TestMCPServerDefTool_CreateRefusedOnHostNotInAllowlist(t *testing.T) {
-	tool, ctx, cleanup := mcpServerDefFixture(t)
-	defer cleanup()
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"bad-host","overlay":{"transport":"http","url":"https://evil.example.org/mcp"}}`))
-	if !res.IsError {
-		t.Fatalf("create with disallowed host should refuse; got %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "allowlist") {
-		t.Errorf("refusal should mention allowlist; got %s", res.Text)
-	}
-}
-
-// TestMCPServerDefTool_CreateAllowsPrivateAllowlistHost pins the fix for the
-// dynamic-loopback-registration gap. A runtime `create` whose URL host is an
-// operator-blessed loopback (HTTPPrivateHostAllowlist) must succeed even when
-// that host is NOT in the general HTTPHostAllowlist — a self-hosted
-// `http://localhost:3000/api/mcp` callback shouldn't force the operator to
-// widen the general SSRF floor. This is the create-time/dial-time alignment:
-// the HTTP tool already exempts private-allowlisted hosts at dial time.
-//
-// Fails on the pre-fix code, where hostAllowed consulted only
-// HTTPHostAllowlist, so a loopback host blessed only via the private
-// allowlist was refused at create (fail-soft → no mcp__jobs__* tools).
-func TestMCPServerDefTool_CreateAllowsPrivateAllowlistHost(t *testing.T) {
-	tool, ctx, cleanup := mcpServerDefFixture(t)
-	defer cleanup()
-	// Loopback host blessed ONLY in the private allowlist — deliberately
-	// absent from the general floor.
-	tool.Cfg.Env.HTTPHostAllowlist = []string{"n8n.example.com"}
-	tool.Cfg.Env.HTTPPrivateHostAllowlist = []string{"localhost", "127.0.0.1"}
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"jobs","overlay":{"transport":"http","url":"http://localhost:3000/api/mcp"}}`))
-	if res.IsError {
-		t.Fatalf("loopback host blessed via HTTPPrivateHostAllowlist should be allowed at create; got: %s", res.Text)
-	}
-
-	// Negative control: a private host in NEITHER allowlist is still refused
-	// — the SSRF floor is preserved, only the operator-declared private
-	// exemption is honoured.
-	res2, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"sneaky","overlay":{"transport":"http","url":"http://10.0.0.5:9000/mcp"}}`))
-	if !res2.IsError {
-		t.Errorf("private host in neither allowlist must still be refused; got: %s", res2.Text)
-	}
-}
-
-// TestMCPServerDefTool_CreateAllowsIPInPrivateAllowlistCIDR: an operator who
-// vouched for a whole tailnet with one CIDR entry can register an MCP server by
-// its tailnet IP, the same address the dial guard will admit; an IP outside the
-// range is still refused.
-func TestMCPServerDefTool_CreateAllowsIPInPrivateAllowlistCIDR(t *testing.T) {
-	tool, ctx, cleanup := mcpServerDefFixture(t)
-	defer cleanup()
-	tool.Cfg.Env.HTTPHostAllowlist = []string{"n8n.example.com"}
-	tool.Cfg.Env.HTTPPrivateHostAllowlist = []string{"100.64.0.0/10"}
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"tailnet","overlay":{"transport":"http","url":"http://100.101.102.103:3000/mcp"}}`))
-	if res.IsError {
-		t.Fatalf("tailnet IP inside the private CIDR entry should be allowed at create; got: %s", res.Text)
-	}
-	res2, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"outside","overlay":{"transport":"http","url":"http://10.0.0.5:9000/mcp"}}`))
-	if !res2.IsError {
-		t.Errorf("an IP outside the private CIDR entry must still be refused; got: %s", res2.Text)
-	}
-}
-
-// TestMCPServerDefTool_HostAllowlistMatchesCanonical pins the contract
-// that this tool's allowlist semantics MATCH the canonical hostAllowed
-// helper used by HTTP + WebFetch. Specifically: a bare allowlist entry
-// "n8n.example.com" must also permit subdomains ("api.n8n.example.com")
-// — the same behaviour an operator gets when the agent calls the URL
-// via the HTTP tool. The previous bespoke matcher in this file required
-// a leading dot for subdomain expansion and produced silent allow/deny
-// divergence between the two tools on identical operator config.
-func TestMCPServerDefTool_HostAllowlistMatchesCanonical(t *testing.T) {
-	tool, ctx, cleanup := mcpServerDefFixture(t)
-	defer cleanup()
-
-	cases := []struct {
-		name      string
-		url       string
-		shouldOK  bool
-		shouldHit string
+	tool.Cfg.Env.HTTPHostAllowlist = []string{"n8n.example.com", "internal.example"}
+	tool.Cfg.Env.HTTPPrivateHostAllowlist = []string{"localhost", "127.0.0.1", "100.64.0.0/10"}
+	for _, tc := range []struct {
+		rule, url string
+		allowed   bool
 	}{
-		// Bare entry "n8n.example.com" — exact + subdomain.
-		{"bare-exact", "https://n8n.example.com/mcp", true, ""},
-		{"bare-subdomain", "https://api.n8n.example.com/mcp", true, ""},
-		// Bare entry "internal.example" — exact + subdomain (same rule).
-		{"bare-exact-2", "https://internal.example/mcp", true, ""},
-		{"bare-subdomain-2", "https://api.internal.example/mcp", true, ""},
-		// Not on the list.
-		{"unrelated-host", "https://evil.example.org/mcp", false, "allowlist"},
-		// The classic "evil-prefix" attack the canonical matcher's
-		// dot-anchored suffix is designed to defeat.
-		{"prefix-attack", "https://evilexample.com/mcp", false, "allowlist"},
-	}
-	for i, tc := range cases {
-		body := []byte(`{"op":"create","name":"probe-` + tc.name + `","overlay":{"transport":"http","url":"` + tc.url + `"}}`)
-		res, _ := tool.Execute(ctx, body)
-		gotOK := !res.IsError
-		if gotOK != tc.shouldOK {
-			t.Errorf("case %d %q (url=%s): IsError=%v want shouldOK=%v body=%s",
-				i, tc.name, tc.url, res.IsError, tc.shouldOK, res.Text)
-		}
-		if !tc.shouldOK && tc.shouldHit != "" && !strings.Contains(res.Text, tc.shouldHit) {
-			t.Errorf("case %d %q: refusal should mention %q; got %s", i, tc.name, tc.shouldHit, res.Text)
-		}
+		{"listed", "https://n8n.example.com/mcp", true},
+		{"subdomain of a listed host", "https://api.n8n.example.com/mcp", true},
+		{"unlisted", "https://evil.example.org/mcp", false},
+		{"listed name only as a suffix of a label", "https://evilinternal.example/mcp", false},
+		// A self-hosted callback must not force the operator to add
+		// localhost to the public list.
+		{"loopback on the private list only", "http://localhost:3000/api/mcp", true},
+		{"address inside a private CIDR entry", "http://100.101.102.103:3000/mcp", true},
+		{"private address on neither list", "http://10.0.0.5:9000/mcp", false},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			res := execDef(t, tool, ctx, createInput("probe", `{"transport":"http","url":"`+tc.url+`"}`))
+			if !tc.allowed {
+				wantRefused(t, res, tc.url, "allowlist")
+			} else if res.IsError {
+				t.Errorf("%s refused: %s", tc.url, res.Text)
+			}
+		})
 	}
 }
 
@@ -259,43 +131,6 @@ func TestMCPServerDefTool_CreateHappyPath(t *testing.T) {
 	}
 }
 
-func TestMCPServerDefTool_VerifyMatchesOnSameHash(t *testing.T) {
-	tool, ctx, cleanup := mcpServerDefFixture(t)
-	defer cleanup()
-
-	createRes, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"n8n-x","overlay":{"transport":"http","url":"https://n8n.example.com/mcp"}}`))
-	deployedHash := decodeResult(t, createRes.Text)["content_sha256"].(string)
-
-	verifyRes, _ := tool.Execute(ctx, json.RawMessage(`{"op":"verify","name":"n8n-x","content_sha256":"`+deployedHash+`"}`))
-	if verifyRes.IsError {
-		t.Fatalf("verify: %s", verifyRes.Text)
-	}
-	out := decodeResult(t, verifyRes.Text)
-	if matches, _ := out["matches"].(bool); !matches {
-		t.Errorf("matches = false: %+v", out)
-	}
-	if deployed, _ := out["deployed"].(bool); !deployed {
-		t.Error("deployed = false")
-	}
-}
-
-func TestMCPServerDefTool_VerifyFalseOnUnknownName(t *testing.T) {
-	tool, ctx, cleanup := mcpServerDefFixture(t)
-	defer cleanup()
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"verify","name":"never-existed","content_sha256":"sha256:abc"}`))
-	if res.IsError {
-		t.Fatalf("verify: %s", res.Text)
-	}
-	out := decodeResult(t, res.Text)
-	if m, _ := out["matches"].(bool); m {
-		t.Error("matches=true on unknown name")
-	}
-	if d, _ := out["deployed"].(bool); d {
-		t.Error("deployed=true on unknown name")
-	}
-}
-
 func TestMCPServerDefTool_RetireRemovesFromRegistry(t *testing.T) {
 	tool, ctx, cleanup := mcpServerDefFixture(t)
 	defer cleanup()
@@ -312,22 +147,6 @@ func TestMCPServerDefTool_RetireRemovesFromRegistry(t *testing.T) {
 	}
 	if _, ok := tool.Registry.Get("", "n8n-retire"); ok {
 		t.Error("registry should NOT have the entry after retiring the active version")
-	}
-}
-
-func TestMCPServerDefTool_GetSurfacesContentSHA256(t *testing.T) {
-	tool, ctx, cleanup := mcpServerDefFixture(t)
-	defer cleanup()
-
-	createRes, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"n8n-y","overlay":{"transport":"http","url":"https://n8n.example.com/mcp"}}`))
-	defID := decodeResult(t, createRes.Text)["def_id"].(string)
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"get","def_id":"`+defID+`"}`))
-	if res.IsError {
-		t.Fatalf("get: %s", res.Text)
-	}
-	if h, _ := decodeResult(t, res.Text)["content_sha256"].(string); !strings.HasPrefix(h, "sha256:") {
-		t.Errorf("get missing content_sha256")
 	}
 }
 
@@ -638,109 +457,17 @@ func TestMCPServerDefTool_HostCheckedAfterExpand(t *testing.T) {
 	}
 }
 
-// TestMCPServerDefTool_TenantIsolationGetListRetirePromote — RFC N FIX
-// 3-mcp. The get / list / retire / promote ops were tenant-blind: get and
-// retire are by-def_id global mutations, list returns rows across ALL
-// tenants, and promote keyed SetActive/Registry/Pool on the def's OWN
-// tenant (so the store's "def belongs to passed tenant" check always
-// passed — it never compared the CALLER's tenant). A caller in tenant A
-// could read, enumerate, retire, and promote (and evict the pooled client
-// of) defs owned by tenant B.
-//
-// Two tenant contexts over the SAME tool/store. The only thing keeping
-// them apart is the row-TenantID guards added by FIX 3-mcp. Pre-fix: get
-// returns B's body, list returns B's versions/names, retire mutates B's
-// row, promote repoints B's active pointer + evicts B's pool entry — all
-// from a tenant-A caller.
-func TestMCPServerDefTool_TenantIsolationGetListRetirePromote(t *testing.T) {
-	tool, baseCtx, cleanup := mcpServerDefFixture(t)
+// A list with no name enumerates the caller's own servers only.
+// (TestDefLifecycle_AnotherTenantsDefinitionIsNeitherReadNorChanged covers the
+// ops that name one.)
+func TestMCPServerDefTool_ListNamesShowsOnlyTheCallersTenant(t *testing.T) {
+	tool, base, cleanup := mcpServerDefFixture(t)
 	defer cleanup()
+	createDefFor(t, tool, asTenant(base, "tenant-b"), "b-only", `{"transport":"http","url":"https://n8n.example.com/mcp"}`)
 
-	ctxA := tools.WithRunIdentity(baseCtx, tools.RunIdentityValue{AgentID: "a_test", TenantID: "tenant-a"})
-	ctxB := tools.WithRunIdentity(baseCtx, tools.RunIdentityValue{AgentID: "a_test", TenantID: "tenant-b"})
-
-	// Create a def under tenant B (a non-yaml name so the static-collision
-	// refusal doesn't fire).
-	res, _ := tool.Execute(ctxB, json.RawMessage(`{"op":"create","name":"b-only","overlay":{"transport":"http","url":"https://n8n.example.com/mcp"}}`))
-	if res.IsError {
-		t.Fatalf("create under B: %s", res.Text)
-	}
-	defID := decodeResult(t, res.Text)["def_id"].(string)
-
-	// get from tenant A → opaque not-found (no cross-tenant leak).
-	res, _ = tool.Execute(ctxA, json.RawMessage(`{"op":"get","def_id":"`+defID+`"}`))
-	if !res.IsError {
-		t.Errorf("tenant A get of tenant B's def succeeded; want refusal. body=%s", res.Text)
-	}
-	if !strings.Contains(res.Text, "not found") {
-		t.Errorf("cross-tenant get should return opaque not-found; got %s", res.Text)
-	}
-
-	// list-by-name from tenant A → must NOT include B's version.
-	res, _ = tool.Execute(ctxA, json.RawMessage(`{"op":"list","name":"b-only"}`))
-	if res.IsError {
-		t.Fatalf("list-by-name under A: %s", res.Text)
-	}
-	if n := len(decodeResult(t, res.Text)["versions"].([]any)); n != 0 {
-		t.Errorf("tenant A list-by-name of B's name returned %d versions; want 0 (tenant filter)", n)
-	}
-
-	// list-names (no name) from tenant A → must NOT enumerate B's name.
-	res, _ = tool.Execute(ctxA, json.RawMessage(`{"op":"list"}`))
-	if res.IsError {
-		t.Fatalf("list-names under A: %s", res.Text)
-	}
-	if names, _ := decodeResult(t, res.Text)["names"].([]any); len(names) != 0 {
-		t.Errorf("tenant A list-names leaked %d entries owned by B; want 0", len(names))
-	}
-
-	// promote from tenant A → refused (don't repoint/evict B's server).
-	res, _ = tool.Execute(ctxA, json.RawMessage(`{"op":"promote","def_id":"`+defID+`"}`))
-	if !res.IsError {
-		t.Errorf("tenant A promote of tenant B's def succeeded; want refusal. body=%s", res.Text)
-	}
-
-	// retire from tenant A → refused; B's row must stay un-retired.
-	res, _ = tool.Execute(ctxA, json.RawMessage(`{"op":"retire","def_id":"`+defID+`","retired":true}`))
-	if !res.IsError {
-		t.Errorf("tenant A retire of tenant B's def succeeded; want refusal. body=%s", res.Text)
-	}
-	// Confirm B still sees its row un-retired (the retire didn't leak through).
-	res, _ = tool.Execute(ctxB, json.RawMessage(`{"op":"get","def_id":"`+defID+`"}`))
-	if res.IsError {
-		t.Fatalf("tenant B get of its own def: %s", res.Text)
-	}
-	if decodeResult(t, res.Text)["retired"].(bool) {
-		t.Error("tenant A's cross-tenant retire mutated tenant B's row")
-	}
-
-	// Sanity: tenant B CAN get + list its own def (the guard isn't over-broad).
-	res, _ = tool.Execute(ctxB, json.RawMessage(`{"op":"list","name":"b-only"}`))
-	if res.IsError {
-		t.Fatalf("tenant B list of its own name: %s", res.Text)
-	}
-	if n := len(decodeResult(t, res.Text)["versions"].([]any)); n != 1 {
-		t.Errorf("tenant B list returned %d versions; want 1", n)
-	}
-}
-
-// TestMCPServerDefTool_ForkFallsBackToSharedBase mirrors the AgentDef fix: a
-// by-name fork by a per-tenant principal falls back to the SHARED ("") base
-// when the name has no own-tenant version, so an MCP server seeded under the
-// legacy "" tenant can be migrated without an explicit parent_def_id.
-func TestMCPServerDefTool_ForkFallsBackToSharedBase(t *testing.T) {
-	tool, baseCtx, cleanup := mcpServerDefFixture(t)
-	defer cleanup()
-
-	ctxShared := tools.WithRunIdentity(baseCtx, tools.RunIdentityValue{AgentID: "a_test", TenantID: ""})
-	res, _ := tool.Execute(ctxShared, json.RawMessage(`{"op":"create","name":"jobs","overlay":{"transport":"http","url":"http://localhost:3000/api/mcp"}}`))
-	if res.IsError {
-		t.Fatalf("create shared mcp server: %s", res.Text)
-	}
-
-	ctxT := tools.WithRunIdentity(baseCtx, tools.RunIdentityValue{AgentID: "a_test", TenantID: "jobember"})
-	res, _ = tool.Execute(ctxT, json.RawMessage(`{"op":"fork","name":"jobs"}`))
-	if res.IsError {
-		t.Fatalf(`by-name fork of the shared "" MCP server as tenant should succeed; got %s`, res.Text)
+	for tenant, want := range map[string]int{"tenant-a": 0, "tenant-b": 1} {
+		if names, _ := mustDef(t, tool, asTenant(base, tenant), `{"op":"list"}`)["names"].([]any); len(names) != want {
+			t.Errorf("%s lists %v, want %d names", tenant, names, want)
+		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/attempts"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
+	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -948,6 +949,7 @@ func (s *Server) lookupOwnedResident(ctx context.Context, childRunID string) (*r
 // keeps running — re-addressable by a later send/poll, or reaped on teardown).
 func (rc *residentChild) awaitTurn(ctx context.Context, turnDone <-chan struct{}, timeout time.Duration, blockWhenZero bool) (string, string, error) {
 	// The caller's run is parked while it waits on its child, bounded or not.
+	defer concurrency.LendWhileWaiting(ctx)()
 	defer providers.BeginWait(ctx)()
 	if timeout <= 0 {
 		if blockWhenZero {

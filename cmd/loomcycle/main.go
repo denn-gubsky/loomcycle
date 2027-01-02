@@ -564,6 +564,7 @@ func openStore(cfg *config.Config, server bool) (store.Store, func(), error) {
 		st, err := storepostgres.Open(context.Background(), storepostgres.Config{
 			DSN:             cfg.Storage.PgDSN,
 			DirectDSN:       cfg.Storage.PgDirectDSN,
+			ReplicaID:       cfg.Env.ReplicaID,
 			MaxOpenConns:    cfg.Storage.PgMaxOpenConns,
 			MinIdleConns:    cfg.Storage.PgMinIdleConns,
 			AutoMigrate:     cfg.Storage.PgAutoMigrate,

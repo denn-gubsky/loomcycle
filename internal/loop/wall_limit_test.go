@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -49,86 +50,106 @@ func wallOpts(p providers.Provider, seconds int) RunOptions {
 // OnWallLimit once the run has lived that long, and the cancel it makes ends
 // the run.
 func TestRun_MaxWallSecondsCallsOnWallLimitForAModelDrivenRun(t *testing.T) {
-	p := &waitingProvider{}
-	ctx, cancel := context.WithCancelCause(context.Background())
-	defer cancel(nil)
-	var fired atomic.Int32
-	opts := wallOpts(p, 1)
-	opts.OnWallLimit = func() {
-		fired.Add(1)
-		cancel(errors.New("cancelled by the server"))
-	}
-	start := time.Now()
-	_, err := Run(ctx, opts)
-	lived := time.Since(start)
-
-	if fired.Load() != 1 {
-		t.Fatalf("OnWallLimit fired %d times, want 1", fired.Load())
-	}
-	if lived < 900*time.Millisecond || lived > 4*time.Second {
-		t.Errorf("the run lived %s, want about 1s", lived)
-	}
-	// The server's cancel ended it, not the loop's own: no wall-limit failure.
-	if errors.Is(err, errWallLimit) {
-		t.Errorf("err = %v; a run its OnWallLimit cancelled must not also fail as a wall limit", err)
-	}
-	if !p.hadClock.Load() || time.Duration(p.wall.Load()) != time.Second {
-		t.Errorf("the run's clock: present=%v limit=%s, want a 1s limit on it", p.hadClock.Load(), time.Duration(p.wall.Load()))
-	}
-}
-
-// With nothing to cancel it, the loop ends the run itself and says why.
-func TestRun_MaxWallSecondsWithNoCancellerFailsTheRun(t *testing.T) {
-	_, err := Run(context.Background(), wallOpts(&waitingProvider{}, 1))
-	if !errors.Is(err, errWallLimit) || !strings.Contains(err.Error(), "max_wall_seconds") {
-		t.Fatalf("err = %v, want a wall-limit failure naming max_wall_seconds", err)
-	}
-}
-
-// The limit holds even when the cancel it asked for never lands.
-func TestRun_MaxWallSecondsStillEndsARunItsCancelDidNotReach(t *testing.T) {
-	opts := wallOpts(&waitingProvider{}, 1)
-	opts.wallCancelGrace = 200 * time.Millisecond
-	opts.OnWallLimit = func() {} // a registry that no longer knows the run
-	done := make(chan error, 1)
-	go func() {
-		_, err := Run(context.Background(), opts)
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if !errors.Is(err, errWallLimit) {
-			t.Errorf("err = %v, want the loop's own wall-limit failure", err)
+	synctest.Test(t, func(t *testing.T) {
+		p := &waitingProvider{}
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		var fired atomic.Int32
+		opts := wallOpts(p, 1)
+		opts.OnWallLimit = func() {
+			fired.Add(1)
+			cancel(errors.New("cancelled by the server"))
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the run outlived its limit: nothing ended it when the cancel did not land")
-	}
-}
+		start := time.Now()
+		_, err := Run(ctx, opts)
+		lived := time.Since(start)
 
-// A resumed run keeps the lifetime it had already used.
-func TestRun_MaxWallSecondsCountsTheLifetimeARunResumesWith(t *testing.T) {
-	opts := wallOpts(&waitingProvider{}, 60)
-	opts.RunClockCarry = providers.RunClockState{Wall: 2 * time.Minute}
-	start := time.Now()
-	_, err := Run(context.Background(), opts)
-	if !errors.Is(err, errWallLimit) {
-		t.Fatalf("err = %v, want the run ended at once: it had already lived past its limit", err)
-	}
-	if lived := time.Since(start); lived > 3*time.Second {
-		t.Errorf("a run already past its limit lived another %s", lived)
-	}
+		if fired.Load() != 1 {
+			t.Fatalf("OnWallLimit fired %d times, want 1", fired.Load())
+		}
+		if lived != time.Second {
+			t.Errorf("the run lived %s, want 1s", lived)
+		}
+		// The server's cancel ended it, not the loop's own: no wall-limit failure.
+		if errors.Is(err, errWallLimit) {
+			t.Errorf("err = %v; a run its OnWallLimit cancelled must not also fail as a wall limit", err)
+		}
+		if !p.hadClock.Load() || time.Duration(p.wall.Load()) != time.Second {
+			t.Errorf("the run's clock: present=%v limit=%s, want a 1s limit on it", p.hadClock.Load(), time.Duration(p.wall.Load()))
+		}
+	})
 }
 
 // A run with no limit of its own gets no clock, as before: it must neither
 // inherit nor pause a parent's.
 func TestRun_NoMaxWallSecondsGivesAModelDrivenRunNoClock(t *testing.T) {
-	p := &waitingProvider{}
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
-	defer cancel()
-	parent := providers.WithRunClock(ctx, providers.NewRunClock(time.Now(), providers.RunClockState{}))
-	_, _ = Run(parent, wallOpts(p, 0))
-	if p.hadClock.Load() {
-		t.Error("a run with no max_wall_seconds saw a clock — its parent's leaked to it")
+	synctest.Test(t, func(t *testing.T) {
+		p := &waitingProvider{}
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		defer cancel()
+		parent := providers.WithRunClock(ctx, providers.NewRunClock(time.Now(), providers.RunClockState{}))
+		_, _ = Run(parent, wallOpts(p, 0))
+		if p.hadClock.Load() {
+			t.Error("a run with no max_wall_seconds saw a clock — its parent's leaked to it")
+		}
+	})
+}
+
+// codeAgentWaitingProvider is waitingProvider with a code-js provider's shape:
+// unbounded iterations and a lifetime limit of its own.
+type codeAgentWaitingProvider struct {
+	waitingProvider
+	wall time.Duration
+}
+
+func (p *codeAgentWaitingProvider) Capabilities() providers.Capabilities {
+	return providers.Capabilities{Streaming: true, UnboundedIterations: true, RunWallLimit: p.wall}
+}
+
+// When nothing else ends a run at its limit, the loop does, and the run says
+// why: stop reason wall_limit, as a run the registry's wall-limit cancel ended
+// reports. It used to report "cancelled" — the mid-turn cancel exit's — on a
+// run that is recorded failed.
+func TestRun_TheLoopEndsARunAtItsWallLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		prov    providers.Provider
+		seconds int
+		tweak   func(*RunOptions)
+		lives   time.Duration
+		want    string // in the error
+	}{
+		{"no canceller", &waitingProvider{}, 1, nil, time.Second, "(max_wall_seconds)"},
+		{"the cancel it asked for never lands", &waitingProvider{}, 1, func(o *RunOptions) {
+			o.wallCancelGrace = 200 * time.Millisecond
+			o.OnWallLimit = func() {} // a registry that no longer knows the run
+		}, 1200 * time.Millisecond, "(max_wall_seconds)"},
+		{"a resumed run keeps the lifetime it had already used", &waitingProvider{}, 60, func(o *RunOptions) {
+			o.RunClockCarry = providers.RunClockState{Wall: 2 * time.Minute}
+		}, 0, "(max_wall_seconds)"},
+		{"a code agent's provider limit", &codeAgentWaitingProvider{wall: 300 * time.Millisecond}, 0, nil,
+			300 * time.Millisecond, "(providers.code-js.options.max_wall_seconds)"},
+		{"the tighter of the two limits", &codeAgentWaitingProvider{wall: 5 * time.Second}, 1, nil, time.Second, "(max_wall_seconds)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				opts := wallOpts(tc.prov, tc.seconds)
+				if tc.tweak != nil {
+					tc.tweak(&opts)
+				}
+				start := time.Now()
+				res, err := Run(context.Background(), opts)
+				if !errors.Is(err, errWallLimit) || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("err = %v, want a wall-limit failure naming %s", err, tc.want)
+				}
+				if res.StopReason != StopReasonWallLimit {
+					t.Errorf("stop_reason = %q, want %q", res.StopReason, StopReasonWallLimit)
+				}
+				if lived := time.Since(start); lived != tc.lives {
+					t.Errorf("the run lived %s, want %s", lived, tc.lives)
+				}
+			})
+		})
 	}
 }
 
@@ -136,19 +157,11 @@ func TestRun_NoMaxWallSecondsGivesAModelDrivenRunNoClock(t *testing.T) {
 // leaving the run with no limit: the run here waits on a call that only its
 // ctx ends, so a watcher that died quietly would leave it running forever.
 func TestRun_WallLimitWatcherPanicFailsTheRun(t *testing.T) {
-	opts := wallOpts(&waitingProvider{}, 1)
-	opts.OnWallLimit = func() { panic("on-limit callback bug") }
-	done := make(chan error, 1)
-	go func() {
-		_, err := Run(context.Background(), opts)
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if !errors.Is(err, errWallWatcherPanicked) {
+	synctest.Test(t, func(t *testing.T) {
+		opts := wallOpts(&waitingProvider{}, 1)
+		opts.OnWallLimit = func() { panic("on-limit callback bug") }
+		if _, err := Run(context.Background(), opts); !errors.Is(err, errWallWatcherPanicked) {
 			t.Errorf("err = %v, want the run failed because its lifetime watcher panicked", err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the run outlived its limit: its watcher panicked and nothing ended it")
-	}
+	})
 }

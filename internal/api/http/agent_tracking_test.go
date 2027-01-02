@@ -16,7 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -62,7 +62,7 @@ func (p *pausableProvider) Call(ctx context.Context, _ providers.Request) (<-cha
 func makeServer(t *testing.T, prov providers.Provider, cfg *config.Config) (*Server, string) {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "tracking.db")
-	st, err := storesqlite.Open(dbPath)
+	st, err := teststore.Open(t, dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}

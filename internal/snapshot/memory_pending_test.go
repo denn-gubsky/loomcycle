@@ -182,15 +182,15 @@ func (r *racingStore) record(what string) {
 	r.readsMu.Unlock()
 }
 
-func (r *racingStore) SnapshotReadMemoryPending(ctx context.Context) ([]store.MemoryPendingRow, error) {
-	rows, err := r.Store.SnapshotReadMemoryPending(ctx)
+func (r *racingStore) SnapshotReadMemoryPending(ctx context.Context, check ...func(store.MemoryPendingRow) error) ([]store.MemoryPendingRow, error) {
+	rows, err := r.Store.SnapshotReadMemoryPending(ctx, check...)
 	r.record("memory_pending")
 	r.once.Do(r.pass)
 	return rows, err
 }
 
-func (r *racingStore) SnapshotReadMemory(ctx context.Context) ([]store.MemorySnapshotEntry, error) {
-	rows, err := r.Store.SnapshotReadMemory(ctx)
+func (r *racingStore) SnapshotReadMemory(ctx context.Context, check ...func(store.MemorySnapshotEntry) error) ([]store.MemorySnapshotEntry, error) {
+	rows, err := r.Store.SnapshotReadMemory(ctx, check...)
 	r.record("memory")
 	r.once.Do(r.pass)
 	return rows, err

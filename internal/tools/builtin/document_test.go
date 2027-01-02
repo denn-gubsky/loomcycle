@@ -17,18 +17,18 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 func documentFixture(t *testing.T) (*Document, context.Context, store.Store) {
 	t.Helper()
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}
@@ -56,12 +56,12 @@ func docExec(t *testing.T, d *Document, ctx context.Context, body string) (map[s
 // legacy "" partition where the pre-RFC-BL code wrote every body. Fails on the
 // pre-stamp code (body under "" → the tenant-A probe misses, the "" probe hits).
 func TestDocumentBody_TenantIsolated(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}
@@ -348,12 +348,12 @@ func TestDocument_RequiresSqlMem(t *testing.T) {
 // rejects an empty tenant, so the tool canonicalizes ""→"default" for SQL
 // (sqlScopeTenant) while dirents use the raw tenant.
 func TestDocument_OpenModeEmptyTenant(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -454,7 +454,7 @@ func TestDocument_Postgres(t *testing.T) {
 		dropAllSqlmemScopes(t, raw)
 		_ = raw.Close()
 	})
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -806,13 +806,13 @@ func TestDocument_DeleteDocumentCleansIncomingCrossDocEdges(t *testing.T) {
 // SQL Memory row cap — a truncated enumeration would orphan the unseen
 // children's rows under a deleted parent, so we refuse rather than half-delete.
 func TestDocument_DeleteChunkRefusesTruncatedSubtree(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	// MaxRows:1 → any parent with ≥2 children truncates the frontier query.
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), MaxRows: 1})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true, MaxRows: 1})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}
@@ -1371,12 +1371,12 @@ func (f *faultyBodyStore) MemorySet(ctx context.Context, tenantID string, scope 
 
 func faultyDocFixture(t *testing.T) (*Document, *faultyBodyStore, context.Context) {
 	t.Helper()
-	base, err := sqlite.Open(":memory:")
+	base, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = base.Close() })
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}

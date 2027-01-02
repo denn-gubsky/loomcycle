@@ -9,20 +9,20 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/erasure"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // On sqlite a scope that holds documents is two files, <scope>.db and
 // <scope>.doc.db, and the documents live only in the second. Erasing the subject
 // must take both, and count the scope once.
 func TestService_ErasureRemovesBothFilesOfASqliteScope(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	root := t.TempDir()
-	mgr, err := sqlmem.New(sqlmem.Config{Root: root})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: root, NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}

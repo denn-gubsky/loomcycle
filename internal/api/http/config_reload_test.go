@@ -13,7 +13,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -177,7 +177,7 @@ func TestHandleConfigReload_EndToEnd(t *testing.T) {
 	cfg.Env.AuthToken = "" // open mode
 	cfg.Providers = map[string]config.ProviderConfig{"ollama-local": {Driver: "ollama", BaseURL: "http://a:11434"}}
 	sem := concurrency.New(4, 4, 100*time.Millisecond)
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "reload.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "reload.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

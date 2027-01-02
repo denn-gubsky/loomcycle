@@ -8,7 +8,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -17,11 +17,12 @@ import (
 // (so the default-deny path is the starting point — tests opt in).
 func sqlMemoryFixture(t *testing.T) (*Memory, *sqlmem.Manager, context.Context, func()) {
 	t.Helper()
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	mgr, err := sqlmem.New(sqlmem.Config{
+		NoFlush:            true,
 		Root:               t.TempDir(),
 		StatementTimeoutMS: 30000,
 		MaxRows:            10000,
@@ -176,7 +177,7 @@ func TestMemorySQL_ExplicitTransactionThroughTool(t *testing.T) {
 // TestMemorySQL_NotEnabledServer refuses when the manager is nil even if the
 // agent is granted scopes.
 func TestMemorySQL_NotEnabledServer(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

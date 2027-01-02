@@ -291,11 +291,15 @@ const dsnPragmas = "?_defensive=1&_pragma=journal_mode(WAL)&_pragma=foreign_keys
 // SQLITE_BUSY entirely and keeps the WAL simple. Extension loading is NEVER
 // enabled (the DSN carries no extension pragma, and the Go-layer validator
 // already refuses load_extension).
-func openScopeDB(path string) (*sql.DB, error) {
+func openScopeDB(path string, noFlush bool) (*sql.DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("sqlmem: mkdir %q: %w", filepath.Dir(path), err)
 	}
-	db, err := sql.Open("sqlite", path+dsnPragmas)
+	dsn := path + dsnPragmas
+	if noFlush {
+		dsn += "&_pragma=synchronous(OFF)"
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("sqlmem: open %q: %w", path, err)
 	}
@@ -321,7 +325,7 @@ func (b *sqliteBackend) acquireLocked(path string) (*sql.DB, error) {
 	b.clock++
 	h, ok := b.open[path]
 	if !ok {
-		db, err := openScopeDB(path)
+		db, err := openScopeDB(path, b.cfg.NoFlush)
 		if err != nil {
 			return nil, err
 		}
