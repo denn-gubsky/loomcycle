@@ -41,9 +41,7 @@ func TestCheckWebhookDedupKey_RefusesWhatCannotNameAnEvent(t *testing.T) {
 		{Webhook{DedupKey: []string{"$.ref"}, DedupTTLSeconds: 9223372037}, "90 days"},
 		{Webhook{DedupTTLSeconds: 60}, "without dedup_key"},
 	} {
-		if err := CheckWebhookDedupKey(tc.w); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%+v: %v, want a refusal mentioning %q", tc.w, err, tc.want)
-		}
+		t.Run(tc.want, func(t *testing.T) { wantError(t, CheckWebhookDedupKey(tc.w), tc.want) })
 	}
 }
 
@@ -81,7 +79,5 @@ dedup_ttl_seconds: 86400
 		t.Errorf("read %v, %v", w.DedupKey, w.DedupTTL())
 	}
 	w.DedupKey = []string{"$.commits[*].id"}
-	if err := validateStaticWebhook("gh", w); err == nil || !strings.Contains(err.Error(), "webhooks.gh: dedup_key[0]") {
-		t.Errorf("a bad path loaded: %v", err)
-	}
+	wantError(t, validateStaticWebhook("gh", w), "webhooks.gh: dedup_key[0]")
 }

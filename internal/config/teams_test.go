@@ -65,10 +65,7 @@ func graphOf(t *testing.T, raw []byte) map[string]any {
 // The entry's graph keys are the JSON a create would be sent; description is
 // the entry's, not the graph's.
 func TestTeams_AYAMLTeamIsTheJSONACreateTakes(t *testing.T) {
-	cfg, err := loadYAMLString(t, marketingTeamYAML)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
+	cfg := mustLoadYAML(t, marketingTeamYAML)
 	team, ok := cfg.Teams["marketing"]
 	if !ok {
 		t.Fatalf("teams = %v, want marketing", cfg.Teams)
@@ -84,10 +81,7 @@ func TestTeams_AYAMLTeamIsTheJSONACreateTakes(t *testing.T) {
 func TestTeams_ADefinitionFileOfJSONOrYAMLIsReadBesideTheConfig(t *testing.T) {
 	dir := t.TempDir()
 	writeYAML(t, dir, "marketing.json", marketingTeamJSON)
-	inline, err := loadYAMLString(t, marketingTeamYAML)
-	if err != nil {
-		t.Fatalf("load inline: %v", err)
-	}
+	inline := mustLoadYAML(t, marketingTeamYAML)
 	// The graph keys of the inline entry, as a YAML file of their own.
 	var graph []string
 	for _, line := range strings.Split(marketingTeamYAML, "\n")[3:] {
@@ -118,67 +112,20 @@ func TestTeams_ADefinitionFileOfJSONOrYAMLIsReadBesideTheConfig(t *testing.T) {
 	}
 }
 
-func TestTeams_ADefinitionFileBesideAnInlineGraphIsRefused(t *testing.T) {
-	dir := t.TempDir()
-	writeYAML(t, dir, "marketing.json", marketingTeamJSON)
-	cfgPath := writeYAML(t, dir, "c.yaml", "teams:\n  marketing:\n    definition_file: marketing.json\n    entry: draft\n")
-	_, err := Load(cfgPath)
-	if err == nil || !strings.Contains(err.Error(), "teams.marketing") || !strings.Contains(err.Error(), "mutually exclusive") {
-		t.Fatalf("load = %v, want teams.marketing refused for definition_file beside an inline graph", err)
-	}
-}
-
 // What the load refuses itself stops it, each at the team's yaml path, and
 // every team's problems are reported together.
-func TestTeams_ABadNameOrNoGraphStopsTheLoadAtItsPath(t *testing.T) {
+func TestTeams_ABrokenTeamStopsTheLoadAtItsPath(t *testing.T) {
 	for _, tc := range []struct {
-		name, yaml string
-		want       []string
+		name, teams string
+		want        []string
 	}{
-		{"a name outside the grammar", `
-teams:
-  "a.b":
-    entry: a
-    states: [{state: a, handler: {kind: terminal}}]
-    transitions: []
-`, []string{"teams.a.b", "invalid character"}},
-		{"no graph", `
-teams:
-  t1:
-    description: nothing else
-`, []string{"teams.t1", "no graph"}},
-		{"two broken teams", `
-teams:
-  t1: {}
-  t2:
-    description: nothing else
-`, []string{"teams.t1", "teams.t2"}},
+		{"a name outside the grammar", `"a.b": { entry: a, states: [{state: a, handler: {kind: terminal}}], transitions: [] }`, []string{"teams.a.b", "invalid character"}},
+		{"no graph", "t1: { description: nothing else }", []string{"teams.t1", "no graph"}},
+		{"two broken teams", "t1: {}, t2: { description: nothing else }", []string{"teams.t1", "teams.t2"}},
+		{"a definition_file beside an inline graph", "t1: { definition_file: t1.json, entry: draft }", []string{"teams.t1", "mutually exclusive"}},
+		{"a definition over the size cap", `t1: { entry: a, states: [{state: a, handler: {kind: agent, agent: helper, system_prompt: "` + strings.Repeat("x", 1<<20) + `"}}], transitions: [] }`, []string{"teams.t1", "exceeds max"}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := loadYAMLString(t, tc.yaml)
-			if err == nil {
-				t.Fatalf("load accepted a broken team")
-			}
-			for _, w := range tc.want {
-				if !strings.Contains(err.Error(), w) {
-					t.Errorf("load error %q should mention %q", err, w)
-				}
-			}
-		})
-	}
-}
-
-func TestTeams_ADefinitionOverTheSizeCapStopsTheLoad(t *testing.T) {
-	big := strings.Repeat("x", 1<<20)
-	_, err := loadYAMLString(t, `
-teams:
-  t1:
-    entry: a
-    states: [{state: a, handler: {kind: agent, agent: helper, system_prompt: "`+big+`"}}]
-    transitions: []
-`)
-	if err == nil || !strings.Contains(err.Error(), "exceeds max") {
-		t.Fatalf("load = %v, want refused over the size cap", err)
+		t.Run(tc.name, func(t *testing.T) { refuseYAML(t, "teams: { "+tc.teams+" }", tc.want...) })
 	}
 }
 
@@ -233,18 +180,12 @@ teams:
 // The reload diff marshals the config; a team writes back as the team it
 // loaded, which loads again unchanged.
 func TestTeams_ATeamMarshalsBackToTheTeamItLoaded(t *testing.T) {
-	cfg, err := loadYAMLString(t, marketingTeamYAML)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
+	cfg := mustLoadYAML(t, marketingTeamYAML)
 	secs, err := sectionBytes(cfg)
 	if err != nil {
 		t.Fatalf("sectionBytes: %v", err)
 	}
-	again, err := loadYAMLString(t, "teams:\n"+indent(secs["teams"], "  "))
-	if err != nil {
-		t.Fatalf("load the marshalled teams: %v\n%s", err, secs["teams"])
-	}
+	again := mustLoadYAML(t, "teams:\n"+indent(secs["teams"], "  "))
 	a := graphOf(t, cfg.Teams["marketing"].Definition)
 	b := graphOf(t, again.Teams["marketing"].Definition)
 	if !reflect.DeepEqual(a, b) || again.Teams["marketing"].Description != cfg.Teams["marketing"].Description {
