@@ -65,6 +65,9 @@ func TestPruneRetiredChunks_TakesOnlyRetiredDerivedContent(t *testing.T) {
 				if kept := chunkRowsIn(t, d, ctx, "chunks", id) == 1; kept != (label != tc.gone) {
 					t.Errorf("the %s chunk kept = %v", label, kept)
 				}
+				if label == tc.gone {
+					wantRefused(t, execDef(t, d, ctx, `{"op":"get_chunk","scope":"user","id":"`+id+`"}`), "get of a pruned chunk", "no such chunk")
+				}
 			}
 		})
 	}
