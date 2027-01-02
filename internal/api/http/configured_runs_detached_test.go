@@ -209,7 +209,7 @@ func TestConfiguredRun_InteractiveDraftTurnCancelStopsTheTurnAndParks(t *testing
 // started by POST /v1/runs with review does.
 func TestReview_HeldDraftSurvivesTheStarterLeaving(t *testing.T) {
 	h := newReviewHarness(t)
-	code, body := do(t, http.MethodPost, h.ts.URL+"/v1/runs",
+	code, body := doWith(t, h.ts.Client(), http.MethodPost, h.ts.URL+"/v1/runs",
 		`{"agent":"writer","start":false,"review":true,"segments":[{"role":"user","content":[{"type":"trusted-text","text":"write the plan"}]}]}`)
 	if code != http.StatusCreated {
 		t.Fatalf("create = %d %s", code, body)

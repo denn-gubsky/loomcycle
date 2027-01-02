@@ -492,34 +492,36 @@ func TestFluidStream_TokenDenyAddedLaterEndsMemberStream(t *testing.T) {
 // re-review of L2): an unshare ends it within that bound. Here the owner's
 // recheck is an hour, so only the member's own bound can end it.
 func TestFluidStream_RevokeEndsMemberStreamWithinFiveSeconds(t *testing.T) {
-	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
-	f.recheck = time.Hour
-	f.rebuild()
-	bound := memberStreamRecheck + 2*time.Second
-	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "1" {
-		bound = 3 * time.Minute
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), bound+5*time.Second)
-	defer cancel()
-	r := httptest.NewRequest(http.MethodGet, sharedBase+fluidStreamPath, nil).WithContext(auth.WithPrincipal(ctx, *carol))
-	r.Host = "board.example"
-	r.Header.Set("Authorization", "Bearer lc_test")
-	w := &syncRecorder{ResponseRecorder: httptest.NewRecorder()}
-	done := make(chan struct{})
-	go func() { defer close(done); f.mux.ServeHTTP(w, r) }()
-	w.waitFor(t, `"rev":3`)
-	if _, err := f.m.UnshareSurface(context.Background(), "acme", sharedID, lifecycle.MemberGrantor{Kind: "person", ID: "alice"},
-		[]store.WorkspaceExposureMemberKey{{Kind: "user", MemberID: "carol"}}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-done:
-	case <-time.After(bound):
-		t.Fatalf("a revoked member's stream stayed open past %s", bound)
-	}
-	if !strings.Contains(w.body(), `"closed":true`) {
-		t.Errorf("the revoked stream did not say the page closed:\n%s", w.body())
-	}
+	onFakeClock(t, func(t *testing.T) {
+		f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+		f.recheck = time.Hour
+		f.rebuild()
+		bound := memberStreamRecheck + 2*time.Second
+		if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "1" {
+			bound = 3 * time.Minute
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), bound+5*time.Second)
+		defer cancel()
+		r := httptest.NewRequest(http.MethodGet, sharedBase+fluidStreamPath, nil).WithContext(auth.WithPrincipal(ctx, *carol))
+		r.Host = "board.example"
+		r.Header.Set("Authorization", "Bearer lc_test")
+		w := &syncRecorder{ResponseRecorder: httptest.NewRecorder()}
+		done := make(chan struct{})
+		go func() { defer close(done); f.mux.ServeHTTP(w, r) }()
+		w.waitFor(t, `"rev":3`)
+		if _, err := f.m.UnshareSurface(context.Background(), "acme", sharedID, lifecycle.MemberGrantor{Kind: "person", ID: "alice"},
+			[]store.WorkspaceExposureMemberKey{{Kind: "user", MemberID: "carol"}}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-done:
+		case <-time.After(bound):
+			t.Fatalf("a revoked member's stream stayed open past %s", bound)
+		}
+		if !strings.Contains(w.body(), `"closed":true`) {
+			t.Errorf("the revoked stream did not say the page closed:\n%s", w.body())
+		}
+	})
 }
 
 func TestExposure_RevokeEndsMemberStreamWithin30s(t *testing.T) {
@@ -681,29 +683,31 @@ func TestExposureState_MemberGetsNoRunIdOrWorkspace(t *testing.T) {
 // (L2 of the review of #3561): its 500 ms poll reads the page's row
 // alone, never asking as the member.
 func TestFluidStream_MemberPollDoesNotReadTheMemberList(t *testing.T) {
-	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
-	f.recheck = time.Hour
-	f.rebuild()
-	ctx, cancel := context.WithCancel(context.Background())
-	var wg sync.WaitGroup
-	defer func() { cancel(); wg.Wait() }()
-	if n := openMemberStreams(t, ctx, f, carol, 1, &wg); n != 1 {
-		t.Fatal("carol's stream did not open")
-	}
-	f.mu.Lock()
-	f.stateAs = nil
-	f.mu.Unlock()
-	time.Sleep(3 * fluidStreamPoll)
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.stateAs) == 0 {
-		t.Fatal("the stream did not poll")
-	}
-	for _, as := range f.stateAs {
-		if as == "carol" {
-			t.Fatalf("the stream's poll asked as the member (%v); want the row read as its owner's", f.stateAs)
+	onFakeClock(t, func(t *testing.T) {
+		f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+		f.recheck = time.Hour
+		f.rebuild()
+		ctx, cancel := context.WithCancel(context.Background())
+		var wg sync.WaitGroup
+		defer func() { cancel(); wg.Wait() }()
+		if n := openMemberStreams(t, ctx, f, carol, 1, &wg); n != 1 {
+			t.Fatal("carol's stream did not open")
 		}
-	}
+		f.mu.Lock()
+		f.stateAs = nil
+		f.mu.Unlock()
+		time.Sleep(3 * fluidStreamPoll)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if len(f.stateAs) == 0 {
+			t.Fatal("the stream did not poll")
+		}
+		for _, as := range f.stateAs {
+			if as == "carol" {
+				t.Fatalf("the stream's poll asked as the member (%v); want the row read as its owner's", f.stateAs)
+			}
+		}
+	})
 }
 
 // A member's page still open when they are erased writes no presence back:
@@ -711,43 +715,45 @@ func TestFluidStream_MemberPollDoesNotReadTheMemberList(t *testing.T) {
 // recheck, and its end removes its own page row and records no last_seen
 // (the review of #3591).
 func TestFluidStream_ErasedMembersEndingWritesNoPresence(t *testing.T) {
-	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
-	f.recheck = time.Hour
-	f.rebuild()
-	bound := memberStreamRecheck + 2*time.Second
-	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "1" {
-		bound = 3 * time.Minute
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), bound+5*time.Second)
-	defer cancel()
-	r := httptest.NewRequest(http.MethodGet, sharedBase+fluidStreamPath, nil).WithContext(auth.WithPrincipal(ctx, *carol))
-	r.Host = "board.example"
-	r.Header.Set("Authorization", "Bearer lc_test")
-	w := &syncRecorder{ResponseRecorder: httptest.NewRecorder()}
-	done := make(chan struct{})
-	go func() { defer close(done); f.mux.ServeHTTP(w, r) }()
-	w.waitFor(t, `"rev":3`)
-	bg := context.Background()
-	// The stream records it after sending its first frame.
-	waitUntil(t, "carol's open page to record her page row", func() bool {
-		n, err := f.st.WorkspaceExposurePresenceCountSubject(bg, "acme", "carol")
-		return err == nil && n > 0
+	onFakeClock(t, func(t *testing.T) {
+		f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+		f.recheck = time.Hour
+		f.rebuild()
+		bound := memberStreamRecheck + 2*time.Second
+		if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "1" {
+			bound = 3 * time.Minute
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), bound+5*time.Second)
+		defer cancel()
+		r := httptest.NewRequest(http.MethodGet, sharedBase+fluidStreamPath, nil).WithContext(auth.WithPrincipal(ctx, *carol))
+		r.Host = "board.example"
+		r.Header.Set("Authorization", "Bearer lc_test")
+		w := &syncRecorder{ResponseRecorder: httptest.NewRecorder()}
+		done := make(chan struct{})
+		go func() { defer close(done); f.mux.ServeHTTP(w, r) }()
+		w.waitFor(t, `"rev":3`)
+		bg := context.Background()
+		// The stream records it after sending its first frame.
+		waitUntil(t, "carol's open page to record her page row", func() bool {
+			n, err := f.st.WorkspaceExposurePresenceCountSubject(bg, "acme", "carol")
+			return err == nil && n > 0
+		})
+		// The erasure's two steps on this surface: her rows, then her entry.
+		if _, err := f.st.WorkspaceExposurePresenceDeleteSubject(bg, "acme", "carol"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.st.WorkspaceExposureMemberDelete(bg, "acme", sharedID, []store.WorkspaceExposureMemberKey{{Kind: "user", MemberID: "carol"}}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-done:
+		case <-time.After(bound):
+			t.Fatalf("the erased member's stream stayed open past %s", bound)
+		}
+		if n, err := f.st.WorkspaceExposurePresenceCountSubject(bg, "acme", "carol"); err != nil || n != 0 {
+			t.Fatalf("after the erased member's stream ended: %d presence rows, %v; want none", n, err)
+		}
 	})
-	// The erasure's two steps on this surface: her rows, then her entry.
-	if _, err := f.st.WorkspaceExposurePresenceDeleteSubject(bg, "acme", "carol"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.st.WorkspaceExposureMemberDelete(bg, "acme", sharedID, []store.WorkspaceExposureMemberKey{{Kind: "user", MemberID: "carol"}}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-done:
-	case <-time.After(bound):
-		t.Fatalf("the erased member's stream stayed open past %s", bound)
-	}
-	if n, err := f.st.WorkspaceExposurePresenceCountSubject(bg, "acme", "carol"); err != nil || n != 0 {
-		t.Fatalf("after the erased member's stream ended: %d presence rows, %v; want none", n, err)
-	}
 }
 
 // A member erased while their page is open who closes the tab before the

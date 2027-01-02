@@ -93,23 +93,25 @@ func TestCodeAuthors_TheSecondPrincipalClosesTheDefaultOnEveryReplica(t *testing
 
 // A token that runs out opens the default no more than a revoked one.
 func TestCodeAuthors_AnExpiredTokenDoesNotReopenTheDefault(t *testing.T) {
-	ctx := context.Background()
-	s, st := tokenAuthServer(t, "legacy")
-	s.codeAuthors = s.newCodeAuthors()
-	ends := time.Now().Add(1500 * time.Millisecond)
-	if _, err := st.OperatorTokenDefCreate(ctx, store.OperatorTokenDefRow{DefID: "def_bob", Name: "bob", TenantID: "acme", Subject: "bob",
-		TokenHash: "hash-bob", AllowedScopes: []string{auth.ScopeRunsCreate}, ExpiresAt: ends}); err != nil {
-		t.Fatal(err)
-	}
-	s.invalidateTokenCache(ctx)
-	time.Sleep(time.Until(ends) + 50*time.Millisecond)
-	if n, err := st.OperatorTokenDefCountPrincipals(ctx); err != nil || n != 0 {
-		t.Fatalf("live stored tokens = %d (%v), want the token expired", n, err)
-	}
-	s.codeAuthors.Flush()
-	if memberMayAuthor(s) {
-		t.Error("the default opened again when the token expired")
-	}
+	onFakeClock(t, func(t *testing.T) {
+		ctx := context.Background()
+		s, st := tokenAuthServer(t, "legacy")
+		s.codeAuthors = s.newCodeAuthors()
+		ends := time.Now().Add(1500 * time.Millisecond)
+		if _, err := st.OperatorTokenDefCreate(ctx, store.OperatorTokenDefRow{DefID: "def_bob", Name: "bob", TenantID: "acme", Subject: "bob",
+			TokenHash: "hash-bob", AllowedScopes: []string{auth.ScopeRunsCreate}, ExpiresAt: ends}); err != nil {
+			t.Fatal(err)
+		}
+		s.invalidateTokenCache(ctx)
+		time.Sleep(time.Until(ends) + 50*time.Millisecond)
+		if n, err := st.OperatorTokenDefCountPrincipals(ctx); err != nil || n != 0 {
+			t.Fatalf("live stored tokens = %d (%v), want the token expired", n, err)
+		}
+		s.codeAuthors.Flush()
+		if memberMayAuthor(s) {
+			t.Error("the default opened again when the token expired")
+		}
+	})
 }
 
 // revokeBob ends the second principal from inside a run, as a member's own

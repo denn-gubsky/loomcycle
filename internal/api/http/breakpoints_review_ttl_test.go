@@ -159,26 +159,28 @@ func TestBreakpoints_AChangedDeadlineAppliesToTheMembersNextHold(t *testing.T) {
 // the walk's: the member still ends rejected on it, though the walk now says an
 // hour.
 func TestBreakpoints_AHoldInProgressKeepsItsDeadlineAfterAPut(t *testing.T) {
-	h := newReviewHarness(t)
-	walkRunID, set := walkUnderReviewWithTTL(t, h, 2*time.Second, "draft:review")
-	_, done := startWalkMember(t, h, walkRunID, set, "draft")
+	onFakeClock(t, func(t *testing.T) {
+		h := newReviewHarness(t)
+		walkRunID, set := walkUnderReviewWithTTL(t, h, 2*time.Second, "draft:review")
+		_, done := startWalkMember(t, h, walkRunID, set, "draft")
 
-	h.putBreakpoints(walkRunID, `{"breakpoints":["draft:review"],"review_ttl_seconds":3600}`)
-	if set.ReviewTTL() != time.Hour {
-		t.Fatalf("the PUT did not change the walk's deadline: %v", set.ReviewTTL())
-	}
-	select {
-	case res := <-done:
-		if res.Status != string(store.RunRejected) {
-			t.Fatalf("member = %+v, want rejected on the deadline its hold began with", res)
+		h.putBreakpoints(walkRunID, `{"breakpoints":["draft:review"],"review_ttl_seconds":3600}`)
+		if set.ReviewTTL() != time.Hour {
+			t.Fatalf("the PUT did not change the walk's deadline: %v", set.ReviewTTL())
 		}
-		run, _ := h.st.GetRun(context.Background(), res.RunID)
-		if run.StopReason != "review_expired" {
-			t.Errorf("stop reason = %q, want review_expired", run.StopReason)
+		select {
+		case res := <-done:
+			if res.Status != string(store.RunRejected) {
+				t.Fatalf("member = %+v, want rejected on the deadline its hold began with", res)
+			}
+			run, _ := h.st.GetRun(context.Background(), res.RunID)
+			if run.StopReason != "review_expired" {
+				t.Errorf("stop reason = %q, want review_expired", run.StopReason)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the hold did not expire on the deadline it announced")
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the hold did not expire on the deadline it announced")
-	}
+	})
 }
 
 // TestHandleBreakpoints_PutWithOnlyADeadlineKeepsTheArming: a PUT that names

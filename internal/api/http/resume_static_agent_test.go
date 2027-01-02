@@ -69,7 +69,7 @@ func TestRunStart_RecordsThatItStartedOnAStaticAgent(t *testing.T) {
 	} else if !recordedStatic(t, once) {
 		t.Errorf("RunOnce of a static agent did not record it as static")
 	}
-	if code, body := do(t, "POST", ts.URL+"/v1/sessions/"+first.SessionID+"/messages", `{"prompt":"more","agent_id":"a_cont_static"}`); code != http.StatusOK {
+	if code, body := doWith(t, ts.Client(), "POST", ts.URL+"/v1/sessions/"+first.SessionID+"/messages", `{"prompt":"more","agent_id":"a_cont_static"}`); code != http.StatusOK {
 		t.Fatalf("continuation: %d %s", code, body)
 	}
 	if cont, err := st.GetRunByAgentID(ctx, "a_cont_static"); err != nil {
@@ -112,7 +112,7 @@ func staticWorkerConfig() *config.Config {
 // tenant the static tier resolves first.
 func postTenantAgentRun(t *testing.T, st store.Store, ts *httptest.Server, tenant, agent string) store.Run {
 	t.Helper()
-	resp, err := http.Post(ts.URL+"/v1/runs", "application/json", strings.NewReader(
+	resp, err := ts.Client().Post(ts.URL+"/v1/runs", "application/json", strings.NewReader(
 		`{"agent":"`+agent+`","tenant_id":"`+tenant+`","segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]}`,
 	))
 	if err != nil {
