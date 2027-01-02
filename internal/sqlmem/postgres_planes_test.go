@@ -3,6 +3,8 @@ package sqlmem
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -412,6 +414,65 @@ func TestPostgresPlanes_TheMoveRunsNothingAsTheAdmin(t *testing.T) {
 
 // sql is imported for the raw handle pgTestManager returns.
 var _ *sql.DB
+
+// How long a move takes is up to the agent whose tables it reads, so it may
+// hold up its own tenant's moves and nothing else.
+func TestPostgresPlanes_ASlowMoveHoldsUpOnlyItsTenantsMoves(t *testing.T) {
+	m, _ := pgTestManager(t, Config{})
+	b := m.backend.(*postgresBackend)
+	ctx := context.Background()
+	withTable := func(key ScopeKey) ScopeKey {
+		for _, x := range []*Manager{m, m.DocPlane()} {
+			if _, err := x.Exec(ctx, key, `CREATE TABLE chunks (id TEXT PRIMARY KEY)`, nil, 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return key
+	}
+	adopt := func(key ScopeKey, wait time.Duration) error {
+		ctx, cancel := context.WithTimeout(ctx, wait)
+		defer cancel()
+		return m.DocPlane().AdoptAgentTables(ctx, key, []string{"chunks"})
+	}
+	if !b.beginMove("t1") { // the slow move
+		t.Fatal("no place for the first move")
+	}
+	if err := adopt(agentKey("t1", "nothing-to-move"), 10*time.Second); err != nil {
+		t.Errorf("a scope of the same tenant with nothing to move: %v", err)
+	}
+	if err := adopt(withTable(agentKey("t2", "writer")), 10*time.Second); err != nil {
+		t.Errorf("another tenant's move: %v", err)
+	}
+	own := withTable(agentKey("t1", "writer"))
+	if err := adopt(own, 300*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a second move of the tenant = %v, want it to wait and give up with its caller", err)
+	}
+	// Nor does a scope whose lock another replica holds keep a place.
+	busy := withTable(agentKey("t3", "writer"))
+	schema, _ := pgPlaneSchemas(t, busy)
+	other, err := b.admin.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := pgLockBriefly(ctx, other, schema); err != nil || !ok {
+		t.Fatalf("lock = %v, %v", ok, err)
+	}
+	if err := adopt(busy, 400*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a move of a scope locked elsewhere = %v, want it to wait and give up with its caller", err)
+	}
+	_ = other.Raw(func(any) error { return driver.ErrBadConn }) // ends the session, and its lock
+	_ = other.Close()
+	if err := adopt(busy, 10*time.Second); err != nil {
+		t.Errorf("the move once the lock is free: %v", err)
+	}
+	b.endMove("t1")
+	if err := adopt(own, 10*time.Second); err != nil {
+		t.Errorf("the tenant's move once the first is over: %v", err)
+	}
+	if held, err := m.AgentPlaneTables(ctx, own, []string{"chunks"}); err != nil || len(held) != 0 {
+		t.Errorf("tables left on the agent plane = %v, %v; want none", held, err)
+	}
+}
 
 // A move holds one of the few admin connections for its lock and needs others
 // for its work. Were every connection held by a lock, no move could go on, and
