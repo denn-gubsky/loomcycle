@@ -383,3 +383,24 @@ func TestSelectPackages_DirectStillSelectsEverythingOnAFullRunFile(t *testing.T)
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }
+
+// A test that opens the repository root, internal/ or cmd/ makes every Go
+// change run its whole package, under -race too for internal/ and cmd/. In the
+// packages that take longest that was most of a pull request's CI time, so
+// such a test lives in internal/archtest.
+func TestRelativeReads_TheSlowPackagesReadNoWholeTree(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	for _, dir := range []string{"internal/api/http", "internal/tools/builtin", "cmd/loomcycle", "internal/store/sqlite", "internal/snapshot"} {
+		files, err := filepath.Glob(filepath.Join(root, dir, "*_test.go"))
+		if err != nil || len(files) == 0 {
+			t.Fatalf("%s: %d test files (%v)", dir, len(files), err)
+		}
+		for _, f := range files {
+			for _, r := range relativeReads(f, dir) {
+				if r == "" || r == "internal" || r == "cmd" {
+					t.Errorf("%s/%s reads %q: move the test to internal/archtest", dir, filepath.Base(f), "/"+r)
+				}
+			}
+		}
+	}
+}
