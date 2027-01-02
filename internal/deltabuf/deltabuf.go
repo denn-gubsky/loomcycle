@@ -34,8 +34,9 @@ const (
 	// waiting for the window.
 	MaxBytes = 2048
 	// writeTimeout bounds one joined write, the wait for one in progress
-	// included.
-	writeTimeout = 30 * time.Second
+	// included. The store waits up to a minute for a database that is away, so
+	// this is longer: a delta that gave up on the lock first would be lost.
+	writeTimeout = 90 * time.Second
 	// minWrite is what a write gets of a caller's deadline that is closer, or
 	// past: a run that timed out keeps the text it had streamed.
 	minWrite = time.Second
@@ -239,8 +240,9 @@ func (b *Buffer) tick(runID string, bl *block) {
 }
 
 // write stores the block's waiting text; the caller holds the block and bounds
-// ctx. Text whose write failed is dropped, as a single delta's always was. Kept
-// for another try it could be stored twice, as a write that timed out may have
+// ctx. Waiting out a database that is away is the store's part. Text whose write
+// failed all the same is dropped, as a single delta's always was. Kept here for
+// another try it could be stored twice, as a write that timed out may have
 // been committed, or behind the event it came before; either changes the
 // conversation a continuation is rebuilt from, where a gap is logged.
 func (b *Buffer) write(ctx context.Context, runID string, bl *block) {
