@@ -7249,6 +7249,9 @@ func (s *Store) ChannelAckAs(ctx context.Context, key store.ChannelCursorKey, cu
 	); err != nil {
 		return fmt.Errorf("channel ack upsert: %w", err)
 	}
+	if err := sqlshared.TeamWalkLimitAckedTx(ctx, sqlshared.PostgresTx(tx), key, cursor); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
 }
 
@@ -7475,7 +7478,7 @@ func (s *Store) ChannelSweepExpired(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("channel sweep: %w", err)
 	}
-	return int(tag.RowsAffected()), nil
+	return int(tag.RowsAffected()), sqlshared.TeamWalkLimitPrune(ctx, s.shared())
 }
 
 // ---- v0.8.5 Self-Evolution Substrate ----
@@ -8658,6 +8661,9 @@ func (s *Store) TeamDefDelete(ctx context.Context, tenantID, name string, seen .
 	tag, err := tx.Exec(ctx, `DELETE FROM teamdefs WHERE tenant_id = $1 AND name = $2`, tenantID, name)
 	if err != nil {
 		return false, fmt.Errorf("teamdef delete rows: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM team_walk_limit_hits WHERE tenant_id = $1 AND team = $2`, tenantID, name); err != nil {
+		return false, fmt.Errorf("teamdef delete walk limit counts: %w", err)
 	}
 	// The team's own channels go with it — only when this transaction removed
 	// the team, so deleting a name that is not (or no longer) a team of this

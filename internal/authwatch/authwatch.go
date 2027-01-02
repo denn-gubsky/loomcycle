@@ -580,6 +580,18 @@ func (d *Detector) report(ctx context.Context, msg string, ev audit.Event) {
 	d.opt.Audit(ev)
 }
 
+// TeamWalkStopped raises the alarm that a subscribed team's messages were
+// acknowledged without a result. It is no sign-in alarm and is raised in every
+// mode; only its way to the operator is shared. The caller logs and audits it.
+func (d *Detector) TeamWalkStopped(ctx context.Context, target string) error {
+	if err := d.opt.Store().AuthAlarmRaise(ctx, d.alarm(store.AuthAlarmRow{Kind: store.AuthAlarmTeamWalkStopped,
+		Target: target, CreatedAt: d.opt.Now()})); err != nil {
+		return err
+	}
+	d.mail()
+	return nil
+}
+
 // alarm completes a new alarm: its id, and whether it is to be emailed.
 func (d *Detector) alarm(a store.AuthAlarmRow) store.AuthAlarmRow {
 	a.ID = "alm_" + rand.Text()

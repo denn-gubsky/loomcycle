@@ -75,6 +75,11 @@ const (
 	AuthAlarmAttackStarted  = "attack_started"
 	AuthAlarmAttackEnded    = "attack_ended"
 	AuthAlarmRealCredential = "caught_source_real_credential"
+	// AuthAlarmTeamWalkStopped is no sign-in alarm: a subscribed team's
+	// message was acknowledged without a result, because its walks kept
+	// reaching their time limit. It is here because this is where the
+	// operator is told of things; Target names the team and the channel.
+	AuthAlarmTeamWalkStopped = "team_walk_stopped"
 )
 
 // AuthAlarmRow is one thing the operator is told about, once.
@@ -162,6 +167,8 @@ type AuthGuardStore interface {
 	// AuthAlarmList lists alarms, those nobody has seen first, then newest
 	// first.
 	AuthAlarmList(ctx context.Context, limit int) ([]AuthAlarmRow, error)
+	// AuthAlarmRaise writes an alarm that belongs to no attack and no source.
+	AuthAlarmRaise(ctx context.Context, alarm AuthAlarmRow) error
 	// AuthAlarmSeen records who saw an alarm; false when it does not exist or
 	// was seen before.
 	AuthAlarmSeen(ctx context.Context, id, by string, at time.Time) (bool, error)

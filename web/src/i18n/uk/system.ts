@@ -714,6 +714,7 @@ export const system: Translations<typeof en> = {
   "system.attacks.kind.attack_started": "Атака почалася",
   "system.attacks.kind.attack_ended": "Атака закінчилася",
   "system.attacks.kind.caught_source_real_credential": "Правильний секрет зі спійманої адреси",
+  "system.attacks.kind.team_walk_stopped": "Повідомлення команди зупинено після трьох запусків по 24 години",
   "system.attacks.col.time": "час",
   "system.attacks.col.what": "подія",
   "system.attacks.col.target": "ціль",
