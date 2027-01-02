@@ -490,7 +490,7 @@ Only the variables on `LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST` (empty by default),
 for a yaml schedule and a runtime one alike. loomcycle's own secrets
 (`LOOMCYCLE_AUTH_TOKEN`, `LOOMCYCLE_PG_DSN`, `LOOMCYCLE_SECRET_KEY`, a
 principal's `token_env`, …) are never handed to a run, whatever the list says. Nor is a variable a yaml
-webhook verifies deliveries with (`signing_secret_env`, `bearer_token_env`).
+webhook, or a yaml team's own webhook, verifies deliveries with (`signing_secret_env`, `bearer_token_env`).
 
 A name on the list is usable as a run credential by **any** definition
 author in **any** tenant. List only variables meant to be shared that way. For a
