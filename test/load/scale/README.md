@@ -67,6 +67,8 @@ N=350 ./test/load/scale/vm.sh 4   # 4 to 9 in any order; 4 and 7 need N
 
 `SHORT=1` shrinks data and times so that all of it takes about 15 minutes. That checks the scripts and is no result. `SCALE_DIR` (default `~/loomcycle-scale`) holds the builds and the results.
 
+On Linux Postgres's WAL is kept in `/dev/shm`, up to about 8 GB of memory, because a virtual machine's disk can stall for most of a second, and every commit would wait for it. So the test does not measure what a commit costs on a disk. The data files stay on the disk.
+
 The old build gets the two fixes in `baseline.patch`, without which it cannot carry this load at all.
 
 ## Seed the database
