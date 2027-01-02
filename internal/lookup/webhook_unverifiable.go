@@ -37,19 +37,36 @@ type UnverifiableWebhook struct {
 
 // Remedy says what to name instead, and with whose token: a fork lands in the
 // tenant of the token that writes it, so one written with another tenant's
-// leaves this webhook as it is.
+// succeeds or not, and leaves this webhook as it is.
 func (u UnverifiableWebhook) Remedy() string {
-	token := "a token that has no tenant"
-	if u.TenantID != "" {
-		token = fmt.Sprintf("a token of tenant %q", u.TenantID)
-	}
-	variable := fmt.Sprintf("fork it with %s and set auth.%s to a LOOMCYCLE_* variable that is not one of loomcycle's own secrets", token, u.Field)
+	who, instead := "a tenant operator's or an admin's token", "."
 	if u.ActAsUser {
-		// config.CheckWebhookActAsUser refuses a stored secret, and the
-		// WebhookDef tool drops act_as_user from a version a non-admin writes.
-		return variable + "; the token must be an admin's, used outside a run (act_as_user takes no stored credential, and a fork by anyone else drops it)"
+		// The WebhookDef tool drops act_as_user from a version a non-admin writes.
+		who = "an admin's token, outside a run"
 	}
-	return variable + `, or store the value as a credential and set auth.secret to "$cred:<name>"`
+	if u.TenantID != "" {
+		who += fmt.Sprintf(", of tenant %q", u.TenantID)
+	} else {
+		who = fmt.Sprintf("an admin credential that has no tenant (a yaml principals: entry with no tenant; LOOMCYCLE_AUTH_TOKEN has tenant %q and a minted token always has one)", config.LegacyTenant)
+		instead = "; or retire the stored version with any admin's token"
+		if u.Team == "" {
+			// lookup.ResolveWebhook asks the yaml before the shared tier.
+			instead = "; or declare the webhook in the yaml's webhooks:, which answers before the stored one" + instead
+		}
+		instead += "."
+	}
+	value := "a LOOMCYCLE_* variable that is not one of loomcycle's own secrets"
+	if u.Team != "" {
+		// A TeamDef fork does not promote unless told to, and the webhooks it
+		// sends replace the parent's.
+		return fmt.Sprintf("fork team %q with %s, with promote: true and all of the team's local.webhooks (the list replaces the old one), in which local.webhooks.%s.auth.%s is %s, or auth.secret is a stored credential, \"$cred:<name>\", in its place%s",
+			u.Team, who, u.Name, u.Field, value, instead)
+	}
+	fix := fmt.Sprintf("fork it with %s, and set auth.%s to %s", who, u.Field, value)
+	if u.ActAsUser { // config.CheckWebhookActAsUser refuses a stored secret
+		return fix + " (act_as_user takes no stored credential, and a fork by anyone but an admin drops it)" + instead
+	}
+	return fix + `, or store the value as a credential and set auth.secret to "$cred:<name>"` + instead
 }
 
 // UnverifiableWebhooks names the stored webhook definitions and the webhooks of
@@ -64,8 +81,9 @@ func (u UnverifiableWebhook) Remedy() string {
 // has left the yaml is about to be retired.
 //
 // At most limit are returned, and more says how many others there are. A row
-// that cannot be read is skipped and named in err; the end of ctx ends the scan.
-// What was found is returned either way.
+// that cannot be read is skipped and named in err; the end of ctx ends the scan,
+// and err says so. What was found is returned either way, and with an err more is
+// the least there can be.
 func UnverifiableWebhooks(ctx context.Context, s UnverifiableStore, cfg *config.Config, limit int) (found []UnverifiableWebhook, more int, err error) {
 	add := func(u UnverifiableWebhook, a config.WebhookAuth) {
 		if config.CheckRuntimeWebhookVerifies(a) == nil {
@@ -105,9 +123,10 @@ func storedWebhookAuths(ctx context.Context, s UnverifiableStore, cfg *config.Co
 		}
 		row, err := s.WebhookDefGetActive(ctx, n.TenantID, n.Name)
 		if err != nil {
-			if unread.add(fmt.Errorf("read webhook definition %q of tenant %q: %w", n.Name, n.TenantID, err)); ctx.Err() != nil {
-				break
+			if ctx.Err() != nil {
+				return errors.Join(unread.err(), fmt.Errorf("the scan of webhook definitions was cut short: %w", ctx.Err()))
 			}
+			unread.add(fmt.Errorf("read webhook definition %q of tenant %q: %w", n.Name, n.TenantID, err))
 			continue
 		}
 		w, ok := webhookFromActiveRow(row)
@@ -158,9 +177,10 @@ func storedTeamWebhookAuths(ctx context.Context, s UnverifiableStore, f func(Unv
 		}
 		row, err := s.TeamDefGet(ctx, n.ActiveDefID)
 		if err != nil {
-			if unread.add(fmt.Errorf("read team definition %q of tenant %q: %w", n.Name, n.TenantID, err)); ctx.Err() != nil {
-				break
+			if ctx.Err() != nil {
+				return errors.Join(unread.err(), fmt.Errorf("the scan of team definitions was cut short: %w", ctx.Err()))
 			}
+			unread.add(fmt.Errorf("read team definition %q of tenant %q: %w", n.Name, n.TenantID, err))
 			continue
 		}
 		if n.TenantID == "" && row.BootstrappedFromStatic {

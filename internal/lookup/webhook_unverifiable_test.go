@@ -158,46 +158,93 @@ func TestUnverifiableWebhooks_AnUnreadableRowHidesNoOther(t *testing.T) {
 	}
 }
 
-// expires ends the scan's context at the first row that is read.
+// expires ends the scan's context at the row named last, and fails to read the
+// others.
 type expires struct {
-	*sqlite.Store
+	rowsUnreadable
 	cancel context.CancelFunc
-	reads  *int
+	after  *int
 }
 
-func (s expires) WebhookDefGetActive(ctx context.Context, _, _ string) (store.WebhookDefRow, error) {
-	*s.reads++
-	s.cancel()
-	return store.WebhookDefRow{}, ctx.Err()
+func (s expires) WebhookDefGetActive(ctx context.Context, tenant, name string) (store.WebhookDefRow, error) {
+	if ctx.Err() != nil {
+		*s.after++
+	}
+	if name == "last" {
+		s.cancel()
+		return store.WebhookDefRow{}, ctx.Err()
+	}
+	return s.rowsUnreadable.WebhookDefGetActive(ctx, tenant, name)
 }
 
+func (s expires) TeamDefGet(ctx context.Context, id string) (store.TeamDefRow, error) {
+	if strings.Contains(id, "last") {
+		s.cancel()
+		return store.TeamDefRow{}, ctx.Err()
+	}
+	return s.rowsUnreadable.TeamDefGet(ctx, id)
+}
+
+// The end of the context ends the scan and is said, also when more rows were
+// unreadable before it than are named.
 func TestUnverifiableWebhooks_TheEndOfTheContextEndsTheScan(t *testing.T) {
-	s := scanStore(t)
-	putWebhook(t, s, "acme", "a", unlistedHMAC, false)
-	putWebhook(t, s, "acme", "b", unlistedHMAC, false)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	reads := 0
-	_, _, err := lookup.UnverifiableWebhooks(ctx, expires{s, cancel, &reads}, nil, 50)
-	if !errors.Is(err, context.Canceled) || reads != 1 {
-		t.Errorf("%d rows read, err %v; want 1 and the context's", reads, err)
+	for _, half := range []string{"webhook", "team"} {
+		s := scanStore(t)
+		for i := range 12 {
+			if half == "webhook" {
+				putWebhook(t, s, "acme", fmt.Sprintf("bad%02d", i), unlistedHMAC, false)
+			} else {
+				putTeam(t, s, "acme", fmt.Sprintf("bad%02d", i), `{}`, false)
+			}
+		}
+		if half == "webhook" {
+			putWebhook(t, s, "acme", "last", unlistedHMAC, false)
+			putWebhook(t, s, "acme", "later", unlistedHMAC, false)
+		} else {
+			putTeam(t, s, "acme", "last", `{}`, false)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		after := 0
+		_, _, err := lookup.UnverifiableWebhooks(ctx, expires{rowsUnreadable{s}, cancel, &after}, nil, 50)
+		cancel()
+		if want := "the scan of " + half + " definitions was cut short"; !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), want) || after != 0 {
+			t.Errorf("%s: %d rows read after the end, err %v; want 0 and %q", half, after, err, want)
+		}
 	}
 }
 
-// A fork lands in the tenant of the token that writes it.
+// A fork lands in the tenant of the token that writes it, and a team's fork
+// replaces the webhooks it sends and promotes only when told to.
 func TestUnverifiableWebhook_RemedySaysWhatToSetAndWithWhoseToken(t *testing.T) {
-	for _, tenant := range []string{"", "acme"} {
-		token := "a token that has no tenant"
-		if tenant != "" {
-			token = `a token of tenant "acme"`
+	const credential, yaml, retire = "$cred:", "the yaml's webhooks:", "retire the stored version"
+	shared := []string{"no tenant", `LOOMCYCLE_AUTH_TOKEN has tenant "default"`, "minted token", retire}
+	for _, c := range []struct {
+		name      string
+		u         lookup.UnverifiableWebhook
+		want, not []string
+	}{
+		{"a tenant's", lookup.UnverifiableWebhook{TenantID: "acme"},
+			[]string{`a tenant operator's or an admin's token, of tenant "acme"`, "set auth.signing_secret_env", credential}, []string{yaml, retire, "promote"}},
+		{"a tenant's, act_as_user", lookup.UnverifiableWebhook{TenantID: "acme", ActAsUser: true},
+			[]string{`an admin's token, outside a run, of tenant "acme"`}, []string{credential, "operator's"}},
+		{"shared", lookup.UnverifiableWebhook{}, append([]string{yaml, credential}, shared...), []string{"operator's"}},
+		{"shared, act_as_user", lookup.UnverifiableWebhook{ActAsUser: true}, append([]string{yaml}, shared...), []string{credential}},
+		{"a tenant's team", lookup.UnverifiableWebhook{TenantID: "acme", Team: "triage"},
+			[]string{`fork team "triage"`, `of tenant "acme"`, "promote: true", "all of the team's local.webhooks", "local.webhooks.h.auth.signing_secret_env", credential}, []string{yaml, retire}},
+		{"a shared team", lookup.UnverifiableWebhook{Team: "triage"},
+			append([]string{`fork team "triage"`, "promote: true"}, shared...), []string{yaml}},
+	} {
+		c.u.Name, c.u.Field = "h", "signing_secret_env"
+		r := c.u.Remedy()
+		for _, w := range append(c.want, "LOOMCYCLE_* variable") {
+			if !strings.Contains(r, w) {
+				t.Errorf("%s: remedy lacks %q: %s", c.name, w, r)
+			}
 		}
-		u := lookup.UnverifiableWebhook{TenantID: tenant, Field: "signing_secret_env"}
-		if r := u.Remedy(); !strings.Contains(r, "LOOMCYCLE_*") || !strings.Contains(r, "$cred:") || !strings.Contains(r, token) {
-			t.Errorf("remedy = %q, want both ways, with %s", r, token)
-		}
-		u.ActAsUser = true
-		if r := u.Remedy(); !strings.Contains(r, "LOOMCYCLE_*") || strings.Contains(r, "$cred:") || !strings.Contains(r, "admin") || !strings.Contains(r, token) {
-			t.Errorf("act_as_user remedy = %q, want only a LOOMCYCLE_* variable, by an admin with %s", r, token)
+		for _, w := range c.not {
+			if strings.Contains(r, w) {
+				t.Errorf("%s: remedy holds %q: %s", c.name, w, r)
+			}
 		}
 	}
 }
