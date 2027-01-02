@@ -50,8 +50,8 @@ const raceMaxCompoundScale = 30
 // Workload shape (default scale=310):
 //
 //	phase 1 (~3% of total): N forks seeded with next_run_at = T+0
-//	phase 2 (~32%):          N forks seeded with next_run_at = T+1s
-//	phase 3 (~65%):          N forks seeded with next_run_at = T+2s
+//	phase 2 (~32%):          N forks seeded with next_run_at = T+400ms
+//	phase 3 (~65%):          N forks seeded with next_run_at = T+800ms
 //
 // Each fork has user_id u_NNN and credential {user_token: u_NNN};
 // each MCP server expects Authorization: Bearer u_NNN. The mock-mcp-
@@ -226,8 +226,8 @@ func TestSchedulerBearerCompound(t *testing.T) {
 		}
 	}
 	seedPhase(phase1Count, 0, 1)
-	seedPhase(phase2Count, 1*time.Second, 2)
-	seedPhase(phase3Count, 2*time.Second, 3)
+	seedPhase(phase2Count, 400*time.Millisecond, 2)
+	seedPhase(phase3Count, 800*time.Millisecond, 3)
 
 	// Apply the staggered next_run_at offsets via Seed (UPSERT
 	// semantics — overwrites the just-seeded "now" value from the
