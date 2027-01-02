@@ -160,6 +160,11 @@ type Receiver struct {
 	// secrets, which keeps each read for storedSecretTTL.
 	creds   CredentialResolver
 	secrets *cachedCredentials
+
+	// credentialEnvList is the operator's two lists: the env vars a runtime
+	// definition may hand its run. envAllowlist verifies deliveries only.
+	credentialEnvList map[string]bool
+
 	// allowUnauthenticated honors auth.kind="none" (skip verification). When
 	// false (default) a none-auth webhook 503s rather than silently accepting
 	// unsigned external POSTs. Set from LOOMCYCLE_WEBHOOKS_ALLOW_UNAUTHENTICATED.
@@ -217,7 +222,9 @@ type Deps struct {
 	DocumentSyncs runner.DocumentSyncer
 	Publisher     channels.SystemPublisher
 	RunStateBus   *runstate.Bus
-	EnvAllowlist  map[string]bool
+	// EnvAllowlist is the env-var names a verification secret may be read from
+	// (BuildEnvAllowlist). What a run is handed is decided from Cfg instead.
+	EnvAllowlist map[string]bool
 	// Credentials reads a verification secret stored as a credential. May
 	// be nil (a webhook whose auth.secret names one then 503s).
 	Credentials CredentialResolver
@@ -280,6 +287,7 @@ func New(d Deps) *Receiver {
 		publisher:            d.Publisher,
 		runStateBus:          d.RunStateBus,
 		envAllowlist:         d.EnvAllowlist,
+		credentialEnvList:    d.Cfg.WebhookCredentialEnvAllowlist(),
 		creds:                creds,
 		secrets:              secrets,
 		allowUnauthenticated: d.AllowUnauthenticated,
@@ -498,7 +506,7 @@ func (rec *Receiver) handle(w http.ResponseWriter, r *http.Request) {
 	case "sync":
 		rec.deliverSync(ctx, w, span, name, whKey, did, dk, held, wd, owner.Static)
 	case "spawn", "":
-		rec.deliverSpawn(ctx, w, span, name, whKey, did, dk, held, wd, proj, screened.event, r)
+		rec.deliverSpawn(ctx, w, span, name, whKey, did, dk, held, wd, owner.Static, proj, screened.event, r)
 	default:
 		rec.releaseHeld(ctx, name, held)
 		rec.finish(span, whKey, did, "rejected_delivery", "")
@@ -756,16 +764,19 @@ func (rec *Receiver) deliverChannel(ctx context.Context, w http.ResponseWriter, 
 // Def's sync_response is enabled, the request blocks on the run-state bus
 // until this run reaches a terminal state or sync_response.timeout_ms.
 //
+// static says wd is the yaml's own entry, which may hand its run the env vars it
+// declares (credentialEnv).
+//
 // held is a dedup_key's claim, already taken: the run is recorded on it once
 // it registers, and a delivery that starts no run releases it.
-func (rec *Receiver) deliverSpawn(ctx context.Context, w http.ResponseWriter, span trace.Span, name, whKey, did string, dk deliveryKeys, held *heldKeys, wd config.Webhook, proj projectResult, event string, r *http.Request) {
+func (rec *Receiver) deliverSpawn(ctx context.Context, w http.ResponseWriter, span trace.Span, name, whKey, did string, dk deliveryKeys, held *heldKeys, wd config.Webhook, static bool, proj projectResult, event string, r *http.Request) {
 	if rec.runner == nil {
 		rec.releaseHeld(ctx, name, held)
 		rec.finish(span, whKey, did, "rejected_no_runner", "")
 		writeError(w, http.StatusServiceUnavailable, "runtime_unavailable", "")
 		return
 	}
-	in := buildRunInput(name, wd, proj, rec.envAllowlist, rec.getenv, rec.logger)
+	in := buildRunInput(name, wd, proj, credentialEnv(wd, static, rec.credentialEnvList), rec.getenv, rec.logger)
 	// The delivery as the receiver saw it, beside the definition's own metadata
 	// (a webhook that lists events only).
 	in.Metadata = withWebhookMetadata(in.Metadata, wd, event, did)

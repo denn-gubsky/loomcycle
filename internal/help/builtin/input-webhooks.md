@@ -40,8 +40,8 @@ The receiver is always mounted, at `POST /v1/_webhooks/{name}`; with no
 WebhookDef the route matches nothing.
 
 **Secret resolution (read this first — it is the #1 setup snag).** A signing
-secret / bearer token / `user_credentials_from_env` value resolves only if its
-env-var NAME is authorized. The receiver authorizes a name when **any** of:
+secret or bearer token resolves only if its env-var NAME is authorized. The
+receiver authorizes a name when **any** of:
 
 1. it is **`LOOMCYCLE_*`-prefixed** (or a known third-party name like
    `GITHUB_TOKEN`) — auto-allowed for the **verification secret** only
@@ -56,12 +56,29 @@ env-var NAME is authorized. The receiver authorizes a name when **any** of:
 3. it is listed in **`LOOMCYCLE_WEBHOOKS_ENV_ALLOWLIST`** (comma-separated) or
    the scheduler's shared **`LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST`**.
 
-The agent-reachable `user_credentials_from_env` path does **not** get rule 1's
-namespace auto-allow for *runtime*-authored (`webhookdef`-tool) defs — name a
-non-static credential env explicitly in `LOOMCYCLE_WEBHOOKS_ENV_ALLOWLIST` so a
-less-trusted authoring path can't inject an arbitrary env var into a run. A name
-that resolves by none of the rules → `503 {"error":"unavailable"}`; the env var
-is named in the server log and the delivery log only, never to the sender. The boot log prints the live allowlist count and a
+A verification secret that resolves by none of the rules →
+`503 {"error":"unavailable"}`; the env var is named in the server log and the
+delivery log only, never to the sender.
+
+**`user_credentials_from_env` has its own, narrower rule**, because its values
+reach the run:
+
+- a **yaml** webhook may use the names it declares itself, and the names on the
+  two operator lists of rule 3;
+- a **runtime** definition (written with the `webhookdef` tool, a fork of a yaml
+  webhook included) may use **only** the names on the two operator lists. A name
+  a yaml webhook declares is that webhook's own;
+- loomcycle's own secrets are never handed to a run, whatever a list says.
+
+`create` and `fork` refuse an overlay that names any other variable. A fork
+keeps a name it only carries over from its parent, unless it is one of
+loomcycle's own secrets: drop that one with an empty value. For a key a
+`capture_disabled` definition still waits for, the answer says why the variable
+did not count instead of refusing. A stored definition
+that names a variable it may not use still accepts deliveries: its run starts
+without that credential, and the server log names the webhook and the variable.
+
+The boot log prints the live allowlist count and a
 `WARNING:` line per static webhook whose secret won't resolve.
 
 **Trusted-network (no-auth) ingress.** For a receiver only reachable over an
@@ -643,10 +660,12 @@ substitutes into `${run.credentials.<name>}` in your `mcp_servers.*.headers`
 servers with per-user/service bearers, just as scheduled and interactive
 runs do.
 
-1. **`user_credentials_from_env`** — operator-owned, static, env-allowlist-
-   gated. The value of each entry is an env-var NAME (validated
-   `[A-Z][A-Z0-9_]*`), never a literal secret. This is the **identical
-   field, identical semantics** as `ScheduleDef.user_credentials_from_env`.
+1. **`user_credentials_from_env`** — operator-owned, static, gated as
+   **Secret resolution** above says: a runtime definition needs the variable on
+   an operator list. The value of each entry is an env-var NAME (validated
+   `[A-Z][A-Z0-9_]*`), never a literal secret. This is the same field as
+   `ScheduleDef.user_credentials_from_env`, which reads
+   `LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST` alone.
    ```yaml
    user_credentials_from_env:
      github: "LOOMCYCLE_GITHUB_PR_REVIEW_TOKEN"   # → ${run.credentials.github}

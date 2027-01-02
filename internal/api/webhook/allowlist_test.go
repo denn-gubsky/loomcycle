@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -51,7 +52,9 @@ func TestResolveSecret_LoomcyclePrefixButUnset_StillUnresolved(t *testing.T) {
 // BuildEnvAllowlist seeds the union of the two explicit knobs AND every
 // secret/credential env NAME declared by a STATIC webhook — so an
 // operator-authored webhook's own (even non-LOOMCYCLE_) secret resolves
-// without a separate allowlist entry.
+// without a separate allowlist entry. That list verifies deliveries; the one a
+// runtime definition's user_credentials_from_env is read through holds the two
+// knobs alone.
 func TestBuildEnvAllowlist_SeedsStaticDeclaredAndMergesKnobs(t *testing.T) {
 	cfg := &config.Config{
 		Webhooks: map[string]config.Webhook{
@@ -85,6 +88,11 @@ func TestBuildEnvAllowlist_SeedsStaticDeclaredAndMergesKnobs(t *testing.T) {
 	if allow["UNRELATED"] {
 		t.Error("allowlist contains an undeclared name")
 	}
+
+	want := map[string]bool{"SCHED_VAR": true, "WEBHOOK_VAR": true}
+	if got := cfg.WebhookCredentialEnvAllowlist(); !maps.Equal(got, want) {
+		t.Errorf("credential allowlist = %v, want %v: a name a yaml webhook declares is that webhook's own", got, want)
+	}
 }
 
 // Q2 (verify-only auto-allow): user_credentials_from_env — the agent-reachable
@@ -107,7 +115,7 @@ func TestBuildRunInput_CredEnv_NoNamespaceAutoAllow(t *testing.T) {
 		t.Fatalf("LOOMCYCLE_-prefixed credential must NOT be auto-allowed for injection; got %v", in.UserCredentials)
 	}
 
-	// Explicitly allowlisted (as BuildEnvAllowlist would for a STATIC decl) → used.
+	// Explicitly allowlisted (as credentialEnv does for a STATIC decl) → used.
 	in = buildRunInput("w", w, proj, map[string]bool{"LOOMCYCLE_RUNTIME_CRED": true}, env, nil)
 	if in.UserCredentials["tok"] != "value" {
 		t.Fatalf("allowlisted credential should be injected; got %v", in.UserCredentials)

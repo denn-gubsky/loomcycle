@@ -67,6 +67,9 @@ type scheduleDef struct {
 	// by the operator, so it may act as any user. Set by fireOne, never read
 	// from the body.
 	staticRow bool
+	// rowName / rowDefID name the def in a log line. Set by fireOne, never read
+	// from the body.
+	rowName, rowDefID string
 	// CaptureDisabled marks a def restored from a snapshot without its
 	// literal credentials. fireOne treats it as disabled even if `enabled`
 	// says otherwise: a schedule must not fire without the credentials it was
@@ -213,16 +216,23 @@ func buildTeamWalkInput(def scheduleDef) runner.TeamWalkInput {
 func buildRunInput(def scheduleDef, envAllowlist map[string]bool, logger *slog.Logger) runner.RunInput {
 	creds := make(map[string]string)
 	for k, envName := range def.UserCredentialsFromEnv {
+		// loomcycle's own secrets are never handed to a run, whatever a list says.
+		if config.IsInfraSecretEnv(envName) {
+			if logger != nil {
+				logger.Warn("scheduler: env var for credential key is one of loomcycle's own secrets — skipping", "schedule", def.rowName, "def_id", def.rowDefID, "env_var", envName, "credential_key", k)
+			}
+			continue
+		}
 		if !envAllowlist[envName] {
 			if logger != nil {
-				logger.Warn("scheduler: env var for credential key not in allowlist — skipping", "env_var", envName, "credential_key", k)
+				logger.Warn("scheduler: env var for credential key not in allowlist — skipping", "schedule", def.rowName, "def_id", def.rowDefID, "env_var", envName, "credential_key", k)
 			}
 			continue
 		}
 		v := os.Getenv(envName)
 		if v == "" {
 			if logger != nil {
-				logger.Warn("scheduler: env var for credential key is empty — skipping", "env_var", envName, "credential_key", k)
+				logger.Warn("scheduler: env var for credential key is empty — skipping", "schedule", def.rowName, "def_id", def.rowDefID, "env_var", envName, "credential_key", k)
 			}
 			continue
 		}

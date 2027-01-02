@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -272,6 +274,9 @@ func (s *ScheduleDef) execCreate(ctx context.Context, policy tools.ScheduleDefPo
 	if err := validateScheduleDef(def); err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
+	if err := scheduleEnvGate(s.Cfg).checkNames(def.UserCredentialsFromEnv, in.Overlay, resupply.Missing); err != nil {
+		return errResult(fmt.Sprintf("create: %s", err)), nil
+	}
 	if r := triggerSyncWriteRefusal(ctx, "ScheduleDef", def.Delivery, def.DocumentSync, def.UserID); r != nil {
 		return *r, nil
 	}
@@ -532,6 +537,9 @@ func (s *ScheduleDef) execFork(ctx context.Context, policy tools.ScheduleDefPoli
 		}
 	}
 	if err := validateScheduleDef(def); err != nil {
+		return errResult(fmt.Sprintf("fork: %s", err)), nil
+	}
+	if err := scheduleEnvGate(s.Cfg).checkNames(def.UserCredentialsFromEnv, in.Overlay, resupply.Missing); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
 	if r := triggerSyncWriteRefusal(ctx, "ScheduleDef", def.Delivery, def.DocumentSync, def.UserID); r != nil {
@@ -1526,7 +1534,43 @@ type credentialEnvGate struct {
 }
 
 func (g credentialEnvGate) resolves(envName string) bool {
-	return g.allowlist[envName] && os.Getenv(envName) != ""
+	return g.allowlist[envName] && !config.IsInfraSecretEnv(envName) && os.Getenv(envName) != ""
+}
+
+// checkNames refuses, at create and fork, a user_credentials_from_env variable
+// the fire path would skip, so the author is told now and not by a log line.
+// merged is the map the new version stores.
+//
+//   - One of loomcycle's own secrets is refused wherever it comes from, the
+//     parent included: a fork drops it with an empty value.
+//   - A variable the overlay names must be on the operator's list. One carried
+//     over from the parent is kept and skipped when the def fires: refusing it
+//     would also refuse a fork that only disables a def stored earlier.
+//
+// unsupplied lists the keys a capture_disabled marker still waits for. Their
+// def stays disabled and the answer already says why (unusable_credentials).
+func (g credentialEnvGate) checkNames(merged map[string]string, overlay json.RawMessage, unsupplied []string) error {
+	for _, k := range slices.Sorted(maps.Keys(merged)) {
+		if config.IsInfraSecretEnv(merged[k]) {
+			return fmt.Errorf("user_credentials_from_env[%q]: %s is one of loomcycle's own secrets and is never handed to a run", k, merged[k])
+		}
+	}
+	var ov struct {
+		UserCredentialsFromEnv map[string]string `json:"user_credentials_from_env"`
+	}
+	if len(overlay) > 0 {
+		if err := json.Unmarshal(overlay, &ov); err != nil {
+			return fmt.Errorf("parse overlay: %w", err)
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(ov.UserCredentialsFromEnv)) {
+		envName := ov.UserCredentialsFromEnv[k]
+		if envName == "" || g.allowlist[envName] || slices.Contains(unsupplied, k) {
+			continue
+		}
+		return fmt.Errorf("user_credentials_from_env[%q]: env var %s is not in %s: an operator must list it before a runtime definition may use it", k, envName, g.knobs)
+	}
+	return nil
 }
 
 // scheduleEnvGate mirrors the scheduler's fire path, which main wires with

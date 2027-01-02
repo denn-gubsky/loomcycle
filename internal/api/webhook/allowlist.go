@@ -2,18 +2,37 @@ package webhook
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 )
 
-// BuildEnvAllowlist computes the env-var-NAME allowlist the receiver uses to
-// gate secret + credential resolution: the operator knobs plus every name a
-// STATIC webhook declares. The rule lives in config.(*Config).WebhookEnvAllowlist
-// so the WebhookDef tool can ask whether a user_credentials_from_env re-supply
-// will resolve here before it re-enables a def — see there for the rationale.
+// BuildEnvAllowlist computes the env-var-NAME allowlist the receiver resolves
+// verification secrets through: the operator knobs plus every name a STATIC
+// webhook declares. See config.(*Config).WebhookEnvAllowlist for the rationale.
+// What a run is handed is narrower: see credentialEnv.
 func BuildEnvAllowlist(cfg *config.Config) map[string]bool {
 	return cfg.WebhookEnvAllowlist()
+}
+
+// credentialEnv is the env-var names w's user_credentials_from_env may read.
+// operatorList is config.(*Config).WebhookCredentialEnvAllowlist, which is all
+// a runtime definition gets. static says w is the yaml's own entry
+// (lookup.WebhookOwner.Static, never a stored row, whatever it was copied
+// from): the operator wrote the names it declares, so it may read those too.
+func credentialEnv(w config.Webhook, static bool, operatorList map[string]bool) map[string]bool {
+	if !static || len(w.UserCredentialsFromEnv) == 0 {
+		return operatorList
+	}
+	allow := maps.Clone(operatorList)
+	if allow == nil {
+		allow = make(map[string]bool, len(w.UserCredentialsFromEnv))
+	}
+	for _, envName := range w.UserCredentialsFromEnv {
+		allow[envName] = true
+	}
+	return allow
 }
 
 // UnresolvableStaticSecrets returns one human-readable warning per STATIC

@@ -144,6 +144,9 @@ func actsAsUser(name string, w config.Webhook) *runner.ActsAsUser {
 // secret (e.g. a per-call token the sender minted), whereas the env var is
 // the static fallback; the more specific source should override.
 //
+// envAllowlist is credentialEnv's answer for this webhook: the operator lists,
+// plus a yaml webhook's own names.
+//
 // getenv is injected so tests drive the env branches deterministically.
 // logger may be nil (nothing is logged).
 func buildRunInput(name string, w config.Webhook, proj projectResult, envAllowlist map[string]bool, getenv func(string) string, logger *slog.Logger) runner.RunInput {
@@ -151,16 +154,23 @@ func buildRunInput(name string, w config.Webhook, proj projectResult, envAllowli
 
 	// 1. Env-resolved credentials, gated by the allowlist (scheduler parity).
 	for k, envName := range w.UserCredentialsFromEnv {
+		// loomcycle's own secrets are never handed to a run, whatever a list says.
+		if config.IsInfraSecretEnv(envName) {
+			if logger != nil {
+				logger.Warn("webhook: env var for credential key is one of loomcycle's own secrets — skipping", "webhook", name, "def_id", w.DefID, "env_var", envName, "credential_key", k)
+			}
+			continue
+		}
 		if !envAllowlist[envName] {
 			if logger != nil {
-				logger.Warn("webhook: env var for credential key not in allowlist — skipping", "env_var", envName, "credential_key", k)
+				logger.Warn("webhook: env var for credential key not in allowlist — skipping", "webhook", name, "def_id", w.DefID, "env_var", envName, "credential_key", k)
 			}
 			continue
 		}
 		v := getenv(envName)
 		if v == "" {
 			if logger != nil {
-				logger.Warn("webhook: env var for credential key is empty — skipping", "env_var", envName, "credential_key", k)
+				logger.Warn("webhook: env var for credential key is empty — skipping", "webhook", name, "def_id", w.DefID, "env_var", envName, "credential_key", k)
 			}
 			continue
 		}
